@@ -38,6 +38,7 @@ type CandidateOptions = {
   child?: boolean;
   skills?: boolean;
   onPublicEvent?: DurablePublicSink;
+  onLocalAnswer?: (delta: string | null) => void;
 };
 
 function configuredBinding(input: DurableHostRequest, options: CandidateOptions) {
@@ -124,7 +125,7 @@ export async function openPreparedDurableMain(
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: memoryModels(state, cloudModels(state, scheduledModels(state, binding.models, binding.resolveCurrent))), registry,
+    model: binding.model, models: memoryModels(state, cloudModels(state, scheduledModels(state, binding.models, binding.resolveCurrent), options.onLocalAnswer)), registry,
     settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true,
       ...(contextWindow > 0 ? {reserveTokens, keepRecentTokens, backgroundTokens} : {}),
     } },
@@ -335,7 +336,7 @@ export async function openPreparedDurableMain(
           return true;
         }, ctx),
       trajectorySource: {harness:session.harness, context:ctx},
-      pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
+      pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval), state),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean,
         current?: ApprovalCheck) => {
         if (closed || cancelled || signal.aborted || recoverCancelled) return "not_pending" as const;

@@ -9,6 +9,8 @@ export type UChatMessageExtensionProps = {
   placement: UChatMessageExtensionPlacement;
   onPreviewImage: (src: string) => void;
   onRequestLayout: () => void;
+  /** Display-only text for the explicit Copy action. Never used for send or replay. */
+  copyText?: RefObject<string | null>;
 };
 
 export type UChatThreadSlots = {

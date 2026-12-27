@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { REPLY_COMPLETED, setAutoRead } from "@/shared/lib/autoRead";
 import { afterEach, beforeEach, test, vi } from "vitest";
-import "@/shared/i18n";
+import i18n from "@/shared/i18n";
+import { UChatScopedMessageRow } from "@/shared/uchat/ui/UChatMessageRow";
+import * as clipboard from "@/shared/lib/clipboard";
 import { onScheduleProposal } from "@/features/schedules/proposal-events";
+import { updateLocalAnswer } from "../core/local-answer";
 import * as request from "@/shared/lib/request";
 import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
@@ -12,6 +15,10 @@ import {
   DesktopChatMessageExtensions,
   DesktopChatMessageExtensionsProvider,
 } from "./DesktopChatMessageExtensions";
+
+vi.mock("@/app/providers/ThemeProvider", () => ({
+  useThemePreferences: () => ({ colorTheme: "warm-neutral" }),
+}));
 
 vi.mock("@/shared/api/thread", () => ({
   getChatMediaPreviewUrl: vi.fn(),
@@ -31,10 +38,12 @@ const baseAssistantMessage = (
 });
 
 const renderMediaExtensions = ({
+  copyText,
   message = baseAssistantMessage(),
   onPreviewImage = vi.fn(),
   onRequestTts = vi.fn(() => Promise.resolve("new-media")),
 }: {
+  copyText?: { current: string | null };
   message?: ChatMessage;
   onPreviewImage?: (src: string) => void;
   onRequestTts?: (message: ChatMessage) => Promise<string>;
@@ -47,6 +56,7 @@ const renderMediaExtensions = ({
       <DesktopChatMessageExtensions
         message={message}
         placement="content"
+        copyText={copyText}
         onPreviewImage={onPreviewImage}
         onRequestLayout={() => {}}
       />
@@ -263,12 +273,34 @@ test("reopening local history displays the saved answer without adding it to out
     messageId: message.id, threadId: message.threadId, text: marker,
   });
   try {
-    const first = renderMediaExtensions({ message });
+    const copyText = { current: null as string | null };
+    const live = renderMediaExtensions({ copyText, message: { ...message, status: "streaming",
+      metadata: { agent: { runtime: "durable", runId: "run", status: "running" } } } });
+    act(() => updateLocalAnswer("run", "part"));
+    assert.ok(screen.getByText("part"));
+    act(() => updateLocalAnswer("run", "ial"));
+    assert.equal(copyText.current, "partial");
+    assert.equal(get.mock.calls.length, 0);
+    act(() => updateLocalAnswer("run", null));
+    live.unmount();
+    assert.equal(copyText.current, null);
+    const first = renderMediaExtensions({ message, copyText });
     assert.ok(await screen.findByText(marker));
+    assert.equal(copyText.current, marker);
     assert.equal(screen.queryByRole("img"), null);
     first.unmount();
-    const reopened = renderMediaExtensions({ message });
+    const copy = vi.spyOn(clipboard, "copyTextToClipboard").mockResolvedValue(true);
+    const reopened = render(<DesktopChatMessageExtensionsProvider threadId={message.threadId} onRequestTts={vi.fn()}>
+      <UChatScopedMessageRow message={message} presentationKey={message.id}
+      isActiveRunMessage={false} disclosureChoices={new Map()} editInput={{current:null}}
+      editingUserMessage={null} messagePresentation={{}} resolveAttachmentSource={url => url}
+      onPreviewImage={vi.fn()} onOpenProgressDetail={vi.fn()} onOpenSourceDetail={vi.fn()}
+      onRequestScrollToBottom={vi.fn()} slots={{ MessageExtensions: DesktopChatMessageExtensions }} />
+    </DesktopChatMessageExtensionsProvider>);
     assert.ok(await screen.findByText(marker));
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("chat.thread.actions.copy") }));
+    assert.deepEqual(copy.mock.calls, [[marker]]);
+    copy.mockRestore();
     assert.equal(get.mock.calls.length, 2);
     assert.ok(!JSON.stringify(message).includes(marker));
     reopened.unmount();

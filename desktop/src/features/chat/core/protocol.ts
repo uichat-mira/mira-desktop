@@ -1,5 +1,6 @@
 import { isToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import { isAgentExecutionStrength } from "@/shared/api/agentExecution";
+import { updateLocalAnswer } from "./local-answer";
 import { createDurablePublicAdapter } from "./durable-public-adapter";
 import type { ChatMessagePart, ChatRunEvent } from "@/shared/uchat/core";
 import { getApiBaseUrl, getChatApiUrl } from "@/shared/platform/desktopRuntime";
@@ -640,6 +641,11 @@ export class DesktopChatRunDriver implements ChatRunDriver {
           }
           return;
         }
+        if (adapter && runId && payload.type === "data-local-answer") {
+          const delta = (payload.data as { delta?: unknown })?.delta;
+          if (delta === null || typeof delta === "string") updateLocalAnswer(runId, delta);
+          return;
+        }
         if (adapter && payload.type === "data-chat-image") {
           const id = (payload.data as {mediaId?: unknown})?.mediaId;
           if (typeof id !== "string" || !id) throw Error("Invalid image reference");
@@ -707,6 +713,7 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       }catch(error){lastError=error;}
       for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){
         assertSession();adapter?.detach();lastApprovalState="";
+        updateLocalAnswer(runId, null);
         try{await consume(await reattach(runId));}
         catch(error){lastError=error;}
       }
@@ -725,6 +732,8 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         if(!response.ok)throw Error("Native cancellation was not confirmed");
       }
       throw error;
+    } finally {
+      if (runId) updateLocalAnswer(runId, null);
     }
   }
 

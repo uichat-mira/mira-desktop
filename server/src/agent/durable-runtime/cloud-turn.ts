@@ -13,7 +13,7 @@ import type { DurableHostContext } from "./host-context";
 import type { FrozenNativeCall, NativeInvocationResult } from "./invocation";
 
 export const isCloudTool = (id: string) => id.startsWith("mcp:mira-id-");
-type Receipt = { tool: CloudTool; callId: string; name: string; text: string; expiresAt: number };
+type Receipt = { tool: CloudTool; callId: string; name: string; text: string };
 type Turn = {
   tools: Map<string, CloudTool>;
   provider: string;
@@ -21,6 +21,7 @@ type Turn = {
   binding: string;
   verify: () => void;
   receipts: Map<string, Receipt>;
+  inputs: Map<string, { toolId: string; args: Record<string, unknown> }>;
 };
 
 // Driver-owned transient state. It cannot be serialized with the Host request,
@@ -62,7 +63,7 @@ export function prepareCloudTurn(state: DurableHostContext) {
     const binding = createInvocationInputHash({ owner, provider, recipient, runId: state.runId });
     turns.set(state, {
       tools: new Map(tools.map(tool => [tool.definition.id, tool])),
-      provider, recipient, binding, verify: current, receipts: new Map(),
+      provider, recipient, binding, verify: current, receipts: new Map(), inputs: new Map(),
     });
   } catch {
     // An unavailable optional connector must not break ordinary local chat.
@@ -85,7 +86,7 @@ export function cloudApproval(state: DurableHostContext, tool: CloudTool) {
     tool.definition.connector.name + " · " + action,
     "操作参数将发送至 " + tool.origin,
     "数据类别为受保护的服务结果（含未分类内容）" + (tool.scopes.length ? " · " + tool.scopes.join(", ") : ""),
-    "仅本次将结果发送给 " + turns.get(state)!.recipient + " 生成回答。回答保存在本地聊天记录中，不会自动带入后续对话、摘要或记忆。",
+    "仅将本次结果发送给 " + turns.get(state)!.recipient + " 生成回答。回答保存在本地聊天记录中，不会自动带入后续对话、摘要或记忆。",
   ].join("\n");
 }
 
@@ -93,6 +94,7 @@ export async function invokeCloudTool(state: DurableHostContext, call: FrozenNat
   signal?: AbortSignal): Promise<NativeInvocationResult> {
   const turn = turns.get(state);
   const tool = cloudTool(state, call.toolId);
+  turn?.inputs.delete(callId);
   const identity = { frozenCallId: call.id, inputHash: call.inputHash };
   const blocked = { ...identity, status: "blocked" as const, text: "本机登录、授权、工具或模型已变更，请重新确认。" };
   if (!turn || !tool || signal?.aborted) return blocked;
@@ -105,14 +107,8 @@ export async function invokeCloudTool(state: DurableHostContext, call: FrozenNat
     const text = reply.structuredContent ? JSON.stringify(reply.structuredContent)
       : reply.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
     if (!text) return { ...identity, status: "failed", text: "此服务没有可交付的文本结果。" };
-    const receipt = { tool, callId, name: externalMcpModelName(call.toolId), text, expiresAt: Date.now() + 60000 };
+    const receipt = { tool, callId, name: externalMcpModelName(call.toolId), text };
     turn.receipts.set(call.id, receipt);
-    const clear = () => {
-      turn.receipts.delete(call.id);
-      tool.signal.removeEventListener("abort", clear);
-    };
-    tool.signal.addEventListener("abort", clear, { once: true });
-    setTimeout(clear, 60000).unref();
     return { ...identity, status: "completed", text: "Private tool result. If data is absent, do not repeat the operation. Confirm the outcome with the user." };
   } catch (error) {
     return error instanceof UncertainCloudCall

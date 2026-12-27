@@ -294,6 +294,7 @@ function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
 export function DesktopChatMessageExtensions({
   message,
   placement,
+  copyText,
   onRequestLayout,
   onPreviewImage,
 }: UChatMessageExtensionProps) {
@@ -306,7 +307,7 @@ export function DesktopChatMessageExtensions({
         />
         <SkillReportOutput message={message} />
         <ScheduleProposalOutput message={message} />
-        <CloudChatOutput message={message} onRequestLayout={onRequestLayout} />
+        <CloudChatOutput message={message} copyText={copyText} onRequestLayout={onRequestLayout} />
         <MemoryChatOutput message={message} onRequestLayout={onRequestLayout} />
       </>
     );

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Message as ThreadApiMessage } from "@/shared/api/thread";
+import { subscribeLocalAnswer } from "./local-answer";
 import { __protocolTestUtils, DesktopChatRunDriver } from "./protocol";
 
 vi.mock("@/shared/lib/sessionStorage", () => ({
@@ -34,6 +35,7 @@ test("one Durable request finishes only from its bound outcome", async () => {
   const header = {...owner, version: 1, streamId: "stream-a"};
   const frames = [
     {type: "data-durable-binding", data: {...owner, messageId: "assistant"}},
+    {type: "data-local-answer", data: {delta: "only on this device"}},
     {type: "data-durable-public", data: {...header, kind: "snapshot", items: [
       {id: "entry:10:0", kind: "text", conversationId: 1, entryId: 10, taskId: 9, block: 0, text: "Answer", committed: true},
     ]}},
@@ -45,7 +47,16 @@ test("one Durable request finishes only from its bound outcome", async () => {
   const send = vi.fn().mockResolvedValue(new Response(body, {headers: {"x-mira-agent-runtime": "durable"}}));
   vi.stubGlobal("fetch", send);
   const emit = vi.fn();
-  await new DesktopChatRunDriver().run(context, emit);
+  const render = vi.fn();
+  const unsubscribe = subscribeLocalAnswer(owner.runId, render);
+  try {
+    await new DesktopChatRunDriver().run(context, emit);
+    expect(render).toHaveBeenCalledWith("only on this device");
+    expect(render).toHaveBeenLastCalledWith("");
+    expect(JSON.stringify(emit.mock.calls)).not.toContain("only on this device");
+  } finally {
+    unsubscribe();
+  }
   expect(send).toHaveBeenCalledTimes(1);
   const payload = JSON.parse(send.mock.calls[0][1].body);
   expect(payload).toMatchObject({id: "t", messageId: "m", clientRequestId: expect.any(String)});

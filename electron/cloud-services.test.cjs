@@ -227,3 +227,34 @@ test("restore reuses only the confirmed owner and revisions, and unchanged servi
   assert.throws(() => f.api.change(key, "enable"));
   assert.equal(f.calls.filter(call => call.method === "POST").length, 2);
 });
+
+test("a live approval check cannot postpone ticket renewal or turn normal expiry into failure", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Math.floor(Date.now() / 1000) * 1000 });
+  const f = fixture(t);
+  f.ready();
+  await f.api.refresh();
+  const { key } = f.list()[0];
+  f.api.change(key, "enable");
+  f.api.change(key, "allow");
+  await flush();
+  const job = f.sent[0];
+  f.result(job, ["search"]);
+  t.mock.timers.tick(240000);
+  f.child.emit("message", { channel: CHANNEL, type: "check", id: job.id, requestId: "active" });
+  await flush();
+  t.mock.timers.tick(30000);
+  await flush();
+  const renewed = f.sent.at(-1);
+  assert.equal(renewed.type, "renew");
+  assert.equal(renewed.id, job.id);
+  assert.ok(renewed.expiresAt > job.expiresAt);
+  t.mock.timers.tick(31000);
+  await flush();
+  assert.equal(f.list()[0].state, "ready");
+  assert.equal(f.sent.filter(m => m.type === "discover").length, 1);
+  f.state.services = [];
+  t.mock.timers.tick(240000);
+  await flush();
+  assert.equal(f.sent.at(-1).type, "retire");
+  assert.equal(f.list().length, 0);
+});

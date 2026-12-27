@@ -296,6 +296,7 @@ function UChatMessageRow({
   slots?: UChatThreadSlots;
 }) {
   const { t } = useTranslation();
+  const copyText = React.useRef<string | null>(null);
   const messageTrace = useUChatMessageTrace(message);
   const metadataSources = Array.isArray(
     message.metadata?.rag &&
@@ -566,6 +567,7 @@ function UChatMessageRow({
               <MessageExtensions
                 message={message}
                 placement="content"
+                copyText={copyText}
                 onPreviewImage={(src) => onPreviewImage({ src })}
                 onRequestLayout={onRequestScrollToBottom}
               />
@@ -618,8 +620,9 @@ function UChatMessageRow({
             <button
               type="button"
               className={actionButtonClassName}
+              aria-label={t("chat.thread.actions.copy")}
               onClick={() => {
-                const content = textAndMediaParts
+                const content = copyText.current ?? textAndMediaParts
                   .filter(
                     (
                       part,

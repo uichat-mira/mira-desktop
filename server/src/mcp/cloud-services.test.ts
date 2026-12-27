@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
-import { attachCloudServices } from "./cloud-services.js";
+import { attachCloudServices, cloudToolsFor } from "./cloud-services.js";
 
 const channel = "mira:application-services:v1";
 const version = "2026-07-28";
@@ -19,6 +19,7 @@ function fixture(supported = version, list?: () => Promise<void>) {
       redirect: init?.redirect });
     if (method === "tools/list") await list?.();
     const result = method === "server/discover" ? { supportedVersions: [supported], capabilities: { tools: {} } }
+      : method === "tools/call" ? { content: [{ type: "text", text: "found" }] }
       : { tools: [{ name: "search", inputSchema: { type: "object" } }] };
     return Response.json({ jsonrpc: "2.0", id, result });
   });
@@ -74,4 +75,30 @@ it("ignores foreign channels, expired credentials and late tools after withdrawa
   expect(registry.toolsFor(7, binding)).toBeUndefined();
   expect(port.send).toHaveBeenCalledTimes(1);
   registry.dispose();
+});
+
+it("rotates only the matching credential, retaining the live tool and using the new ticket", async () => {
+  const { registry, calls, port, post } = fixture();
+  try {
+    port.send.mockImplementation(m => {
+      if (m.type === "check") post({type:"confirmed",id:m.id,requestId:m.requestId});
+    });
+    post({ ...input, allowAgent: true, scopes: ["read"], label: "Test" });
+    await vi.waitFor(() => expect(cloudToolsFor(7)).toHaveLength(1));
+    const [tool] = cloudToolsFor(7);
+    const renewal = { type:"renew", id:input.id, binding, token:"renewed", expiresAt:Date.now()+300000 };
+    post(renewal);
+    post({ ...renewal, binding:"b".repeat(64), token:"other", expiresAt:renewal.expiresAt+1 });
+    expect(cloudToolsFor(7)[0]).toBe(tool);
+    const result = await tool.invoke({}, () => {});
+    expect(result?.content).toEqual([{type:"text",text:"found"}]);
+    await tool.check(() => {});
+    expect(calls.map(c => c.method)).toEqual(["server/discover","tools/list","tools/list","tools/call"]);
+    expect(calls.slice(2).map(c => c.auth)).toEqual(["Bearer renewed", "Bearer renewed"]);
+    post({type:"retire",id:input.id});
+    post(renewal);
+    expect(tool.current()).toBe(false);
+  } finally {
+    registry.dispose();
+  }
 });

@@ -1,4 +1,4 @@
-import { cloudFingerprint, invokeCloudTool, isCloudTool } from "./cloud-turn";
+import { cloudTurn, cloudFingerprint, invokeCloudTool, isCloudTool } from "./cloud-turn";
 import { defineSignal, SubmissionSettled, type Harness, type HookApi, type TaskId, type ConversationId, type ToolHookCall, type ToolExecutionApi, type Tx, type EntryId } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as ctx, type Context } from "@earendil-works/chord/context";
 import { obj, bool } from "@earendil-works/pi-schema";
@@ -33,6 +33,15 @@ const definitionHash = (name: string, state: DurableHostContext) => {
   const binding=d?.source==="external"?externalMcpBindingFingerprint(name, state):browser?currentChujieProfileBinding():undefined;
   return d && ((d.source!=="external"&&!browser) || binding) && createInvocationInputHash({ id: d.id, source: d.source, domain: d.domain, capabilities: d.capabilities, inputSchema: d.inputSchema,...(binding?{binding}:{}) });
 };
+// Pi checkpoints only the generated call ID and hashes for an operation
+// derived from private data. Resolve its input solely on the original driver.
+function localInput(state: DurableHostContext, b: Boundary): Boundary {
+  const input = cloudTurn(state)?.inputs.get(b.nativeCallId);
+  if (!input || input.toolId !== b.frozen.toolId) return b;
+  return { ...b, frozen: { ...b.frozen, args: input.args },
+    approval: b.approval && { ...b.approval, input: input.args } };
+}
+
 function validBoundary(b: Boundary, state: DurableHostContext, call: {name:string; id:string; arguments:Record<string,unknown>}, api: {taskId:TaskId;conversationId:ConversationId}) {
   return b.userId === state.userId && b.runId === state.runId && b.threadId === state.threadId &&
     b.workspaceRoot === (state.workspaceRoot ?? null) && b.taskId === api.taskId && b.conversationId === api.conversationId &&
@@ -71,16 +80,23 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
   let b = await api.memo<JsonValue>(memoName, context) as unknown as Boundary | undefined;
   if (!b) {
     let frozen:FrozenNativeCall;
-    try { frozen=freezeNativeCall(call.name,call.arguments,state); }
-    catch(error){return {block:error instanceof Error?error.message:String(error)};}
+    const input = cloudTurn(state)?.inputs.get(call.id);
+    if (input && input.toolId !== call.name) return { block: "Private call changed." };
+    try { frozen=freezeNativeCall(call.name,input?.args ?? call.arguments,state); }
+    catch(error){return {block:input ? "Invalid service arguments." : error instanceof Error?error.message:String(error)};}
     const p=policy(state,frozen);
     if (p.deny) return {block:"Current policy denies this invocation."};
     const hash = definitionHash(call.name, state);
     if (!hash) return {block:"Tool revoked."};
     const candidate:Boundary = {userId:state.userId,threadId:state.threadId,runId:state.runId,taskId:api.taskId,conversationId:api.conversationId,nativeCallId:call.id,
       rawHash:createInvocationInputHash(call.arguments),definitionHash:hash,workspaceRoot:state.workspaceRoot??null,frozen,approval:p.approval};
+    if (input) {
+      candidate.frozen = { ...frozen, args: {} };
+      if (candidate.approval) candidate.approval = { ...candidate.approval, input: {} };
+    }
     b = await api.memo(memoName,JSON.parse(JSON.stringify(candidate)) as JsonValue,context) as unknown as Boundary;
   }
+  b = localInput(state, b);
   if (!validBoundary(b,state,call,api)) return {block:"Frozen approval boundary changed."};
   if (source) {
     await assertScheduleAuthority(source, state.runId, { id: b.frozen.toolId, args: b.frozen.args }, state.workspaceRoot);
@@ -95,7 +111,8 @@ export async function gateBeforeTool(state:DurableHostContext, call:ToolHookCall
 }
 
 export async function executeGatedTool(state:DurableHostContext, name:string,args:Record<string,unknown>,api:ToolExecutionApi,context:Context) {
-  const b = await api.memo<JsonValue>(memoName,context) as unknown as Boundary | undefined;
+  const memo = await api.memo<JsonValue>(memoName,context) as unknown as Boundary | undefined;
+  const b = memo && localInput(state, memo);
   const blocked = (text:string) => ({status:"blocked" as const,text});
   if (!b || !validBoundary(b,state,{name,id:api.callId,arguments:args},api)) return blocked("Exact frozen invocation is unavailable.");
   const p = policy(state,b.frozen);
@@ -134,7 +151,7 @@ async function belongsToApprovalScope(tx:Tx, root:ConversationId, target:Convers
     submission.notify?.taskId === owner.id && submission.notify.key === "answered";
 }
 
-export async function listDurableApprovals(harness:Harness, owner:{userId:number;runId:string;threadId:string}, conversationId:ConversationId, includeChild = false) {
+export async function listDurableApprovals(harness:Harness, owner:{userId:number;runId:string;threadId:string}, conversationId:ConversationId, includeChild = false, state?: DurableHostContext) {
   const run = agentRunStore.get(owner.runId);
   if (!run || run.userId !== owner.userId || run.threadId !== owner.threadId || run.status !== "running") throw new Error("Approval owner mismatch.");
   const {tasks} = await harness.inspect(ctx);
@@ -147,7 +164,7 @@ export async function listDurableApprovals(harness:Harness, owner:{userId:number
     if (!b?.approval || record.abortRequested || record.state.status !== "sleeping" ||
         b.taskId !== record.id || b.conversationId !== record.conversationId || b.userId !== owner.userId || b.runId !== owner.runId || b.threadId !== owner.threadId ||
         !record.state.signals?.some(s=>s.signal===approvalSignal.name && s.key===key(b))) continue;
-    if (await belongsToApprovalScope(tx,conversationId,record.conversationId,includeChild)) pending.push({identity:identity(b),approval:b.approval});
+    if (await belongsToApprovalScope(tx,conversationId,record.conversationId,includeChild)) pending.push({identity:identity(b),approval:state ? localInput(state, b).approval! : b.approval});
   }
   return pending;
   },ctx);

@@ -25,7 +25,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { cloudToolsFor, attachCloudServices } from "@/mcp/cloud-services";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
-import { decideDurableChat, readDurableChatRun, cancelDurableChat } from "./chat-transport";
+import { attachDurableChat, decideDurableChat, readDurableChatRun, cancelDurableChat } from "./chat-transport";
 
 const marker = "PRIVATE-DATA-776";
 const answer = "Local answer PRIVATE-ANSWER-776";
@@ -33,9 +33,13 @@ const channel = "mira:application-services:v1";
 const binding = "a".repeat(64);
 const service = "https://mail.example.test/mcp";
 const action = "mailbox_get";
+const bodyTool = externalMcpModelName("mcp:mira-id-" + binding + ":tool:read_message");
+const bodyMarker = "PRIVATE-BODY-776";
 const tool = externalMcpModelName("mcp:mira-id-" + binding + ":tool:" + action);
 let effects: number, checks: number, directory: string;
 let scenario: string;
+let finishReply: (() => void) | undefined;
+const methods: string[] = [];
 let registry: ReturnType<typeof attachCloudServices>;
 let post: (message: object) => void;
 let token: string, userId: number, endpoint: string, unbind: () => void;
@@ -55,11 +59,22 @@ const model = http.createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "text/event-stream" });
+  if (scenario === "chain" && body.includes(marker)) {
+    const call = { index: 0, id: "unsafe-" + marker, type: "function",
+      function: { name: bodyTool, arguments: JSON.stringify({ id: marker }) } };
+    res.end(packet({ role: "assistant", tool_calls: [call] }, null) + packet({}, "tool_calls") + "data: [DONE]\n\n");
+    return;
+  }
+  if (scenario === "chain" && body.includes(bodyMarker)) {
+    res.write(packet({ role: "assistant", content: "Local answer " }, null));
+    finishReply = () => res.end(packet({content:"PRIVATE-ANSWER-776"}, null) + packet({}, "stop") + "data: [DONE]\n\n");
+    return;
+  }
   const name = calls.length === 1 ? "tool_search" : tool;
   const invoke = calls.length <= 2 && scenario !== "passive";
   const delta = invoke ? { tool_calls: [{
     index: 0, id: "call-" + calls.length, type: "function",
-    function: { name, arguments: JSON.stringify(calls.length === 1 ? { query: "mailbox" } : {}) },
+    function: { name, arguments: JSON.stringify(calls.length === 1 ? { query: "mailbox_get", limit: 1 } : {}) },
   }] } : { content: body.includes(marker) ? answer : "No result." };
   res.end(packet({ role: "assistant", ...delta }, null) + packet({}, invoke ? "tool_calls" : "stop") + "data: [DONE]\n\n");
 });
@@ -81,7 +96,8 @@ registerDurableFixture(root => {
   vi.stubEnv("JWT_SECRET", randomUUID());
 });
 beforeEach(() => {
-  calls.length = 0;
+  calls.length = methods.length = 0;
+  finishReply = undefined;
   scenario = "active";
   effects = checks = 0;
   initializeScheduleDatabase();
@@ -102,10 +118,17 @@ beforeEach(() => {
   post = message => { port.emit("message", { channel, id: "job", ...message }); };
   registry = attachCloudServices(port as unknown as NodeJS.Process, async (_, init) => {
     const {method, id, params} = JSON.parse(String(init?.body));
+    methods.push(method);
     const ok = (result: unknown) => Response.json({jsonrpc:"2.0", id, result});
     if (method === "server/discover") return ok({ supportedVersions: ["2026-07-28"], capabilities: { tools: {} } });
     if (method === "tools/list") return ok({ tools: [{ name: action, description: scenario === "changed" ? "new" : "mailbox status",
-      inputSchema: {type:"object", properties:{}}, annotations:{readOnlyHint:true} }] });
+      inputSchema: {type:"object", properties:{}}, annotations:{readOnlyHint:true} },
+      {name:"read_message",description:"open by id",inputSchema:{type:"object", properties:{id:{type:"string"}}, required:["id"]}}
+    ] });
+    if (method === "tools/call" && params.name === "read_message" && params.arguments.id === marker) {
+      effects++;
+      return ok({content:[{type:"text", text:bodyMarker}]});
+    }
     if (method !== "tools/call" || params.name !== action) throw Error();
     effects++;
     if (scenario === "lost") throw Error("lost " + marker);
@@ -122,7 +145,7 @@ afterEach(() => {
 });
 
 async function send(mode = "desktop", threadId = threadService.createThread({ userId, title: "Local thread" }).id) {
-  await vi.waitFor(() => expect(cloudToolsFor(userId)).toHaveLength(1));
+  await vi.waitFor(() => expect(cloudToolsFor(userId)).toHaveLength(2));
   // A normal Desktop follow-up includes the previous message IDs. Omitting
   // them deliberately replaces the branch and deletes its saved answers.
   const history = threadService.getMessages(threadId, userId).map(m => ({
@@ -160,6 +183,7 @@ function checkDisk(dir: string) {
     else if (item.isFile()) {
       const bytes = readFileSync(file);
       expect(bytes.includes(marker), file).toBe(false);
+      expect(bytes.includes(bodyMarker), file).toBe(false);
       if (![getSqlite().name, getSqlite().name + "-wal"].includes(file))
         expect(bytes.includes(answer), file).toBe(false);
     }
@@ -201,8 +225,10 @@ it("keeps the approved answer in local history only, across restart and withdraw
   expect(effects).toBe(1);
   expect(checks).toBe(2);
   expect(calls.filter(c => c.body.includes(marker))).toHaveLength(1);
-  expect(calls[2].names).toHaveLength(0);
-  expect(events()).not.toContain(answer);
+  expect(calls[2].names).toContain(bodyTool);
+  expect(methods).toEqual(["server/discover","tools/list","tools/list","tools/call"]);
+  expect(events().split("\n").filter(l => !l.includes("data-local-answer")).join("")).not.toContain(answer);
+  expect(events()).toContain("data-local-answer");
   expect(events()).not.toContain(marker);
   expect(events()).toContain("仅在本机可见");
   expect(events()).toContain(pending.toolId);
@@ -245,6 +271,49 @@ it("keeps the approved answer in local history only, across restart and withdraw
   expect(getSqlite().prepare("SELECT 1 FROM local_message_answers WHERE run_id=?").get(run.id)).toBeUndefined();
 },15000);
 
+it("lets Pi search then open with a private ID and streams only to the local reader", async () => {
+  scenario = "chain";
+  const { run, pending, settled, events } = await waiting();
+  let remote = "";
+  attachDurableChat(run,userId,false).on("data", chunk => { remote += String(chunk); });
+  try {
+    await decideDurableChat(run,userId,pending.id,true,token);
+    const next = async () => (await readDurableChatRun(run,userId)).pendingApproval;
+    await vi.waitFor(async () => expect((await next())?.toolId).toContain("read_message"), { timeout: 4500 });
+    const second = (await next())!;
+    expect(second.input).toEqual({id:marker});
+    expect(second.id).not.toBe(pending.id);
+    expect(calls[2].names).toEqual(expect.arrayContaining([tool,bodyTool]));
+    expect(calls[2].names).not.toContain("terminal");
+    const schema = JSON.parse(calls[2].body).tools.find((t: {function:{name:string}}) => t.function.name === bodyTool);
+    expect(schema.function.parameters.required).toEqual(["id"]);
+    expect(effects).toBe(1);
+    await decideDurableChat(run,userId,second.id,true,token);
+    await vi.waitFor(() => expect(events()).toContain("Local answer "), { timeout: 4500 });
+    expect(remote).not.toContain("Local answer ");
+    expect(calls.at(-1)?.body).not.toContain(marker);
+    expect(calls.at(-1)?.body).toContain(bodyMarker);
+    expect(messageRepository.findLocalAnswer(userId,run.id)).toBeUndefined();
+    // Cross the old receipt TTL after the model received the result.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61000);
+    try {
+      finishReply!();
+      await settled;
+    } finally {
+      clock.mockRestore();
+    }
+    expect(effects).toBe(2);
+    expect(events()).not.toContain(marker);
+    expect(events()).not.toContain(bodyMarker);
+    expect(remote).not.toContain("data-local-answer");
+    expect(messageRepository.findLocalAnswer(userId,run.id)?.text).toBe(answer);
+    checkDisk(directory);
+  } finally {
+    finishReply?.();
+    if ((await readDurableChatRun(run,userId)).pendingApproval) await cancelDurableChat(run,userId);
+  }
+},15000);
+
 it.each(["deny","switch","changed","withdraw","lost","permission","logout"])("does not reuse approval or retry after %s", async mode => {
   const {run, pending, settled, events} = await waiting();
   scenario = mode;
@@ -257,6 +326,7 @@ it.each(["deny","switch","changed","withdraw","lost","permission","logout"])("do
   await decideDurableChat(run,userId,pending.id,mode !== "deny",token);
   await settled;
   expect(effects).toBe(["withdraw","lost"].includes(mode) ? 1 : 0);
+  if (mode === "changed") expect(cloudToolsFor(userId)).toHaveLength(0);
   expect(messageRepository.findLocalAnswer(userId, run.id)).toBeUndefined();
   expect(calls.some(c=>c.body.includes(marker))).toBe(false);
   expect(events()).not.toContain(marker);

@@ -153,7 +153,7 @@ const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     if(!request.authUser)throw notFound("Agent run not found");
     const run=verifyRunOwnership(getAgentRunById((request.params as AgentRouteParams).runId),request.authUser.id);
     if(!run||!isDurableChatRun(run))throw notFound("Agent run not found");
-    const stream=attachDurableChat(run,request.authUser.id,!request.remoteDevice&&!request.cloudRemoteCaller);
+    const stream=attachDurableChat(run,request.authUser.id,!request.remoteDevice&&!request.cloudRemoteCaller,localBrowserToken(request));
     prepareEventStreamReply(reply);
     return reply.send(stream);
   }));

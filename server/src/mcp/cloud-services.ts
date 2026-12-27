@@ -1,4 +1,5 @@
 import { McpClient, StreamableHttpTransport, STATELESS_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { createInvocationInputHash } from "../agent/approval-fingerprint.js";
 import { connectorSummary, normalizeDiscoveredTools, projectTool, type McpReply } from "./client.js";
@@ -20,7 +21,9 @@ type Discovery = {
   scopes: string[];
   allowAgent: boolean;
 };
-type Entry = Pick<Discovery, "binding" | "ownerId" | "expiresAt"> & {
+type Entry = {
+  input: Discovery;
+  client: McpClient;
   abort: AbortController;
   permission?: AbortController;
   offer?: () => void;
@@ -30,8 +33,7 @@ type Entry = Pick<Discovery, "binding" | "ownerId" | "expiresAt"> & {
 
 type Tool = ReturnType<typeof normalizeDiscoveredTools>[number] & { definitionHash: string };
 type Operation = {
-  tool: Tool;
-  args?: Record<string, unknown>;
+  signal: AbortSignal;
   verify: () => void;
   sent: boolean;
 };
@@ -42,7 +44,6 @@ export type CloudTool = {
   name: string;
   origin: string;
   scopes: string[];
-  signal: AbortSignal;
   current: () => boolean;
   check: (verify: () => void, signal?: AbortSignal) => Promise<void>;
   invoke: (args: Record<string, unknown>, verify: () => void, signal?: AbortSignal) => Promise<McpReply | undefined>;
@@ -55,7 +56,10 @@ export function cloudToolsFor(ownerId: number) {
   return [...offers].filter(([tool, owner]) => owner === ownerId && tool.current()).map(([tool]) => tool);
 }
 
-async function discover(input: Discovery, signal: AbortSignal, fetcher: typeof fetch, operation?: Operation) {
+// Pi owns one stateless client per active service. Each concurrent dispatch
+// has its own cancellation and single-send guard, including SDK retries.
+const dispatch = new AsyncLocalStorage<Operation>();
+function connect(input: Discovery, signal: AbortSignal, fetcher: typeof fetch) {
   const endpoint = new URL(input.endpoint);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash) {
     throw new Error("Invalid service endpoint");
@@ -65,54 +69,43 @@ async function discover(input: Discovery, signal: AbortSignal, fetcher: typeof f
     connectTimeoutMs: timeout, requestTimeoutMs: timeout,
   });
   const transport = new StreamableHttpTransport({
-    url: endpoint, headers: { Authorization: "Bearer " + input.token }, openGetStream: false,
+    url: endpoint, openGetStream: false,
     fetch(url, init) {
       if (String(url) !== endpoint.href || init?.method !== "POST" || Date.now() >= input.expiresAt) {
         throw new Error("Unexpected application request");
       }
       // A continuation, SDK retry or second POST must not repeat the action.
+      const operation = dispatch.getStore();
       if (operation?.sent) throw Error("Execution outcome unknown");
       if (JSON.parse(String(init.body)).method === "tools/call") {
-        if (!operation?.args) throw Error("Unexpected call");
+        if (!operation) throw Error("Unexpected call");
         operation.verify();
-        signal.throwIfAborted();
+        operation.signal.throwIfAborted();
         operation.sent = true;
       }
       const signals = [signal, AbortSignal.timeout(timeout)];
       if (init.signal) signals.push(init.signal);
-      return fetcher(url, { ...init, redirect: "error", signal: AbortSignal.any(signals) });
+      if (operation) signals.push(operation.signal);
+      const headers = new Headers(init.headers);
+      headers.set("Authorization", "Bearer " + input.token);
+      return fetcher(url, { ...init, headers, redirect: "error", signal: AbortSignal.any(signals) });
     },
   });
-  try {
-    const server = await client.connect(transport);
-    if (server.protocolVersion !== version || !server.capabilities.tools) {
-      throw new Error("Incompatible MCP capability");
-    }
-    const tools = await client.listTools({ signal });
-    const normalized = normalizeDiscoveredTools("mira-id-" + input.binding, tools).map((tool, index) => ({
-      ...tool, definitionHash: createInvocationInputHash({ definition: tools[index] }),
-    }));
-    if (normalized.length !== tools.length || normalized.some((tool, i) => tool.name !== tools[i]?.name ||
-        !/^[a-zA-Z0-9_.-]{1,128}$/.test(tool.name)) ||
-        new Set(normalized.map(tool => tool.projectedCapabilityId)).size !== normalized.length ||
-        JSON.stringify(normalized).includes(input.token)) {
-      throw new Error("Invalid application tools");
-    }
-    let reply: McpReply | undefined;
-    if (operation) {
-      const live = normalized.find(t => t.name === operation.tool.name);
-      if (live?.definitionHash !== operation.tool.definitionHash) {
-        throw Error("Service definition changed");
-      }
-      if (operation.args) {
-        reply = await client.callTool(live.name, operation.args, { signal });
-        if (JSON.stringify(reply).includes(input.token)) reply = undefined;
-      }
-    }
-    return { normalized, reply };
-  } finally {
-    await client.close();
+  return { client, server: client.connect(transport) };
+}
+
+async function listTools(client: McpClient, input: Discovery, signal: AbortSignal) {
+  const tools = await client.listTools({ signal });
+  const normalized = normalizeDiscoveredTools("mira-id-" + input.binding, tools).map((tool, index) => ({
+    ...tool, definitionHash: createInvocationInputHash({ definition: tools[index] }),
+  }));
+  if (normalized.length !== tools.length || normalized.some((tool, i) => tool.name !== tools[i]?.name ||
+      !/^[a-zA-Z0-9_.-]{1,128}$/.test(tool.name)) ||
+      new Set(normalized.map(tool => tool.projectedCapabilityId)).size !== normalized.length ||
+      JSON.stringify(normalized).includes(input.token)) {
+    throw new Error("Invalid application tools");
   }
+  return normalized;
 }
 
 // The short ticket stays in this private IPC job until withdrawal or expiry.
@@ -148,20 +141,21 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
     clearTimeout(entry.timer);
     entry.abort.abort();
     entry.permission?.abort();
+    void entry.client.close().catch(() => {});
   }
 
   function publish(input: Discovery, entry: Entry, tools: Tool[]) {
-    const { id, binding, ownerId, expiresAt } = input;
+    const { id, binding, ownerId } = input;
     if (!entry.permission || !input.label || !Array.isArray(input.scopes)) return;
     const { signal } = entry.permission;
     const generation = randomUUID();
-    const current = () => !signal.aborted && jobs.get(id) === entry && Date.now() < expiresAt;
+    const current = () => !signal.aborted && jobs.get(id) === entry && Date.now() < input.expiresAt;
     const server = { id: "mira-id-" + binding, displayName: input.label };
     const summary = connectorSummary(input.label + " · " + input.scopes.join(", "));
     const published = tools.map(tool => {
       async function run(verify: () => void, cancellation?: AbortSignal, args?: Record<string, unknown>) {
         const active = AbortSignal.any([signal, AbortSignal.timeout(timeout), ...(cancellation ? [cancellation] : [])]);
-        const op = { tool, args, sent: false, verify() {
+        const op = { signal: active, sent: false, verify() {
           if (!current()) throw Error("Expired service");
           verify();
         } };
@@ -169,9 +163,21 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
           op.verify();
           await confirm(id, active);
           op.verify();
-          const result = await discover(input, active, fetcher, op);
+          // Once dispatched, a result is already bound to the checked
+          // definition. Only the grant needs rechecking before disclosure.
+          if (!args) return;
+          const live = (await listTools(entry.client, input, active)).find(t => t.name === tool.name);
+          if (live?.definitionHash !== tool.definitionHash) {
+            // Renewal preserves a live client. Drop stale registrations so
+            // the next run can discover the new contract without replaying.
+            if (current()) expire(input);
+            throw Error("Service definition changed");
+          }
+          const credential = input.token;
+          const reply = await dispatch.run(op, () => entry.client.callTool(tool.name, args, { signal: active }));
           op.verify();
-          return result.reply;
+          const body = JSON.stringify(reply);
+          if (!body.includes(credential) && !body.includes(input.token)) return reply;
         } catch {
           if (op.sent) throw new UncertainCloudCall();
           throw Error("Service or permission changed");
@@ -183,7 +189,7 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
         definition,
         fingerprint: createInvocationInputHash({ binding, generation, definitionHash: tool.definitionHash }),
         name: tool.name, origin: new URL(input.endpoint).origin, scopes: input.scopes,
-        current, signal, invoke: (args, verify, cancel) => run(verify, cancel, args),
+        current, invoke: (args, verify, cancel) => run(verify, cancel, args),
         check: async (verify, cancel) => { await run(verify, cancel); },
       } satisfies CloudTool;
     });
@@ -193,18 +199,33 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
     }, { once: true });
   }
 
+  function expire(input: Discovery) {
+    retire(input.id);
+    send({ type: "expired", id: input.id });
+  }
+
+  function expiry(input: Discovery) {
+    return setTimeout(() => expire(input), input.expiresAt - Date.now()).unref();
+  }
+
   async function start(input: Discovery) {
     const { id, binding, ownerId, expiresAt } = input;
     if (!Number.isSafeInteger(ownerId) || ownerId <= 0 || !/^[a-f0-9]{64}$/.test(binding) ||
         !Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt > Date.now() + 600000 ||
         !input.token || jobs.has(id)) return;
-    const entry: Entry = { binding, ownerId, expiresAt, abort: new AbortController(),
-      timer: setTimeout(() => retire(id), expiresAt - Date.now()).unref() };
+    const abort = new AbortController();
+    let connection: ReturnType<typeof connect>;
+    try { connection = connect(input, abort.signal, fetcher); }
+    catch { send({ type: "failed", id }); return; }
+    const { client, server } = connection;
+    const entry: Entry = { input, client, abort, timer: expiry(input) };
     jobs.set(id, entry);
     entry.abort.signal.addEventListener("abort", () => { input.token = ""; }, { once: true });
     if (input.allowAgent === true) entry.permission = new AbortController();
     try {
-      const { normalized: tools } = await discover(input, entry.abort.signal, fetcher);
+      const info = await server;
+      if (info.protocolVersion !== version || !info.capabilities.tools) throw Error("Incompatible MCP capability");
+      const tools = await listTools(client, input, abort.signal);
       if (jobs.get(id) !== entry || Date.now() >= expiresAt) return;
       entry.tools = tools;
       entry.offer = () => publish(input, entry, tools);
@@ -226,6 +247,16 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
       if (pending?.id === message.id) pending.resolve();
     }
     const entry = jobs.get(message.id);
+    if (entry && message.type === "renew" && "binding" in message && message.binding === entry.input.binding &&
+        "token" in message && typeof message.token === "string" && message.token &&
+        "expiresAt" in message && typeof message.expiresAt === "number" &&
+        entry.input.expiresAt > Date.now() && message.expiresAt > entry.input.expiresAt &&
+        message.expiresAt <= Date.now() + 600000) {
+      clearTimeout(entry.timer);
+      entry.input.token = message.token;
+      entry.input.expiresAt = message.expiresAt;
+      entry.timer = expiry(entry.input);
+    }
     if (entry && message.type === "permission" && "allowAgent" in message) {
       if (message.allowAgent !== true) {
         entry.permission?.abort();
@@ -252,7 +283,7 @@ export function attachCloudServices(port: Port, fetcher = fetch) {
     dispose,
     toolsFor(ownerId: number, binding: string) {
       for (const entry of jobs.values()) {
-        if (entry.ownerId === ownerId && entry.binding === binding && entry.expiresAt > Date.now()) return entry.tools;
+        if (entry.input.ownerId === ownerId && entry.input.binding === binding && entry.input.expiresAt > Date.now()) return entry.tools;
       }
       return undefined;
     },

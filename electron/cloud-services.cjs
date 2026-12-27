@@ -125,13 +125,14 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
       timer = setTimeout(() => {
         // Do not keep polling inactive accounts. The next foreground event
         // refreshes them, and change() never enables an expired grant.
-        if (preferences.size) {
-          pause();
-          void refresh();
-        }
+        if (preferences.size) void refresh();
       }, CATALOG_TTL);
       timer.unref();
-      for (const key of preferences.keys()) if (!jobs.has(key)) enqueue(key);
+      for (const key of preferences.keys()) {
+        const job = jobs.get(key);
+        if (job?.deadline && job.deadline <= Date.now()) retire(key);
+        if (!jobs.has(key)) enqueue(key);
+      }
       notify();
     }).catch(() => {
       if (operation === pending) pause();
@@ -204,6 +205,23 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
     notify();
   }
 
+  // Rotate the credential in place. Refreshing the directory must neither
+  // postpone renewal nor replace the identity of a still authorized service.
+  function scheduleRenewal(job) {
+    const remaining = job.deadline - Date.now();
+    job.timer = setTimeout(async () => {
+      await refresh();
+      if (jobs.get(job.key) !== job) return;
+      if (Date.parse(session.expiresAt) <= job.deadline) {
+        job.timer = setTimeout(() => pause(), job.deadline - Date.now());
+        job.timer.unref();
+        return;
+      }
+      await start(job);
+    }, Math.max(0, remaining - Math.min(30000, remaining / 4)));
+    job.timer.unref();
+  }
+
   async function start(job) {
     const { key } = job;
     const service = catalog.services.get(key);
@@ -213,7 +231,19 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
         encodeURIComponent(serviceId) + "/credential", "POST", { resource, expectedRevision: revision });
       if (jobs.get(key) !== job) return;
       const { token, expiresAt } = readCredential(reply, service, session);
-      job.deadline = Math.min(expiresAt, validUntil, Date.parse(session.expiresAt));
+      const previous = job.deadline;
+      job.deadline = Math.min(expiresAt, Date.parse(session.expiresAt));
+      if (previous) {
+        if (previous <= Date.now()) {
+          retire(key);
+          enqueue(key);
+          return;
+        }
+        if (job.deadline <= previous || !send({ type: "renew", id: job.id, binding: key,
+          token, expiresAt: job.deadline })) return fail(job);
+        scheduleRenewal(job);
+        return;
+      }
       const ownerId = session.localOwnerUserId;
       if (job.deadline <= Date.now() || !send({ type: "discover", id: job.id, ownerId, binding: key,
         label: service.appName + " · " + service.name, scopes: service.scopes,
@@ -257,6 +287,11 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
       });
       return;
     }
+    if (job?.state === "ready" && message.type === "expired") {
+      retire(job.key);
+      void refresh();
+      return;
+    }
     if (!job || job.state !== "discovering" || !job.deadline) return;
     if (message.type !== "tools" || !Array.isArray(message.names) ||
         !message.names.every(n => typeof n === "string" && n.length <= 128) ||
@@ -264,8 +299,7 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
     clearTimeout(job.timer);
     job.tools = message.names;
     job.state = "ready";
-    job.timer = setTimeout(() => fail(job), job.deadline - Date.now());
-    job.timer.unref();
+    scheduleRenewal(job);
     pump();
     notify();
   }

@@ -1,4 +1,4 @@
-import { cloudFingerprint, cloudTool, isCloudTool } from "./cloud-turn";
+import { cloudTurn, cloudFingerprint, cloudTool, isCloudTool } from "./cloud-turn";
 import { messageText } from "../configured-context-window";
 import { MEMORY_TOOL, SESSION_SEARCH, memoryCall, memoryTool, sessionSearchTool } from "@/tools/native/memory.tool";
 import { currentMemoryScope, memoryToolAllowed, isMemoryTool } from "./memory-authority";
@@ -257,7 +257,9 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         description: meta.description,
         parameters: source ? {
           ...schema, properties: Object.assign({}, schema.properties, { path: { type: "string", description: meta.description } }),
-        } : schema,
+        // A private follow-up is journalled with empty arguments. The model
+        // sees the real schema and the gate validates the original input.
+        } : isCloudTool(meta.toolId) ? { type: "object", anyOf: [schema, { type: "object", maxProperties: 0 }] } : schema,
         ...(!initial.has(meta.toolId)?{deferred:true as const}:{}),
         executionMode: "sequential",
         replay: "unsafe",
@@ -328,13 +330,21 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             ...(result.invocationId ? { invocationId: result.invocationId } : {}),
             ...(result.failureCode?{failureCode:result.failureCode}:{}),
           };
+          // Pi owns the next round. A private result can lead to another
+          // operation on this connector (e.g. search -> get by returned ID).
+          const connector = definition.connector;
+          const related = result.status === "completed" && isCloudTool(meta.toolId) && connector
+            ? [...(cloudTurn(state)?.tools.values() ?? [])].filter(t =>
+              t.definition.connector.id === connector.id && allowed(t.definition.id)).map(t => names.name(t.definition.id)!)
+            : [];
           // A persisted native tool result retains the canonical correlation.
           // It is not an additional execution or authorization ledger.
           return {
             output: projected.output,
             details,
             isError: result.status !== "completed" || projected.imageError,
-            ...(reconciliation?{control:{addTools:[names.name(reconciliation.toolId)!]}}:{}),
+            ...(related.length ? { control: { addTools: related } } :
+              reconciliation ? { control: { addTools: [names.name(reconciliation.toolId)!] } } : {}),
           };
           });
         },
