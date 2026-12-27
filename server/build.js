@@ -1,3 +1,4 @@
+import { stageEmbeddings } from "./stage-embeddings.mjs";
 import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-packages.ts";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
@@ -213,6 +214,7 @@ writeBackendPackageJson();
 writeAppMetaJson();
 copySkillsDir();
 copyStaticDir();
+stageEmbeddings(outputDir);
 
 const wenshu = path.join(projectRoot, "packages/wenshu");
 const documents = path.join(outputDir, "wenshu");

@@ -317,7 +317,7 @@ pnpm --filter @ui-chat-mira/server add gpt-tokenizer
 
 ## Embedding / Rerank
 
-DSK-023 已退役内置模型 Runtime。Provider Embedding/Rerank 继续服务知识库；历史评测已归档。
+DSK-109（#792）仅恢复按需加载的内置 BGE-small-zh-v1.5，用于向量检索。其余内置模型仍按 DSK-023 退役。
 
 ## 测试要求
 

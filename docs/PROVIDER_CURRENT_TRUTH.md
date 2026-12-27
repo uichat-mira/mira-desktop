@@ -272,7 +272,7 @@ Rerank 不从 Chat 兼容性推断。只有 Template 明确声明 `rerankAdapter
 
 ## 9. Embedding / Rerank 运行时
 
-DSK-023 退役内置 ONNX/WASM 模型包；知识库通过 Provider Proxy 使用现有 Embedding/Rerank role，不改变模型身份与索引维度约束。
+DSK-109（#792）恢复内置 BGE-small-zh-v1.5，按需创建共享工作线程，空闲 60 秒释放。知屿与记忆分别授权和维护索引。DSK-023 退役的其他模型和重排包保持退役。
 
 ## 10. Image 与 Voice 的独立配置
 

@@ -144,7 +144,7 @@ Windows 公开镜像：`${R2_PUBLIC_BASE_URL}/mira/latest/<asset-name>`；Intel 
 
 ## Embedding / Rerank
 
-DSK-023：构建不再下载、归档或携带内置 Embedding/Rerank 模型与 WASM runtime。Piper 独立语音运行时不受影响。
+DSK-109（#792）仅恢复 BGE-small-zh-v1.5 量化版。构建从 server/embedding-runtime 和锁定依赖复制模型、分词器及单线程 CPU WASM 到 server-bundle，无需下载模型。离线验收应从打包目录运行 embedding-runtime/worker.mjs，核验 512 维单位向量、文件损坏拒绝加载和末次请求后 60 秒退出。来源与许可见同目录 NOTICE.md。Rerank 仍按 DSK-023 退役。
 
 ## macOS 本地听写
 
