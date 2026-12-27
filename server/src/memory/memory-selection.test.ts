@@ -544,3 +544,19 @@ describe("Memory selection at the durable version boundary", () => {
     assert.throws(() => s.buildContextSync(1), { code: "unavailable" });
   });
 });
+
+it("fits whole records and requires the live counterpart for a dated version", async () => {
+  const service = open();
+  const long = "整条记录的起点\n- [偏好] 看似另一条，其实是同一条原话的结尾".repeat(4);
+  await record(service, "notes", [create("one", long), create("two", "独立短记录")]);
+  const { current } = service.projectionState(1);
+  const source = current.find(row => row.content === long)!;
+  const historical = [{ ...source, content: "原有值" }];
+  const projected = selectMemoryContext(current, null, historical, undefined, {
+    remaining: 75,
+    measure: line => line.length,
+  });
+  assert.equal(projected.recordCount, 1);
+  assert.ok(projected.content.includes("独立短记录"));
+  assert.equal(selectMemoryContext(current, null, historical).recordCount, 3);
+});

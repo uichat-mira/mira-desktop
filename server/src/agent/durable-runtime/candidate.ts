@@ -7,7 +7,7 @@ import { restrictMemoryTools } from "./memory-authority";
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { scheduledModels, type CurrentModel } from "./schedule-models";
-import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
+import { DEFAULT_COMPACTION_POLICY, createRegistry, ProviderDoc, type ModelRef } from "@earendil-works/pi-durable";
 import { isSharedAudience, privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { hasRetiredSkillDirective } from "./retired-skill-directive";
@@ -21,7 +21,7 @@ import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-contr
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 import { messageText } from "../configured-context-window";
-import { memoryModels, projectMemoryContext } from "./memory-models";
+import { hasMemoryPreface, memoryModels, projectMemoryContext } from "./memory-models";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
@@ -197,6 +197,12 @@ export async function openPreparedDurableMain(
     if(options.approval==="resume"&&(await conversation.agent(ctx)).thinkingLevel!==mainEffort)throw Error("Native Main effort binding changed.");
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
+    if (hasMemoryPreface(state)) {
+      // Provider identity is conversation-scoped. Pi gives every Child and
+      // fork its own identity even when Main and Child use the same model.
+      const root = await session.harness.snapshot(ProviderDoc, conversation.id, ctx);
+      if (root) state.memoryPreface = { sessionId: root.sessionId };
+    }
     // A terminal native receipt needs no capability or Skill reconstruction
     // when its owned task tree is already idle. It survives app projection
     // failure or process death between native settlement and app settlement.
@@ -246,7 +252,7 @@ export async function openPreparedDurableMain(
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
         const manifest=entries.find(e=>e.kind===scopeKind)?.data as unknown as
-          {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
+          {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string;prefaceBudget?:number}|undefined;
         // Bind package bytes to the original offer. Connector readiness can
         // change across restarts without changing a single installed skill.
         if (!manifest || !Array.isArray(manifest.eligible)) throw Error("Durable approval scope or request binding mismatch.");
@@ -255,6 +261,7 @@ export async function openPreparedDurableMain(
           manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
           Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==originalCatalog?.hash||!manifest.fingerprints)
           throw Error("Durable approval scope or request binding mismatch.");
+        if (state.memoryPreface) state.memoryPreface.budget = manifest.prefaceBudget;
         await verifySkillReads(originalCatalog,entries);
         const view=state.toolExposure;
         const current=nativeToolScopeFingerprints(state);
@@ -297,6 +304,7 @@ export async function openPreparedDurableMain(
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
     const projected = projectMemoryContext(state, binding.sourceModel, catalog?.instructions);
+    if (state.memoryPreface) state.memoryPreface.budget = projected.prefaceBudget;
     await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],
@@ -308,6 +316,7 @@ export async function openPreparedDurableMain(
       const view = state.toolExposure;
       await (await conversation.submit({type:"write",entry:{kind:scopeKind,data:{
         requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
+        ...(state.memoryPreface ? { prefaceBudget: projected.prefaceBudget } : {}),
         offered:governance.initialOffered, visible:view.toolMeta.map(m => m.toolId),fingerprints:governance.fingerprints,
         ...(options.child?{childModelHash:createInvocationInputHash(binding.childModel!)}:{}),
         ...(options.skills?{skills:true,skillHash:catalog?.hash}:{}),

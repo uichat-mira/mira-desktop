@@ -19,6 +19,8 @@ import { finishAgentRunControl, startAgentRunControlLease } from "../run-control
 import { createAgentGoal } from "../run-goal";
 import { agentRunStore } from "../run-store";
 import { openPreparedDurableMain } from "./candidate";
+import { createDurableHostContext } from "./host-context";
+import { memoryModels, projectMemoryContext } from "./memory-models";
 import {
   call,
   exposure,
@@ -725,3 +727,95 @@ test("a fresh thread gets dated superseded evidence only on an explicit history 
     false,
   );
 }, 20000);
+
+test.each([false, true])("only complete private records survive budgeting and a retry closes the entire projection (persona=%s)", async (withRole) => {
+  const scene = await setup();
+  const role = withRole ? bindPersona(scene) : undefined;
+  if (withRole) Object.assign(scene.requestContextMessages[2], { memoryProjection: "memory" });
+  const long = Array.from({ length: 6 }, (_, i) =>
+    `偏好起点${i}：` + "装订要求".repeat(78) + `\n偏好终点${i}`,
+  );
+  for (const [i, content] of long.entries()) {
+    await service.change(userId, { action: "create", operationId: "binding-" + i, kind: "preference", content });
+  }
+  scene.requestContextMessages[2].content = createThreadMemoryContextPrompt(service.buildContextSync(userId).content);
+  const { sent, result } = await execute(scene, [
+    async () => {
+      await service.setEnabled(userId, false);
+      return fauxAssistantMessage("", { stopReason: "error", errorMessage: "fetch failed" });
+    },
+    fauxAssistantMessage("Closed."),
+  ], { role });
+  expect(sent).toHaveLength(2);
+  const seen = long.filter((_, i) => sent[0].includes("偏好起点" + i));
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.length).toBeLessThan(long.length);
+  for (const content of seen) expect(sent[0]).toContain(JSON.stringify(content).slice(1, -1));
+  expect(sent[1]).not.toMatch(/偏好起点|装订要求|偏好终点|SUMMARY_ONLY/);
+  expect(sent[1]).toContain("SYSTEM_KEEP");
+  expect(sent[1]).toContain(question);
+  const persisted = result.entries.flatMap(e => e.model ?? []).filter(m => m.role === "system");
+  expect(persisted.length).toBeGreaterThan(0);
+  expect(JSON.stringify(persisted)).not.toMatch(/偏好起点|装订要求|偏好终点|SUMMARY_ONLY/);
+}, 20000);
+
+test("a clipped summary never enters native instructions, even when the memory view is live", async () => {
+  const scene = await setup();
+  scene.requestContextMessages[1].content = createThreadContextSummaryPrompt("摘要裁剪标记".repeat(350));
+  const { sent } = await execute(scene, [fauxAssistantMessage("ok")]);
+  expect(sent[0]).not.toContain("摘要裁剪标记");
+  expect(sent[0]).toContain(signature);
+  expect(sent[0]).toContain("SYSTEM_KEEP");
+});
+
+test("only the admitted Main session expands its host preface, with the original budget", async () => {
+  const { threadId, requestContextMessages } = await setup();
+  const state = createDurableHostContext({
+    userId, threadId, runId: "private-preface", goal: createAgentGoal(question),
+    messages: [{ role: "user", content: question }],
+    requestContextMessages,
+    memoryScope: { userId, audience: "desktop", access: service.accessState(userId).access },
+  });
+  const provider = fauxProvider({ models: [{ id: "preface-test" }] });
+  const models = createModels();
+  models.setProvider(provider.provider);
+  const model = provider.getModel();
+  const { systemPrompt, prefaceBudget } = projectMemoryContext(state, { ...model, maxTokens: 256, contextWindow: 620 });
+  const slot = `<instructions>\n${systemPrompt}\n</instructions>`;
+  const scoped = memoryModels(state, models);
+  async function send(sessionId: string, instructions = slot) {
+    let seen = "";
+    provider.setResponses([(ctx) => {
+      seen = JSON.stringify(ctx.messages);
+      return fauxAssistantMessage("ok");
+    }]);
+    await scoped.completeSimple(model, { messages: [
+      { role: "system", content: "base", sections: { instructions, environment: slot }, timestamp: 1 },
+      { role: "user", content: slot, timestamp: 2 },
+    ] }, { sessionId });
+    return seen;
+  }
+  const narrow = projectMemoryContext(state, { ...model, maxTokens: 256, contextWindow: 340 });
+  state.memoryPreface = { sessionId: "main", budget: narrow.prefaceBudget };
+  const limited = await send("main");
+  expect(limited).toContain("SYSTEM_KEEP");
+  expect(limited).not.toContain(signature);
+  state.memoryPreface = { sessionId: "main", budget: prefaceBudget };
+  const current = await send("main");
+  expect(current).toContain(signature);
+  expect(current.split(signature)).toHaveLength(2);
+  expect(current.split(systemPrompt)).toHaveLength(3); // user text and unrelated environment
+  expect(await send("child")).not.toContain(signature);
+  expect(await send("child", "independent delegation")).toContain("independent delegation");
+  await service.change(userId, {
+    action: "create", operationId: "after-admission", kind: "preference", content: "新增材料".repeat(82),
+  });
+  const changed = await send("main");
+  expect(changed).not.toContain("新增材料");
+  expect(changed).toContain(signature);
+  state.memoryPreface = { sessionId: "main" };
+  expect(await send("main")).not.toContain(signature);
+  const legacy = "<instructions>\n" + requestContextMessages[1].content.slice(0, -8) + "\n</instructions>";
+  await service.setEnabled(userId, false);
+  expect(await send("main", legacy)).not.toContain(requestContextMessages[1].content.slice(0, 10));
+});

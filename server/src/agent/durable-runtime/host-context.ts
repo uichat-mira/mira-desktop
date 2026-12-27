@@ -20,6 +20,8 @@ export interface DurableHostRequest extends ConfiguredContextInput {
 export interface DurableHostContext extends DurableHostRequest {
   /** Only the live check is shared with delegates, never the role or its settings. */
   roleCurrent?: () => boolean;
+  /** Root-only Pi provider identity. Legacy runs have no verified budget. */
+  memoryPreface?: { sessionId: string; budget?: number };
   mainModelHint?: string;
   toolExposure?: AgentToolExposureState;
 }

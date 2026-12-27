@@ -65,3 +65,22 @@ it("drops examples before the background and does not change old preface semanti
   }, { id: "test", contextWindow: 0, maxTokens: 512 });
   expect(older.systemPrompt).toBe("旧版角色");
 });
+
+it.each([false, true])("retains whole memory before trimming oversized background (persona=%s)", (withRole) => {
+  const state: ConfiguredContextInput = {
+    requestContextMessages: [
+      { role: "system", content: "背景".repeat(1000) },
+      { role: "system", memoryProjection: "summary", content: "摘要".repeat(1000) },
+      { role: "system", memoryProjection: "memory", content: "约定首行\n第二行" },
+    ],
+    messages: [{ role: "user", content: "继续" }],
+    persona: withRole ? compilePersona(source, 1200) : undefined,
+  };
+  const { systemPrompt, prefaceBudget } = projectConfiguredContextWindow(state, {
+    id: "test", contextWindow: 4096, maxTokens: 512,
+  });
+  expect(systemPrompt).toContain("约定首行\n第二行");
+  expect(systemPrompt).toContain("背景");
+  expect(systemPrompt).not.toContain("摘要");
+  expect(estimateTextTokens(systemPrompt)).toBeLessThanOrEqual(prefaceBudget);
+});

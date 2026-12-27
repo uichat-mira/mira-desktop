@@ -97,6 +97,7 @@ export function selectMemoryContext(
   updatedAt: string | null,
   historical: MemoryRecord[] = [],
   question?: string,
+  capacity?: { remaining: number; measure: (line: string) => number },
 ): MemoryContextSnapshot {
   const recent = [...records].sort(
     (a, b) =>
@@ -112,6 +113,20 @@ export function selectMemoryContext(
   const selected = new Set<string>();
   const lines: string[] = [];
   let length = 0;
+  let remaining = capacity?.remaining ?? Infinity;
+
+  // A record can contain newlines. Only selection knows where one fact
+  // ends and whether a historical version still has its current counterpart.
+  function append(line: string, budget: typeof TOTAL) {
+    const next = length + line.length + (lines.length ? 1 : 0);
+    if (next > budget.chars) return false;
+    const cost = capacity?.measure(line) ?? 0;
+    if (cost > remaining) return false;
+    remaining -= cost;
+    lines.push(line);
+    length = next;
+    return true;
+  }
 
   function fill(candidates: MemoryRecord[], budget: typeof TOTAL) {
     for (const record of candidates) {
@@ -121,11 +136,7 @@ export function selectMemoryContext(
         : question && record.learned ? "自动学习偏好，明确约定优先"
         : kindLabels[record.kind];
       const line = `- [${label}] ${record.content}`;
-      const next = length + line.length + (lines.length ? 1 : 0);
-      if (next > budget.chars) continue;
-      selected.add(record.id);
-      lines.push(line);
-      length = next;
+      if (append(line, budget)) selected.add(record.id);
     }
   }
   fill(
@@ -145,9 +156,7 @@ export function selectMemoryContext(
     for (const record of historical) {
       if (!selected.has(record.id) || lines.length >= TOTAL.count) continue;
       const line = `- [历史约定，已失效，仅供回答历史问题 ${record.updatedAt.slice(0, 10)}] ${record.content}`;
-      if (length + line.length + 1 > TOTAL.chars) continue;
-      length += line.length + 1;
-      lines.push(line);
+      append(line, TOTAL);
     }
   }
   // Use the same eligible set. Filling spare space must not restore excluded rules.

@@ -8,7 +8,8 @@ import type { MemoryProjectionState } from "@/memory/types";
 import { createThreadMemoryContextPrompt } from "@/services/shared-nodes/thread-request-context-memory.resolver";
 import { createThreadContextSummaryPrompt } from "@/services/shared-nodes/thread-context-summary.node";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
-import { messageText } from "../configured-context-window";
+import { estimateMessageTokens, estimateTextTokens } from "@/services/context-budget";
+import { messageText, packSystemPreface } from "../configured-context-window";
 import type { DurableHostContext } from "./host-context";
 import { currentMemoryScope, isMemoryTool } from "./memory-authority";
 import { projectDurableContext } from "./configured-context";
@@ -22,6 +23,10 @@ function kind(m: NormalizedChatMessage) {
   if (m.content.startsWith(createThreadContextSummaryPrompt(""))) return "summary";
 }
 
+export function hasMemoryPreface(state: DurableHostContext) {
+  return state.requestContextMessages?.some(kind) ?? false;
+}
+
 function live(state: DurableHostContext) {
   try {
     const scope = currentMemoryScope(state);
@@ -33,7 +38,7 @@ function live(state: DurableHostContext) {
   }
 }
 
-function memoryText(view: MemoryProjectionState, question: string) {
+function memoryText(view: MemoryProjectionState, question: string, remaining: number) {
   let requested: MemoryProjectionState["historical"] = [];
   if (asksAboutPast(question)) {
     // A unit shared by two policies does not identify either one. Include
@@ -77,7 +82,11 @@ function memoryText(view: MemoryProjectionState, question: string) {
       );
     requested = ranked.slice(0, 3).map(({ record }) => record);
   }
-  const { content: text } = selectMemoryContext(view.current, null, requested, question);
+  const overhead = estimateMessageTokens({ role: "system", content: createThreadMemoryContextPrompt("") });
+  const { content: text } = selectMemoryContext(view.current, null, requested, question, {
+    remaining: remaining - overhead,
+    measure: estimateTextTokens,
+  });
   return text ? createThreadMemoryContextPrompt(text) : "";
 }
 
@@ -115,57 +124,58 @@ function snapshot(state: DurableHostContext) {
   }
   const evidence = obsoleteEvidence(state.threadId, view?.excluded ?? [], history, processed);
   const affected = revoked || evidence.affected || history.some(evidence.omit);
-  const prompt =
-    view && parts.some((m) => kind(m) === "memory")
-      ? memoryText(view, messageText(state.messages.at(-1)!))
-      : "";
-  const slots = parts.map((part, i) => ({
-    part,
-    marker: "[[mira:" + state.runId + ":" + i + "]]",
-    content:
-      kind(part) === "memory"
-        ? prompt
-        : !affected && view && !evidence.contains(part.content)
-          ? part.content
-          : "",
-  }));
-  return {
-    view,
-    slots,
-    revoked,
-    affected,
-    evidence,
-    current: messageText(state.messages.at(-1)!),
-  };
-}
-
-// Budget the actual preface. Keep only host placeholders in Pi's mutable
-// instructions so a recovered session cannot reuse the admission-time text.
-export function projectMemoryContext(
-  state: DurableHostContext,
-  model: Parameters<typeof projectDurableContext>[1],
-  skills?: string,
-) {
-  const { slots, revoked, evidence } = snapshot(state);
-  const requestContextMessages = state.requestContextMessages?.flatMap((m) => {
-    const slot = slots.find((s) => s.part === m);
-    if (!slot) return evidence.contains(messageText(m)) ? [] : [m];
-    return slot.content ? [{ ...m, content: slot.content, parts: undefined }] : [];
+  const current = messageText(state.messages.at(-1)!);
+  const requestContextMessages = state.requestContextMessages?.flatMap(m => {
+    const projection = kind(m);
+    if (!projection) return evidence.contains(messageText(m)) ? [] : [m];
+    if (!view || (projection === "summary" && (affected || evidence.contains(m.content)))) return [];
+    return [{ ...m, memoryProjection: projection }];
   });
   const messages = state.messages.filter(
     (m, i) =>
       i === state.messages.length - 1 ||
       (!revoked && !evidence.omit({ ...m, content: messageText(m) })),
   );
-  const result = projectDurableContext({ messages, requestContextMessages, persona: state.persona }, model, skills);
-  for (const slot of slots)
-    if (slot.content) {
-      result.systemPrompt = result.systemPrompt.replace(slot.content, () => slot.marker);
-    }
-  return result;
+  const input = { messages, requestContextMessages, persona: state.persona };
+  const renderMemory = (remaining: number) => view ? memoryText(view, current, remaining) : "";
+  return { view, input, renderMemory, hasPrivate: parts.length > 0, revoked, affected, evidence, current };
 }
 
 type Snapshot = ReturnType<typeof snapshot>;
+
+// Pi persists the instructions section, including on retry and compaction.
+// Only this whole host-owned section can request expansion. Neither user
+// text nor the rendered records are scanned for placeholders.
+const prefaceSlot = "[[mira:preface]]";
+const instructions = (text: string) => `<instructions>\n${text}\n</instructions>`;
+
+export function projectMemoryContext(
+  state: DurableHostContext,
+  model: Parameters<typeof projectDurableContext>[1],
+  skills?: string,
+) {
+  const { input, renderMemory, hasPrivate } = snapshot(state);
+  const result = projectDurableContext(input, model, skills, renderMemory);
+  if (hasPrivate) result.systemPrompt = prefaceSlot;
+  return result;
+}
+
+function projectInstructions(
+  value: string,
+  root: DurableHostContext["memoryPreface"],
+  sessionId: string | undefined,
+  { input, renderMemory }: Snapshot,
+) {
+  if (!root || !sessionId) return null;
+  const isSlot = value === instructions(prefaceSlot);
+  if (sessionId !== root.sessionId) return isSlot ? null : undefined;
+  // Pre-slot Runs cannot prove the boundaries of their old root preface.
+  // Only the host's admission record can supply the original budget.
+  if (!isSlot || root.budget === undefined) return null;
+  const system = packSystemPreface(input, root.budget, renderMemory).map(messageText).join("\n\n");
+  return system ? instructions(system) : null;
+}
+
 const compacted = "The conversation history before this point was compacted";
 const summarizing = "context summarization assistant";
 
@@ -173,19 +183,15 @@ function projectRequest(
   context: Context,
   state: DurableHostContext,
   checks: Array<() => void>,
-  { view, slots, revoked, affected, evidence, current }: Snapshot,
+  projection: Snapshot,
+  sessionId?: string,
 ): Context {
+  const { view, hasPrivate, revoked, affected, evidence, current } = projection;
   const system = (value: string) => {
-    // Isolate old host projections before inspecting other system sections.
-    // Only the validated replacement may contain a dated historical fact.
-    for (const { part, marker } of slots) {
-      if (part.content) value = value.replaceAll(part.content, () => marker);
-    }
     if (evidence.contains(value)) {
       value = value.split("\n\n").filter((section) => !evidence.contains(section)).join("\n\n");
       if (evidence.contains(value)) return "";
     }
-    for (const { marker, content } of slots) value = value.replaceAll(marker, () => content);
     return value;
   };
   const stale = (value: unknown) =>
@@ -216,12 +222,15 @@ function projectRequest(
       const sections =
         m.sections &&
         Object.fromEntries(
-          Object.entries(m.sections).map(([k, v]) => [
-            k,
-            k === "persona" && typeof v === "string"
-              ? projectPersona(state.runId, summary ? undefined : state.persona, v)
-              : typeof v === "string" ? system(v) : v,
-          ]),
+          Object.entries(m.sections).map(([k, v]) => {
+            if (typeof v !== "string") return [k, v];
+            if (k === "persona") return [k, projectPersona(state.runId, summary ? undefined : state.persona, v)];
+            if (hasPrivate && k === "instructions") {
+              const fresh = projectInstructions(v, state.memoryPreface, sessionId, projection);
+              if (fresh !== undefined) return [k, summary ? null : fresh];
+            }
+            return [k, system(v)];
+          }),
         );
       messages.push({
         ...m,
@@ -293,9 +302,9 @@ function projectRequest(
 }
 
 export function memoryModels(state: DurableHostContext, models: Models): Models {
-  if (state.scheduleSource || (!state.roleCurrent && !state.memoryScope && !state.requestContextMessages?.some(kind)))
+  if (state.scheduleSource || (!state.roleCurrent && !state.memoryScope && !hasMemoryPreface(state)))
     return models;
-  function prepare(context: Context, options?: ModelsRequestTransforms) {
+  function prepare(context: Context, options?: ModelsRequestTransforms & { sessionId?: string }) {
     if (state.roleCurrent?.() === false) throw Error("Role revoked before request.");
     const checks: Array<() => void> = [];
     const projection = snapshot(state);
@@ -311,7 +320,7 @@ export function memoryModels(state: DurableHostContext, models: Models): Models 
       }
     }
     return {
-      context: projectRequest(context, state, checks, projection),
+      context: projectRequest(context, state, checks, projection, options?.sessionId),
       guard: {
         [beforeModelSend]: check,
         async transformHeaders(headers) {
