@@ -27,6 +27,8 @@ export interface EmbeddingDescriptor {
 export interface EmbeddingProvider {
   readonly descriptor: EmbeddingDescriptor;
   readonly stats: EmbeddingProviderStats;
+  /** Upper bound for one remote request, for callers that revalidate per send. */
+  readonly maxBatchSize?: number;
   embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
 }
 

@@ -85,6 +85,7 @@ async function postJson(
 
 /** Cloudflare Workers AI embeddings (BGE-M3 first candidate). */
 export class CloudflareEmbeddingProvider implements EmbeddingProvider {
+  readonly maxBatchSize = CLOUDFLARE_BATCH_SIZE;
   readonly descriptor: EmbeddingDescriptor;
   readonly stats: EmbeddingProviderStats = { providerRequests: 0, textsSent: 0, cacheHits: 0 };
   private readonly accountId: string;
@@ -94,7 +95,7 @@ export class CloudflareEmbeddingProvider implements EmbeddingProvider {
     if (!options.accountId || !options.apiToken) {
       throw new EmbeddingError(
         'EMBEDDING_NOT_CONFIGURED',
-        'Cloudflare embedding requires ATLAS_CF_ACCOUNT_ID and ATLAS_CF_API_TOKEN',
+        'Cloudflare embedding requires an account ID and API token',
       );
     }
     const model = options.model ?? '@cf/baai/bge-m3';
@@ -155,6 +156,7 @@ export class CloudflareEmbeddingProvider implements EmbeddingProvider {
 
 /** OpenAI-compatible embedding endpoint. */
 export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
+  readonly maxBatchSize = OPENAI_BATCH_SIZE;
   readonly descriptor: EmbeddingDescriptor;
   readonly stats: EmbeddingProviderStats = { providerRequests: 0, textsSent: 0, cacheHits: 0 };
   private readonly baseUrl: string;
@@ -170,7 +172,7 @@ export class OpenAiCompatibleEmbeddingProvider implements EmbeddingProvider {
     if (!options.baseUrl || !options.model || !options.apiKey.trim()) {
       throw new EmbeddingError(
         'EMBEDDING_NOT_CONFIGURED',
-        'OpenAI-compatible embedding requires ATLAS_OPENAI_BASE_URL, ATLAS_OPENAI_EMBED_MODEL and ATLAS_OPENAI_API_KEY',
+        'OpenAI-compatible embedding requires a base URL, model and API key',
       );
     }
     let endpoint: URL;

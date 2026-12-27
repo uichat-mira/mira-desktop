@@ -5,7 +5,7 @@ import {
   type EmbeddingProvider,
   type EmbeddingProviderStats,
 } from '../../src/embeddings.ts';
-import { tokenize } from '../../src/tokenizer.ts';
+import { tokenize } from '@ui-chat-mira/vector/tokenizer';
 
 function normalize(vector: Float32Array): Float32Array {
   let norm = 0;

@@ -31,6 +31,7 @@ class AtlasEmbedding implements EmbeddingProvider {
   }
   get descriptor() { return this.inner.descriptor; }
   get stats() { return this.inner.stats; }
+  get maxBatchSize() { return this.inner.maxBatchSize; }
   async embed(input: string[], signal?: AbortSignal) {
     try { return await this.inner.embed(input, signal); }
     catch (error) { return atlasFailure(error); }
@@ -163,18 +164,26 @@ export function createEmbeddingFromEnv(env: NodeJS.ProcessEnv = process.env): Em
     );
   }
   if (providerId === 'cloudflare') {
+    const { ATLAS_CF_ACCOUNT_ID: accountId, ATLAS_CF_API_TOKEN: apiToken } = env;
+    if (!accountId || !apiToken) {
+      throw new AtlasError('EMBEDDING_NOT_CONFIGURED', 'Cloudflare embedding requires ATLAS_CF_ACCOUNT_ID and ATLAS_CF_API_TOKEN');
+    }
     return new CloudflareEmbeddingProvider({
-      accountId: env.ATLAS_CF_ACCOUNT_ID ?? '',
-      apiToken: env.ATLAS_CF_API_TOKEN ?? '',
+      accountId, apiToken,
       model: env.ATLAS_CF_EMBED_MODEL,
       dimensions: Number(env.ATLAS_CF_EMBED_DIM ?? '1024'),
     });
   }
   if (providerId === 'openai-compatible' || providerId === 'openai') {
+    const { ATLAS_OPENAI_BASE_URL: baseUrl, ATLAS_OPENAI_API_KEY: apiKey, ATLAS_OPENAI_EMBED_MODEL: model } = env;
+    if (!baseUrl || !model || !apiKey?.trim()) {
+      throw new AtlasError(
+        'EMBEDDING_NOT_CONFIGURED',
+        'OpenAI-compatible embedding requires ATLAS_OPENAI_BASE_URL, ATLAS_OPENAI_EMBED_MODEL and ATLAS_OPENAI_API_KEY',
+      );
+    }
     return new OpenAiCompatibleEmbeddingProvider({
-      baseUrl: env.ATLAS_OPENAI_BASE_URL ?? '',
-      apiKey: env.ATLAS_OPENAI_API_KEY ?? '',
-      model: env.ATLAS_OPENAI_EMBED_MODEL ?? '',
+      baseUrl, apiKey, model,
       dimensions: Number(env.ATLAS_OPENAI_EMBED_DIM ?? '0'),
     });
   }
