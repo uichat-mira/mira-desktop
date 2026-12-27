@@ -64,7 +64,7 @@ function restart() {
   );
 }
 beforeEach(async () => {
-  vi.stubEnv("MIRA_MEMORY_EMBED_PORT", "");
+  vi.stubEnv("SETTINGS_SECRET", randomUUID());
   root = createTimestampedTestArtifactPath("memory", "chat-actions");
   fs.mkdirSync(root, { recursive: true });
   vi.stubEnv("JWT_SECRET", randomUUID());
@@ -88,6 +88,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close();
   resetDatabaseClients();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  discardMemoryIndex();
   vi.unstubAllEnvs();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -163,6 +166,7 @@ const search = (query: string, question = query) =>
 
 it("finds an early user message once, rejects changes and never searches temporary or foreign threads", async () => {
   const db=getSqlite();
+  vi.spyOn(encoding, "memoryEncoder").mockReturnValue(undefined);
   const first=turn("潮汐计划改在北楼三层");
   db.prepare("INSERT INTO threads(id,user_id,title,temporary) VALUES('temp',?,'',1),('other',?,'',0)").run(owner,account().login.owner);
   const insert=db.prepare("INSERT INTO messages(id,thread_id,role,content) VALUES(?,?,?,?)");
@@ -187,6 +191,163 @@ it("finds an early user message once, rejects changes and never searches tempora
   expect((await service.getOverview(owner)).records).toEqual([]);
 });
 
+const cloud = () => ({
+  provider: "cloudflare", model: "@cf/baai/bge-m3", dimensions: 2,
+  endpoint: "a".repeat(32), credential: randomUUID(), allowCloudTextEgress: true,
+});
+const embeddingUrl = "/memory/embedding";
+const saveModel = (payload: object) => app.inject({ method: "PUT", url: embeddingUrl, headers: user.headers, payload });
+const cloudResponse = (init?: RequestInit) => {
+  const { text } = JSON.parse(String(init?.body)) as { text: string[] };
+  return Response.json({ success: true, result: { data: text.map(() => [1, 0]) } });
+};
+
+it("isolates local and cloud traffic in all four Atlas and memory combinations", async () => {
+  const { AtlasHost, atlasDatabasePath } = await import("@/atlas/host");
+  const { AtlasModelSettings } = await import("@/atlas/model-config");
+  const host = new AtlasHost(atlasDatabasePath(root), () => {});
+  host.start(null);
+  const atlas = new AtlasModelSettings(host);
+  const wire = vi.fn<typeof fetch>(async (_url, init) => cloudResponse(init));
+  vi.stubGlobal("fetch", wire);
+  const fact = "对外演示首选深色投影主题";
+  const query = "客户现场展示应该用亮底还是暗底";
+  turn(fact);
+  const personal = cloud();
+  const library = { ...cloud(), endpoint: "b".repeat(32) };
+  try {
+    await atlas.restore();
+    expect((await app.inject({ url: embeddingUrl, headers: user.headers })).json().data).toMatchObject({
+      provider: "builtin", dimensions: 512, allowCloudTextEgress: false,
+    });
+    for (const remoteAtlas of [true, false]) {
+      await atlas.save(remoteAtlas ? library : { provider: "builtin" });
+      for (const remoteMemory of remoteAtlas ? [false, true] : [true, false]) {
+        if (remoteMemory || !remoteAtlas) {
+          const reply = await saveModel(remoteMemory ? personal : { provider: "builtin" });
+          expect(reply.statusCode).toBe(200);
+          expect(reply.body).not.toContain(personal.credential);
+        }
+        wire.mockClear();
+        const [answer] = await Promise.all([search(query), atlas.testConnection()]);
+        expect(answer.usedVector).toBe(true);
+        expect(answer.matches[0]?.text).toBe(fact);
+        const sent = wire.mock.calls.map(([url, data]) => ({
+          url: String(url), body: String(data?.body), auth: new Headers(data?.headers).get("authorization"),
+        }));
+        const memory = sent.filter(s => s.url.includes(personal.endpoint));
+        const knowledge = sent.filter(s => s.url.includes(library.endpoint));
+        expect(sent).toHaveLength((remoteMemory ? 2 : 0) + (remoteAtlas ? 1 : 0));
+        expect(knowledge).toHaveLength(Number(remoteAtlas));
+        for (const req of knowledge) {
+          expect(req.body).toContain("Atlas embedding connection test");
+          expect(req.body).not.toContain(fact);
+          expect(req.auth).toBe("Bearer " + library.credential);
+        }
+        expect(memory).toHaveLength(remoteMemory ? 2 : 0);
+        if (remoteMemory) {
+          expect(memory[1].body).toContain(fact);
+          expect(memory.every(r => r.auth === "Bearer " + personal.credential)).toBe(true);
+        }
+      }
+    }
+  } finally {
+    await atlas.close();
+    await host.close();
+  }
+}, 20000);
+
+it("binds a cloud grant to one owner, encrypts it and never forwards rejected requests", async () => {
+  const wire = vi.fn<typeof fetch>(async (_url, init) => cloudResponse(init));
+  vi.stubGlobal("fetch", wire);
+  const config = cloud();
+  const other = account();
+  const reply = await app.inject({ method: "PUT", url: embeddingUrl, payload: config });
+  expect(reply.statusCode).toBe(401);
+  for (const bad of [{ allowCloudTextEgress: false }, { credential: "" }, { userId: owner },
+    { endpoint: "http://other" }, { provider: "builtin" }]) {
+    expect((await saveModel({ ...config, ...bad })).statusCode).toBe(400);
+  }
+  const malformed = await app.inject({ method: "PUT", url: embeddingUrl,
+    headers: { ...user.headers, "content-type": "application/json" }, payload: '{"key":"' + config.credential });
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.body).not.toContain(config.credential);
+  expect((await saveModel(config)).statusCode).toBe(200);
+  const db = getSqlite();
+  const row = db.prepare("SELECT sealed FROM memory_embedding_settings WHERE user_id=?").get(owner);
+  expect(JSON.stringify(row)).not.toContain(config.credential);
+  expect((await app.inject({ url: embeddingUrl, headers: other.headers })).json().data.provider).toBe("builtin");
+  expect((await saveModel({ ...config, endpoint: "b".repeat(32), allowCloudTextEgress: false })).statusCode).toBe(400);
+  turn("个人专属演示约定");
+  for (const scope of [{ audience: "shared" as const }, { audience: "unknown" as const },
+    { audience: "desktop" as const, temporary: true }]) {
+    await expect(recall({ scope: { ...scope, userId: owner }, query: "演示", question: "演示" })).rejects.toThrow();
+  }
+  vi.stubEnv("SETTINGS_SECRET", randomUUID());
+  expect((await search("演示")).usedVector).toBe(false);
+  expect((await saveModel({ provider: "builtin" })).statusCode).toBe(200);
+  expect(wire).not.toHaveBeenCalled();
+});
+
+it("shares missing work across concurrent searches and keeps warm hits if a later batch fails", async () => {
+  const fact = "演示固定选择深色投影主题";
+  const query = "客户现场展示的背景颜色";
+  const wire = vi.fn<typeof fetch>(async (_url, init) => {
+    const { text } = JSON.parse(String(init?.body)) as { text: string[] };
+    if (text.includes("新增无关内容")) throw Error("offline");
+    return cloudResponse(init);
+  });
+  vi.stubGlobal("fetch", wire);
+  expect((await saveModel(cloud())).statusCode).toBe(200);
+  turn(fact);
+  const answers = await Promise.all([search(query), search(query)]);
+  expect(answers.every(result => result.matches[0]?.text === fact)).toBe(true);
+  const texts = wire.mock.calls.flatMap(([, init]) => JSON.parse(String(init?.body)).text);
+  expect(texts.filter(s => s === fact)).toHaveLength(1);
+  turn("新增无关内容");
+  const later = await search(query);
+  expect(later.usedVector).toBe(true);
+  expect(later.matches[0]?.text).toBe(fact);
+});
+
+it("aborts a cloud batch, rejects late results and invalidates previously returned evidence", async () => {
+  const config = cloud();
+  const wire = vi.fn<typeof fetch>(async (_url, init) => cloudResponse(init));
+  vi.stubGlobal("fetch", wire);
+  expect((await saveModel(config)).statusCode).toBe(200);
+  turn("演示约定首选暗底");
+  const prior = await search("演示");
+  const checkReceipt = () => app.inject({
+    method: "POST", url: "/memory/verify", headers: user.headers,
+    payload: { revision: prior.revision, sources: prior.matches.map(({ id, version, period, source }) =>
+      ({ id, version, period, source })) },
+  });
+  expect((await checkReceipt()).statusCode).toBe(200);
+  const insert = getSqlite().prepare("INSERT INTO messages(id,thread_id,role,content) VALUES(?,'thread','user',?)");
+  for (let i = 0; i < 24; i++) insert.run(randomUUID(), "会议安排第" + i + "号");
+  let finish!: () => void;
+  let sent!: AbortSignal;
+  const arrived = new Promise<void>(resolve => {
+    wire.mockClear().mockImplementationOnce(async (_url, init) => cloudResponse(init))
+      .mockImplementationOnce(async (_url, init) => {
+        sent = init!.signal!;
+        await new Promise<void>(done => { finish = done; resolve(); });
+        return cloudResponse(init);
+      });
+  });
+  const pending = search("会议");
+  await arrived;
+  expect((await saveModel({ provider: "builtin" })).statusCode).toBe(200);
+  expect(sent.aborted).toBe(true);
+  expect(prior.check).toThrow();
+  finish();
+  await expect(pending).rejects.toMatchObject({ code: "conflict" });
+  expect(wire).toHaveBeenCalledTimes(2);
+  expect((await checkReceipt()).statusCode).toBe(409);
+  expect(encoding.memoryModelView(owner)?.provider).toBe("builtin");
+  expect(getSqlite().prepare("SELECT 1 FROM memory_embedding_settings").get()).toBeUndefined();
+});
+
 it("keeps semantic coverage past 2048 fragments and only embeds an appended row", async () => {
   const db = getSqlite();
   const insert = db.prepare("INSERT INTO messages(id,thread_id,role,content) VALUES(?,'thread','user',?)");
@@ -196,7 +357,7 @@ it("keeps semantic coverage past 2048 fragments and only embeds an appended row"
     for (let i = start; i <= end; i++) insert.run(randomUUID(), i === 1920 ? target : "归档编号" + i);
   });
   let sent = 0;
-  const encoder = vi.spyOn(encoding, "localMemoryEncoder").mockReturnValue({
+  const encoder = vi.spyOn(encoding, "memoryEncoder").mockReturnValue({
     descriptor: { id: "local", model: "scale", dimensions: 2, fingerprint: "scale" },
     stats: { cacheHits: 0, providerRequests: 0, textsSent: 0 },
     async embed(texts) {
@@ -227,7 +388,7 @@ it("keeps semantic coverage past 2048 fragments and only embeds an appended row"
 
 it("checks canonical rows again after slow local encoding and falls back on encoder failure", async () => {
   const row=turn("琥珀项目暂停上线");
-  const encoder=vi.spyOn(encoding,"localMemoryEncoder");
+  const encoder=vi.spyOn(encoding,"memoryEncoder");
   try {
     const embed=vi.fn(async(input:string[])=>{
       if(input[0].includes("暂停")) getSqlite().prepare("DELETE FROM messages WHERE id=?").run(row.parent);

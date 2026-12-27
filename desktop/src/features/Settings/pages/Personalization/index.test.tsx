@@ -7,6 +7,8 @@ import PersonalizationSettings from "./index";
 
 const memoryApi = vi.hoisted(() => ({
   getMemoryOverview: vi.fn(),
+  getMemoryEmbedding: vi.fn(),
+  saveMemoryEmbedding: vi.fn(),
   updateMemorySettings: vi.fn(),
   setAutoRemember: vi.fn(),
 }));
@@ -18,6 +20,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await i18n.changeLanguage("en-US");
   vi.clearAllMocks();
+  memoryApi.getMemoryEmbedding.mockResolvedValue({ provider: "builtin", model: "bge-small-zh-v1.5" });
 });
 describe("Personalization", () => {
   it("keeps the two switches and leaves the single record list on the Memory page", async () => {
@@ -47,6 +50,34 @@ describe("Personalization", () => {
     expect(auto).toBeDisabled();
     expect(auto).toHaveAttribute("aria-checked", "true");
   });
+  it("requires separate consent, resets it on target change and revokes without another key", async () => {
+    const user = userEvent.setup();
+    memoryApi.getMemoryOverview.mockResolvedValue({ enabled: true, records: [] });
+    memoryApi.saveMemoryEmbedding.mockImplementation(async ({ credential, ...value }) => value);
+    render(<PersonalizationSettings />);
+    await user.click(await screen.findByRole("button", { name: "Use cloud" }));
+    const grant = screen.getByRole("checkbox", { name: /private memories/ });
+    const save = screen.getByRole("button", { name: "Authorize and switch" });
+    await user.type(screen.getByLabelText("Cloudflare account ID"), "a".repeat(32));
+    await user.type(screen.getByLabelText("Memory API key"), "private-test-key");
+    expect(save).toBeDisabled();
+    await user.click(grant);
+    expect(save).toBeEnabled();
+    await user.type(screen.getByLabelText("Model ID"), "-new");
+    expect(grant).not.toBeChecked();
+    expect(save).toBeDisabled();
+    expect(memoryApi.saveMemoryEmbedding).not.toHaveBeenCalled();
+    await user.click(grant);
+    await user.click(save);
+    expect(memoryApi.saveMemoryEmbedding).toHaveBeenCalledWith(expect.objectContaining({
+      allowCloudTextEgress: true, credential: "private-test-key", model: "@cf/baai/bge-m3-new",
+    }));
+    expect(screen.queryByDisplayValue("private-test-key")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Revoke and use on device" }));
+    expect(memoryApi.saveMemoryEmbedding).toHaveBeenLastCalledWith({ provider: "builtin" });
+    expect(await screen.findByRole("button", { name: "Use cloud" })).toBeEnabled();
+  });
+
   it("does not opt a disabled legacy account in", async () => {
     memoryApi.getMemoryOverview.mockResolvedValue({ enabled: false, records: [] });
     render(<PersonalizationSettings />);

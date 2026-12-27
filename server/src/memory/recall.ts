@@ -4,7 +4,7 @@ import { getSqlite } from "@/db";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { locate } from "./chat-action";
 import { privateVectors, discardVectors } from "./private-vectors";
-import { localMemoryEncoder } from "./memory-encoder";
+import { memoryEncoder, memoryModelRevision } from "./memory-encoder";
 import { memoryAllowed, type MemoryScope } from "./memory-access";
 import { asksAboutPast, obsoleteEvidence, projectionVersion } from "./memory-evidence";
 import { memoryService } from "./runtime";
@@ -137,10 +137,14 @@ function corpus(input: Query, view: MemoryProjectionState) {
 // A disposable, bounded document index. Neither queries nor result lists enter
 // the Atlas cache. Identical wording across accounts/epochs has different keys.
 type Indexed = { terms: Set<string> };
-const documents = new Map<string, Indexed>();
+let documents = new Map<string, Indexed>();
 export function discardMemoryIndex() {
   documents.clear();
   discardVectors();
+}
+
+function recallRevision(view: MemoryProjectionState, userId: number) {
+  return digest(memoryModelRevision(userId) + projectionVersion(view));
 }
 
 export function verifyEvidence(
@@ -150,7 +154,7 @@ export function verifyEvidence(
 ) {
   const view = read(input);
   const userId = input.scope.userId;
-  if (digest(projectionVersion(view)) !== revision) throw new MemoryChangeError("conflict");
+  if (recallRevision(view, userId) !== revision) throw new MemoryChangeError("conflict");
   const lookup = getSqlite().prepare(rows + " AND m.id=? AND m.thread_id=?");
   for (const item of matches) {
     if (item.period === "message") {
@@ -184,9 +188,9 @@ export function verifyEvidence(
 
 export async function recall(input: Query) {
   const view = read(input);
-  const revision = digest(projectionVersion(view));
-  const encoder = localMemoryEncoder();
-  const namespace = [input.scope.userId, view.access, encoder?.descriptor.fingerprint].join("/");
+  const revision = recallRevision(view, input.scope.userId);
+  const encoder = memoryEncoder(input.scope.userId);
+  const namespace = [input.scope.userId, view.access, memoryModelRevision(input.scope.userId), encoder?.descriptor.fingerprint].join("/");
   const query = input.query.trim().toLowerCase();
   const terms = tokenize(query).filter(
     (t) =>
@@ -196,21 +200,23 @@ export async function recall(input: Query) {
     /^(?:你|你都)?(?:还)?记得(?:我)?(?:哪些|什么)(?:事|内容)?[？?]?$|^what do you remember(?: about me)?\??$/iu.test(
       query,
     );
+  // Keep the leading window through a full scan. Evicting while iterating
+  // would cause every term set to miss on the next 2,049-row query.
+  const recent = new Map<string, Indexed>();
   const ranked = corpus(input, view).map(({ evidence, stamp }) => {
     const key = digest(JSON.stringify([namespace, stamp, evidence.text]));
-    let index = documents.get(key);
-    if (!index) {
-      index = { terms: new Set(tokenize(evidence.text)) };
-      documents.set(key, index);
-      if (documents.size > 2048) documents.delete(documents.keys().next().value!);
-    }
+    const index = documents.get(key) ?? { terms: new Set(tokenize(evidence.text)) };
+    if (recent.size < 2048) recent.set(key, index);
     const overlap = terms.filter((t) => index.terms.has(t)).length;
     const exact =
       (overview && evidence.period === "current") || evidence.text.toLowerCase().includes(query);
     const lexical = exact ? 2 : overlap / Math.max(1, terms.length);
     return { evidence, key, lexical, semantic: 0 };
   });
-  const validate = (items: Evidence[]) => verifyEvidence(input, revision, items);
+  documents = recent;
+  const validate = (items: Evidence[], scope = input) => {
+    verifyEvidence(scope, revision, items);
+  };
   let usedVector = false;
   if (encoder && ranked.length) {
     const deadline = AbortSignal.timeout(5000);
@@ -225,25 +231,33 @@ export async function recall(input: Query) {
         for (let j = 0; j < needle.length; j++) sum += needle[j] * vector[j];
         return sum >= 0.52 ? sum : 0;
       }
+      // Validate live evidence before *each* outgoing HTTP request.
+      const batchSize = encoder.descriptor.id === "cloudflare" ? 10 : 16;
       const pending: typeof ranked = [];
       for (const row of ranked) {
         const vector = cache.get(row.key);
-        if (vector) row.semantic = similarity(vector);
-        else if (pending.length < 128) pending.push(row);
+        if (vector) {
+          row.semantic = similarity(vector);
+          usedVector = true;
+        } else if (pending.length < 128) pending.push(row);
       }
-      for (let i = 0; i < pending.length; i += 16) {
-        const batch = pending.slice(i, i + 16);
+      // A later batch timing out must not hide successfully indexed history.
+      for (let i = 0; i < pending.length; i += batchSize) {
+        const batch = pending.slice(i, i + batchSize);
         const evidence = batch.map((r) => r.evidence);
-        validate(evidence);
-        const vectors = await encoder.embed(batch.map((r) => r.evidence.text), signal);
+        const vectors = await cache.fill(batch.map(r => r.key), async missing => {
+          signal.throwIfAborted();
+          validate(evidence);
+          const fresh = await encoder.embed(missing.map(j => evidence[j].text), signal);
+          signal.throwIfAborted();
+          validate(evidence);
+          return fresh;
+        });
         signal.throwIfAborted();
         validate(evidence);
-        batch.forEach((row, j) => {
-          cache.set(row.key, vectors[j]);
-          row.semantic = similarity(vectors[j]);
-        });
+        usedVector = true;
+        batch.forEach((row, j) => { row.semantic = similarity(vectors[j]); });
       }
-      usedVector = true;
     } catch (error) {
       input.signal?.throwIfAborted();
       if (error instanceof MemoryChangeError) throw error;
@@ -263,6 +277,6 @@ export async function recall(input: Query) {
   }
   validate(matches);
   // Pi releases the tool's signal before dispatching the next generation.
-  const check = () => verifyEvidence({ ...input, signal: undefined }, revision, matches);
+  const check = () => validate(matches, { ...input, signal: undefined });
   return { matches, revision, usedVector, check };
 }

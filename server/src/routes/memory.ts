@@ -1,6 +1,8 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest, RouteGenericInterface } from "fastify";
 import { z } from "zod";
-import { requireAuth } from "@/db/auth.db.js";
+import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
+import { memoryModelView, saveMemoryModel } from "@/memory/memory-encoder.js";
+import { errorResponse } from "@/utils/response.js";
 import { memoryAllowed } from "@/memory/memory-access.js";
 import { memoryService } from "@/memory/runtime.js";
 import {
@@ -11,7 +13,7 @@ import {
 } from "@/memory/types.js";
 import { errorEnvelope, idParamsSchema, successEnvelope } from "@/routes/schema-helpers.js";
 import { success } from "@/utils/index.js";
-import { badRequest, createRouteError, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, createRouteError, forbidden, notFound, routeHandler, sendRouteError } from "@/utils/route-errors.js";
 
 const MEMORY_KIND_VALUES = ["preference", "fact", "decision", "constraint"] as const;
 
@@ -131,6 +133,28 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
       throw forbidden("Memory management requires the local owner");
     }
   });
+
+  const requireOwnerLogin = async (request: FastifyRequest) => {
+    const header = request.headers.authorization;
+    if (!header?.startsWith("Bearer ") || !verifyLocalBrowserProfileToken(header.slice(7))) {
+      throw forbidden("Memory model settings require local login");
+    }
+  };
+  app.get("/memory/embedding", { preHandler: requireOwnerLogin }, memoryHandler("Read memory model", async request =>
+    success(memoryModelView(request.authUser!.id)),
+  ));
+  app.put("/memory/embedding", {
+    preHandler: requireOwnerLogin,
+    errorHandler(error, request, reply) {
+      // JSON syntax errors can quote a credential. Do not log or echo input.
+      if (error.code?.startsWith("FST_ERR_CTP_") || error instanceof SyntaxError) {
+        return reply.code(400).send(errorResponse("Invalid memory settings", "INVALID_ARGUMENT"));
+      }
+      return sendRouteError(error, request, reply);
+    },
+  }, memoryHandler("Save memory model", async request =>
+    success(saveMemoryModel(request.authUser!.id, request.body)),
+  ));
 
   for (const command of ["open", "select", "once", "apply", "cancel", "confirm", "retry", "undo"] as const) {
     app.post("/memory/chat/" + command, memoryHandler("Memory chat action", async (request) => {

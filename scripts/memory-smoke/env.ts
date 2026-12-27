@@ -12,5 +12,4 @@ Object.assign(process.env, {
   UI_CHAT_DATABASE_DIR: base,
   UI_CHAT_LOG_DIR: base,
   UI_CHAT_WORKSPACE_ROOT: base,
-  MIRA_MEMORY_EMBED_PORT: "",
 });

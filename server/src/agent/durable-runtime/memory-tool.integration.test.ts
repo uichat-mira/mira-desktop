@@ -435,7 +435,6 @@ async function invoke(text: string, args: Record<string, unknown>, audience?: "o
 
 it("keeps the weekly preference across a one-off, 64 unrelated facts and a fresh Pi thread", async () => {
   const generate = vi.spyOn(utilityModel, "generateText").mockRejectedValue(Error("offline"));
-  vi.stubEnv("MIRA_MEMORY_EMBED_PORT", "");
   try {
     await invoke(request, remember);
     await send("这次周报先写过程，最后给结论");

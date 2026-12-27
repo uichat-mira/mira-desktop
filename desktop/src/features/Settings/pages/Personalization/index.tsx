@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Brain, Sparkles } from "lucide-react";
+import MemoryEmbeddingSettings from "./MemoryEmbeddingSettings";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import { Select, Switch, TextArea, TextInput } from "@/shared/ui";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
@@ -179,6 +180,7 @@ export default function PersonalizationSettings() {
             />
           </SectionCardRow>
 
+          {memory && <MemoryEmbeddingSettings />}
           {memoryError ? (
             <div className="border-t border-border px-4 py-3 text-xs text-danger-text">
               {memoryError}

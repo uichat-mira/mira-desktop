@@ -9,6 +9,7 @@ class PrivateVectors {
   private readonly remove;
   private readonly keys;
   private scans = 0;
+  private writing = Promise.resolve();
   constructor(readonly namespace: string) {
     this.db.exec(`
       PRAGMA cache_size=-4096;
@@ -26,8 +27,24 @@ class PrivateVectors {
     return bytes && new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   }
 
-  set(key: string, value: Float32Array) {
-    this.put.run(key, new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  // Serialize only refills for this owner and grant. A query that was waiting
+  // rechecks the keys and sends only gaps left by the preceding batch.
+  fill(keys: string[], encode: (missing: number[]) => Promise<Float32Array[]>) {
+    const work = this.writing.then(async () => {
+      const vectors = keys.map(key => this.get(key));
+      const missing = vectors.flatMap((value, i) => value ? [] : [i]);
+      if (missing.length) {
+        const fresh = await encode(missing);
+        missing.forEach((index, i) => {
+          const value = fresh[i];
+          this.put.run(keys[index], new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+          vectors[index] = value;
+        });
+      }
+      return vectors.map(value => value!);
+    });
+    this.writing = work.then(() => {}, () => {});
+    return work;
   }
 
   // Eligibility is always decided from live sources. Pruning is only for space.

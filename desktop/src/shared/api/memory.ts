@@ -1,5 +1,23 @@
 import { del, get, patch, post, put } from "@/shared/lib/request";
 
+export type MemoryCloudModel = {
+  provider: "cloudflare" | "openai-compatible";
+  model: string;
+  dimensions: number;
+  endpoint: string;
+  credential: string;
+  allowCloudTextEgress: boolean;
+};
+export type MemoryEmbedding = {
+  provider: "builtin" | MemoryCloudModel["provider"];
+  model: string;
+  dimensions: number;
+  endpoint: string;
+};
+export const getMemoryEmbedding = () => get<MemoryEmbedding | null>("/memory/embedding");
+export const saveMemoryEmbedding = (config: MemoryCloudModel | { provider: "builtin" }) =>
+  put<MemoryEmbedding>("/memory/embedding", config);
+
 export type MemoryKind = "preference" | "fact" | "decision" | "constraint";
 
 export interface MemoryRecord {
