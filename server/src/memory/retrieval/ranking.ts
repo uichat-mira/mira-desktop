@@ -9,28 +9,36 @@ const overviewQuestion =
 
 export type Candidate = { evidence: Evidence; key: string; score: number };
 
-let documents = new Map<string, Set<string>>();
+const documents = {
+  recall: new Map<string, Set<string>>(),
+  subset: new Map<string, Set<string>>(),
+};
 
-export function discardTerms() {
-  documents.clear();
+export function sourceKey(namespace: string, stamp: string | undefined, text: string) {
+  return sha256Hex(JSON.stringify([namespace, stamp, text]));
 }
 
-export function rankByTerms(query: string, namespace: string, entries: Entry[]): Candidate[] {
+export function discardTerms() {
+  documents.recall.clear();
+  documents.subset.clear();
+}
+
+export function rankByTerms(query: string, namespace: string, entries: Entry[], purpose: keyof typeof documents = "recall"): Candidate[] {
   const terms = tokenize(query).filter(term => !ignoreTerm.test(term));
   const overview = overviewQuestion.test(query);
   // Keep the leading window through a full scan. Evicting while iterating
   // would cause every term set to miss on the next 2,049-row query.
   const recent = new Map<string, Set<string>>();
   const candidates = entries.map(({ evidence, stamp }) => {
-    const key = sha256Hex(JSON.stringify([namespace, stamp, evidence.text]));
-    const tokens = documents.get(key) ?? new Set(tokenize(evidence.text));
+    const key = sourceKey(namespace, stamp, evidence.text);
+    const tokens = documents[purpose].get(key) ?? new Set(tokenize(evidence.text));
     if (recent.size < TERM_CACHE_SIZE) recent.set(key, tokens);
     const exact =
       (overview && evidence.period === "current") || evidence.text.toLowerCase().includes(query);
     const overlap = terms.filter(term => tokens.has(term)).length;
     return { evidence, key, score: exact ? 2 : overlap / Math.max(1, terms.length) };
   });
-  documents = recent;
+  documents[purpose] = recent;
   return candidates;
 }
 

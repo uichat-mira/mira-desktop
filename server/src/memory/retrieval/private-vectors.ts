@@ -29,12 +29,13 @@ class PrivateVectors {
 
   // Serialize only refills for this owner and grant. A query that was waiting
   // rechecks the keys and sends only gaps left by the preceding batch.
-  fill(keys: string[], encode: (missing: number[]) => Promise<Float32Array[]>) {
+  fill(keys: string[], encode: (missing: number[]) => Promise<Float32Array[]>, validate: () => void) {
     const work = this.writing.then(async () => {
       const vectors = keys.map(key => this.get(key));
       const missing = vectors.flatMap((value, i) => value ? [] : [i]);
       if (missing.length) {
         const fresh = await encode(missing);
+        validate();
         missing.forEach((index, i) => {
           const value = fresh[i];
           this.put.run(keys[index], new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
@@ -63,14 +64,20 @@ class PrivateVectors {
   }
 }
 
-const indexes = new Map<number, PrivateVectors>();
+// Keep one active grant per purpose. A subset has no authority to prune
+// the full corpus. If grants match, reuse the same vectors and refill queue.
+type Indexes = { recall?: PrivateVectors; subset?: PrivateVectors };
+const indexes = new Map<number, Indexes>();
 
-export function privateVectors(owner: number, namespace: string) {
-  const old = indexes.get(owner);
+export function privateVectors(owner: number, namespace: string, purpose: keyof Indexes = "recall") {
+  const pair = indexes.get(owner) ?? {};
+  const old = pair[purpose];
   if (old?.namespace === namespace) return old;
-  discardVectors(owner);
-  const index = new PrivateVectors(namespace);
-  indexes.set(owner, index);
+  const other = purpose === "recall" ? pair.subset : pair.recall;
+  const index = other?.namespace === namespace ? other : new PrivateVectors(namespace);
+  if (old !== other) old?.close();
+  pair[purpose] = index;
+  indexes.set(owner, pair);
   return index;
 }
 
@@ -78,7 +85,9 @@ export function discardVectors(owner?: number) {
   if (owner === undefined) {
     for (const key of indexes.keys()) discardVectors(key);
   } else {
-    indexes.get(owner)?.close();
+    const pair = indexes.get(owner);
+    pair?.recall?.close();
+    if (pair?.subset !== pair?.recall) pair?.subset?.close();
     indexes.delete(owner);
   }
 }

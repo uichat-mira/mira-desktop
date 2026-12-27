@@ -90,7 +90,7 @@ function appendFragments(result: Entry[], row: Raw, content: string) {
   }
 }
 
-function recordEntries(userId: number, view: MemoryProjectionState, past: boolean) {
+export function recordEntries(userId: number, view: MemoryProjectionState, past: boolean) {
   const result: Entry[] = [];
   const records = past ? [...view.historical, ...view.current] : view.current;
   for (const record of records) {
