@@ -42,4 +42,3 @@ process.on("message", async (input) => {
   for (const text of input) vectors.push(await encode(text));
   process.send(vectors);
 });
-

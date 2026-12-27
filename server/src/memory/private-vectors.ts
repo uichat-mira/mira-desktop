@@ -81,4 +81,3 @@ export function discardVectors(owner?: number) {
     indexes.delete(owner);
   }
 }
-
