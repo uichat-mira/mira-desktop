@@ -23,11 +23,25 @@ export interface MemoryChatRequest {
   choice?: string;
 }
 
+// The opaque token references exactly one original fragment and its current
+// step. The client never supplies a role, revision, or text to be persisted.
+export interface MemoryChatPreference {
+  content: string;
+  scope: "choose" | "persona" | "shared";
+  state: "pending" | "done" | "once" | "cancelled" | "expired" | "undone" | "failed";
+  token?: string;
+  persona?: string;
+  addressMode?: "inherit" | "none" | "custom";
+  retry?: "commit" | "undo";
+}
+
 export interface MemoryChatView {
+  preferences?: MemoryChatPreference[];
   action: "remember" | "correct" | "forget" | "source";
   state:
     | "none"
     | "choose"
+    | "preferences"
     | "scope"
     | "preview"
     | "done"

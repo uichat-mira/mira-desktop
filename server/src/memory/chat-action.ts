@@ -5,6 +5,7 @@ import type { AgentRunRuntimeInput } from "@/agent/types";
 import { getSqlite } from "@/db";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { badRequest, notFound } from "@/utils/route-errors";
+import { proposePreferences, preferenceView, type PreferenceProposal } from "./chat-preferences.js";
 import { memoryToolInput, relatedSignature, resolveMemoryIntent } from "./chat-intent.js";
 import { privateMemoryScope } from "./memory-access.js";
 import { effectiveMemories } from "./memory-selection.js";
@@ -104,6 +105,9 @@ function origin(userId: number, t: MemoryChatTarget, tool: boolean) {
     userId,
     source,
     original: row.content,
+    desktop: input.desktopOrigin && !input.channelAccess && scope.audience === "desktop"
+      ? { roleBinding: input.roleBinding, persona: input.persona }
+      : undefined,
     evidence: bindPreferenceScope(source.userMessageId, row.content),
     recent,
     binding: hash([source, row.content, scope.access, scope.audience, input.channelAccess]),
@@ -190,12 +194,18 @@ function interact(
   const stored = store.read();
   let row: Interaction;
   if (stored) {
-    row = JSON.parse(stored) as Interaction;
+    const saved = JSON.parse(stored) as Interaction | PreferenceProposal;
+    if ("fragments" in saved) return preferenceView(store, o, saved, command, token, choice);
+    row = saved;
     if (row.binding !== o.binding) throw unavailable();
   } else {
     if (command !== "invoke") throw unavailable();
     const args = memoryToolInput.safeParse(raw);
     if (!args.success) throw badRequest("Invalid memory command");
+    if (args.data.action === "remember" || args.data.action === "correct") {
+      const proposal = proposePreferences(o, store);
+      if (proposal) return preferenceView(store, o, proposal, command);
+    }
     const plan = resolveMemoryIntent(args.data, o.original, store.current, o.recent, o.evidence);
     if (!plan) {
       const noChange: Interaction = {
@@ -406,6 +416,8 @@ export async function executeMemoryAction(
     if (scope === "mixed") return "请分开核对相处设置和通用要求。尚未保存。";
   }
   switch (result.state) {
+    case "preferences":
+      return "相处偏好由本人在原回复下逐项核对。不能代替本人选择或承诺已经保存。";
     case "done":
       return result.action === "remember" ? "已记住。" : "已更新。";
     case "choose":

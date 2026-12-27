@@ -14,7 +14,7 @@ const prefix =
 const everyone =
   /^(?:(?:所有|全部|任何|任意|每个|各个)的?(?:人格|角色)|全局(?:通用|生效|适用|偏好|称呼|记住|(?=叫我|[:,]))|(?:无论|不论|不管)(?:用|换成|是)?(?:哪个|什么)人格|(?:all|every) personas?\b)/iu;
 const address =
-  /(?:叫|喊)我(?!开会|起床|参加|回来|去|来|帮忙|一下)|称呼我|称我|怎么称呼|对我的称呼|昵称|自称|\b(?:address me as|refer to me as|call me (?!back\b|at\b|when\b|after\b|before\b|on\b|in\b|for\b|tomorrow\b|today\b|every\b|\+?\d))/iu;
+  /(?:叫|喊)我(?!开会|起床|参加|回来|去|来|帮忙|一下)|称呼我|称我|怎么称呼|对我的称呼|清空称呼|清除称呼|沿用通用称呼|恢复默认称呼|昵称|自称|\b(?:address me as|refer to me as|call me (?!back\b|at\b|when\b|after\b|before\b|on\b|in\b|for\b|tomorrow\b|today\b|every\b|\+?\d))/iu;
 const conversation =
   /说话|(?:跟我|和我|对我)(?:聊天|交流|相处)|反驳|不同意我|提(?:出)?(?:异议|意见)|有分歧|意见不一致|\b(?:your tone|speak to me|disagree with me)\b/iu;
 const personaContext = /(?:这个|当前|其他|别的|该|另一个)(?:人格|角色)|当你是|扮演|以.{1,20}(?:身份|口吻)|切换到.{1,20}(?:人格|角色)/u;

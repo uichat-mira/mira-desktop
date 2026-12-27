@@ -5,6 +5,7 @@ import { changeConsolidation, readConsolidation, type ConsolidationState, type S
 import { observe, observations, type Observation } from "./learning/observations.js";
 import { isMemoryKind } from "./file-memory.repository.js";
 import { effectiveMemories, projectMemory } from "./memory-selection.js";
+import { fragmentClaim } from "./chat-fragment-claim.js";
 import { isValidContent } from "./memory-policy.js";
 import {
   appendRevision,
@@ -259,7 +260,8 @@ export interface MemoryActionStore {
   sources(id:string): MemorySource[];
   read(): string | undefined;
   save(state: string): void;
-  publish(change: MemoryChange): MemoryReceipt;
+  reserveFragments(canReplace: (previous: string) => boolean): boolean;
+  publish(change: MemoryChange, sourceKind?: "fragment"): MemoryReceipt;
 }
 
 export class VersionedMemoryRepository {
@@ -313,10 +315,16 @@ export class VersionedMemoryRepository {
         save: state => {
           db.prepare("INSERT INTO chat_actions VALUES (?,?) ON CONFLICT(key) DO UPDATE SET state=excluded.state").run(key,state);
         },
-        publish: change => db.transaction(() => {
+        reserveFragments: canReplace => fragmentClaim(db, source, key).reserve(canReplace),
+        publish: (change, sourceKind) => db.transaction(() => {
           const replay = lookup(db, change, source);
           if (replay) return replay;
-          if (change.action !== "undo" && !consumeSource(db, source)) throw new MemoryChangeError("conflict");
+          if (change.action !== "undo") {
+            const accepted = sourceKind === "fragment"
+              ? fragmentClaim(db, source, key).consume()
+              : consumeSource(db, source);
+            if (!accepted) throw new MemoryChangeError("conflict");
+          }
           return commit(db, change, source);
         })(),
       });

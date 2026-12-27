@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getSqlite } from "@/db";
 import { hasSqliteColumn, hasSqliteTable } from "./sqlite-utils";
 import { initializeRoleDefaults, initializeThreadSelections, clearRoleDefault } from "./role-selection";
+import { initializeRolePreferenceReceipts } from "./repositories/role-chat-preferences";
 import { roleConflict } from "./repositories/role.repository";
 
 export function initializeRoleLifecycle() {
@@ -53,6 +54,7 @@ export function initializeThreadRoleBindings() {
       END;
   `);
   initializeThreadSelections();
+  initializeRolePreferenceReceipts();
 }
 
 // Local instance IDs are unique and never recycled. The first toggle replaces
