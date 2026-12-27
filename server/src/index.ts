@@ -62,6 +62,7 @@ import integrationsRoute from "@/routes/integrations/index.js";
 import skillsRoutes from "@/routes/skills/index.js";
 import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
+import { attachCloudServices } from "@/mcp/cloud-services.js";
 import mcpRoutes from "@/mcp/routes.js";
 import {
   initializeExternalMcpDatabase,
@@ -165,6 +166,7 @@ const readSwaggerLogo = async () => {
   return fs.readFile(logoPath);
 };
 
+let cloudServices: ReturnType<typeof attachCloudServices> | undefined;
 let scheduleIpc: ReturnType<typeof attachScheduleIpc>;
 const scheduleHost = new ScheduleHost({
   onStatus: (nextAt) => scheduleIpc?.publish(nextAt),
@@ -178,6 +180,7 @@ const scheduleHost = new ScheduleHost({
 app.setErrorHandler(sendRouteError);
 
 app.addHook("onClose", async () => {
+  cloudServices?.dispose();
   if (scheduleIpc) scheduleIpc.dispose();
   else scheduleHost.stop();
   canonicalMessageCleanupService.stop();
@@ -525,6 +528,9 @@ const start = async () => {
     registerScheduleExecution(scheduleHost);
     void scheduleHost.start();
     scheduleIpc = attachScheduleIpc(scheduleHost);
+    if (process.env.UI_CHAT_CLOUD_IPC_CHILD === "1" && process.send) {
+      cloudServices = attachCloudServices(process);
+    }
     try {
       atlasHost.start(null);
       try {

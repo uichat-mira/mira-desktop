@@ -58,6 +58,8 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `onObservationQuery(listener)`：仅处理 Main 发起的一次性 Thread Browser membership 查询与 P5.2 新建后台 Tab 请求，不向 Renderer 开放 Agent 调用、页面脚本或通用 IPC。
 - `window.cloudAccount`
   - Cloud Account 的既有窄能力合同；账号凭据仍只由 Electron Main 持有
+- `window.cloudServices`
+  - 云账号页和连接器页通过 shared/platform/cloudServices 读取同一份目录、图标与发现状态，刷新授权或更新本机选择。
 
 `window.desktopApi` legacy runtime bridge 与 `window.electronAPI` generic IPC passthrough 已退役。renderer 不应知道或拼写 `desktop:*` / `cloud-account:*` channel；这些 channel 只是 preload 与 Electron Main 之间的内部实现细节。
 
@@ -244,6 +246,21 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   could not be contacted.
 - Manual packaged-app callback smoke remains required on Windows/macOS before
   claiming native end-to-end acceptance.
+
+## DSK-098 / AGT-202 · Mira ID 云连接器
+
+桌面端消费 [Cloud Auth V1 服务目录与凭据](https://github.com/uichat-mira/cloud-auth/blob/prod/docs/open-platform-service-credentials-v1.md)。
+登录与本地属主验证沿用 Cloud Account。只有受管 Backend 在私有通道
+`mira:application-services:v1` 声明支持 V1 MCP 和 Streamable HTTP 后，Main 才展示对应服务。
+独立运行的 Backend 没有此入口。中继开关、Host Grant、手机专属目录和手工 MCP 配置均不参与这条链路。
+
+1. Main 读取 `GET /v1/application-services`。逐项检查目标终端、协议与版本、来源、资源和修订后，按应用实例聚合。图标只经 Cloud Auth 的 `GET /v1/application-brand/{appId}` 获取，省略凭据、拒绝重定向、限制图片类型和大小。页面不能指定取图或取票地址。
+2. `cloud-services:status`、`:brand`、`:refresh`、`:change` 只对经过本地身份校验的应用主窗口开放。`:changed` 仅提示重新读取。打开页面只读取状态。首次启用和允许 Mira 使用是两项选择。加密的账号记录仅增加已启用服务的绑定摘要及智能体选择，摘要覆盖本地账号、云账号、设备、应用、服务、资源、授权与声明修订、端点、协议版本和范围。
+3. 启用或恢复有效选择后，Main 按绑定合并并发，最多同时发现两项服务。使用目录的 `appId` 和 `serviceId` 请求 `POST /v1/application-services/{appId}/{serviceId}/credential`，正文只有 `resource` 和 `expectedRevision`。Main 比对签发响应与当前绑定。资源服务负责验签和业务权限检查。
+4. 受管子进程只收到单次发现所需的地址、短票、关联标识和有效期。Pi MCP 使用 `2026-07-28`，依次执行 `server/discover` 与 `tools/list`。发现结束关闭客户端，工具定义仅在进程内保存。返回页面的只有状态和工具名。此阶段不注册为模型可调用工具，不执行 `tools/call`。
+5. 目录最多缓存五分钟，显式刷新和回到前台时检查，已启用服务到期后复核。工具有效期还受短票和会话到期限制。停用、切号、断开私有通道、会话失效或授权变化时撤下旧工具，迟到结果无效。目录暂不可用时保留展示并暂停使用，确认撤权或修订冲突则清除相关选择。纯图标变化保留选择。
+
+目录样本、替换和撤权场景见 `electron/cloud-services.test.cjs`。实际 Pi 协议次序、版本拒绝、工具隔离与清理见 `server/src/mcp/cloud-services.test.ts`。
 
 ## G08 文件 Workbench 原生边界
 

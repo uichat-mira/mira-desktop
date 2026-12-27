@@ -1,6 +1,7 @@
 declare global {
   interface Window {
     cloudAccount?: import("./shared/platform/cloudAccount").CloudAccountBridge;
+    cloudServices?: import("./shared/platform/cloudServices").CloudServicesBridge;
     desktopRuntime?: {
       hostKind: "browser" | "electron";
       platform: string;

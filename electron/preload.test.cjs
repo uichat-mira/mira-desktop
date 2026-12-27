@@ -66,6 +66,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
 
   assert.deepEqual([...exposed.keys()].sort(), [
     "cloudAccount",
+    "cloudServices",
     "desktopBrowser",
     "desktopRuntime",
     "desktopSchedule",
@@ -78,6 +79,7 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
 
   assert.deepEqual(Object.keys(exposed.get("desktopWorkspaceFiles")), ["perform"]);
   assert.deepEqual(Object.keys(exposed.get("desktopUserTerminal")), ["mount","close"]);
+  assert.deepEqual(Object.keys(exposed.get("cloudServices")).sort(), ["brand", "change", "refresh", "status", "subscribe"]);
   const desktopShell = exposed.get("desktopShell");
   assert.deepEqual(Object.keys(desktopShell), ["openExternal", "syncScheduleSession"]);
 

@@ -24,6 +24,7 @@ const empty = {
 
 afterEach(() => {
   delete window.cloudAccount;
+  delete window.cloudServices;
   vi.restoreAllMocks();
   localAuth.token = "signed.local.jwt";
 });
@@ -35,6 +36,41 @@ describe("DSK-005 Cloud Account page", () => {
     expect(screen.getByText("移动访问")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "云账号", exact: true }).closest(".max-w-none")).not.toBeNull();
     expect(screen.queryByRole("button", { name: /系统浏览器登录/ })).not.toBeInTheDocument();
+  });
+
+  it("aggregates authorized services by app, shows network failure and removes revoked services", async () => {
+    const user = { id: "owner", username: "cloud-owner" };
+    window.cloudAccount = {
+      status: vi.fn().mockResolvedValue({ ...empty, status: "signed_in", account: user }),
+      setLocalSession: vi.fn(), retrySession: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn(),
+      readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(), enableRelay: vi.fn(), disableRelay: vi.fn(),
+      resetLocalCredentials: vi.fn(), subscribe: vi.fn().mockReturnValue(() => {}),
+    };
+    const service = { key: "one", serviceId: "mail", name: "Mail", enabled: false, allowAgent: false,
+      state: "idle", scopes: ["mail.read"], tools: [] };
+    const apps = [{ appId: "app-mail", name: "Office", origin: "https://office.example",
+      services: [service, { ...service, key: "two", name: "Calendar", enabled: true }] }];
+    let notify = () => {};
+    const change = vi.fn();
+    window.cloudServices = {
+      status: vi.fn().mockResolvedValueOnce({ phase: "ready", apps, conflicts: 0 })
+        .mockResolvedValueOnce({ phase: "unavailable", apps, conflicts: 0 })
+        .mockResolvedValue({ phase: "ready", apps: [], conflicts: 0 }),
+      subscribe(listener) { notify = listener; return () => {}; },
+      change, refresh: vi.fn(async () => notify()), brand: vi.fn(),
+    };
+    render(<CloudAccountPage />);
+    fireEvent.click(await screen.findByText("Office"));
+    expect(screen.getByText("1 / 2 已启用")).toBeVisible();
+    expect(screen.getByText("Calendar")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText(/暂时无法刷新授权/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "在本机启用" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText(/暂无可在本机使用/)).toBeVisible();
+    expect(screen.queryByText("Office")).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    expect(window.cloudAccount.enableRelay).not.toHaveBeenCalled();
   });
 
   it("starts OAuth without showing or requesting phone access", async () => {

@@ -29,6 +29,18 @@ const desktopRuntime = {
   backendUrl,
 };
 
+contextBridge.exposeInMainWorld("cloudServices", {
+  status: token => ipcRenderer.invoke("cloud-services:status", token),
+  refresh: token => ipcRenderer.invoke("cloud-services:refresh", token),
+  change: (token, key, action) => ipcRenderer.invoke("cloud-services:change", token, key, action),
+  brand: (token, appId) => ipcRenderer.invoke("cloud-services:brand", token, appId),
+  subscribe: callback => {
+    const listener = () => callback();
+    ipcRenderer.on("cloud-services:changed", listener);
+    return () => ipcRenderer.removeListener("cloud-services:changed", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("cloudAccount", {
   status: () => ipcRenderer.invoke("cloud-account:status"),
   setLocalSession: token => ipcRenderer.invoke("cloud-account:local-session", token),

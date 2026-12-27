@@ -1,5 +1,6 @@
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import { catalog, catalogEntryMatchesUrl, describeEntry, type CatalogEntry } from "./catalog";
+import CloudServices from "./CloudServices";
 import { useBuiltin } from "./useBuiltin";
 import { getWenshuAgent } from "@/shared/api/wenshu";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -268,6 +269,13 @@ export default function ConnectorsPage() {
     );
   }
 
+  const empty = !showAtlas && !showWenshu && !servers.length && !entries.length &&
+    (!showMine || (hasInstalledSnapshot && !installedError)) && (
+      <p className="py-10 text-center text-sm text-text-secondary">
+        {t(keyword ? "app.connectors.noMatches" : "app.connectors.custom.emptyTitle")}
+      </p>
+    );
+
   return (
     <AppPageLayout
       miniTitle={t("app.navigation.extensions")}
@@ -310,6 +318,7 @@ export default function ConnectorsPage() {
         <div className={`${EXTENSION_CATALOG_SCROLL_CLASS} space-y-4`}>
           {showMine && installedError && <Alert variant="warning" title={installedError} />}
           {showMine && !hasInstalledSnapshot && isInstalledLoading && <p>{t("settings.mcp.config.loading")}</p>}
+          {showMine ? <CloudServices keyword={keyword} empty={empty} /> : empty}
           <div className={EXTENSION_CATALOG_GRID_CLASS}>
             {showAtlas && (
               <ExtensionCard name={atlasName} source={builtin + " · " + t("app.connectors.local")}
@@ -353,11 +362,6 @@ export default function ConnectorsPage() {
               );
             })}
           </div>
-          {!showAtlas && !showWenshu && !servers.length && !entries.length && (!showMine || (hasInstalledSnapshot && !installedError)) && (
-            <p className="py-10 text-center text-sm text-text-secondary">
-              {t(keyword ? "app.connectors.noMatches" : "app.connectors.custom.emptyTitle")}
-            </p>
-          )}
         </div>
       </div>
 

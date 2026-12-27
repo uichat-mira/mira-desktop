@@ -27,6 +27,7 @@ let devBackendLaunch = null;
 let devBackendWatcher = null;
 
 let cloudAccount;
+let detachCloudServices;
 let cloudCallbackRegistered = false;
 const queuedCloudCallbacks = [];
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -196,6 +197,13 @@ cloudOwnerAction("cloud-account:retry-session", () => cloudAccount.refreshSessio
 cloudOwnerAction("cloud-account:reset-credentials", () => cloudAccount.resetLocalCredentials());
 cloudOwnerAction("cloud-account:logout", () => cloudAccount.signOut());
 
+cloudOwnerAction("cloud-services:status", () => cloudAccount.services.status());
+cloudOwnerAction("cloud-services:refresh", () => cloudAccount.services.refresh());
+cloudOwnerAction("cloud-services:change", (_owner, _event, _token, key, action) =>
+  cloudAccount.services.change(key, action));
+cloudOwnerAction("cloud-services:brand", (_owner, _event, _token, appId) =>
+  cloudAccount.services.brand(appId));
+
 const BACKEND_START_TIMEOUT_MS = 15000;
 const DEV_BACKEND_START_TIMEOUT_MS = 60000;
 const BACKEND_START_POLL_INTERVAL_MS = 300;
@@ -341,6 +349,7 @@ function createWindow() {
     },
   });
 
+  mainWindow.on("focus", () => cloudAccount.services.onFocus());
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
     mainWindow?.focus();
@@ -416,6 +425,8 @@ ipcMain.handle("desktop:open-external", async (_event, url) => {
 });
 
 function attachBackendProcessHandlers(child) {
+  const detachServices = cloudAccount.services.attach(child);
+  detachCloudServices = detachServices;
   scheduleDesktop.attach(child);
   const relayBridge = attachCloudRelayTicketIpc(child, () => cloudAccount);
   const grantBridge = attachCloudHostGrantIpc(child, () => cloudAccount);
@@ -441,6 +452,8 @@ function attachBackendProcessHandlers(child) {
   child.on("close", (code) => {
     // Only clear the module-level bridge if it still belongs to this child.
     // A dev restart can attach a newer child before the old close event fires.
+    detachServices();
+    if (detachCloudServices === detachServices) detachCloudServices = null;
     relayBridge.dispose();
     grantBridge.dispose();
     sessionBridge.dispose();
@@ -468,6 +481,8 @@ async function stopDevBackendChild() {
   backendProcess = null;
   browserObservationBridge?.dispose();
   browserObservationBridge = null;
+  detachCloudServices?.();
+  detachCloudServices = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();
@@ -757,6 +772,9 @@ app.whenReady().then(async () => {
     // Cloud traffic continues using Chromium net.fetch, with platform-default
     // certificate verification enabled.
     fetcher: (input, init) => net.fetch(input, init),
+    notifyServices: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cloud-services:changed");
+    },
     notify: (snapshot) => {
       // DSK-018: Direct availability follows the native Cloud lifecycle, not
       // Relay status. Send this before availability so the Backend's own
@@ -831,6 +849,8 @@ app.on("before-quit", () => {
   desktopBrowserHost = null;
   devBackendWatcher?.close();
   devBackendWatcher = null;
+  detachCloudServices?.();
+  detachCloudServices = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();

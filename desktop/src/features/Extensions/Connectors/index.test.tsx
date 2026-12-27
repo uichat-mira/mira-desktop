@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WenshuPage from "./components/wenshu/WenshuPage";
 import AtlasPage from "./components/AtlasPage";
 import McpSettings from "./index";
@@ -38,6 +38,10 @@ const messageErrorMock = vi.fn();
 const actionLabels: Record<string, string> = { "app.connectors.agentAccess": "允许 Agent 使用", "app.connectors.discovered": "已发现" };
 const enabledMock = vi.fn();
 const tMock = (key: string) => actionLabels[key] ?? key;
+
+vi.mock("@/app/providers/AuthProvider", () => ({
+  useAuth: () => ({ session: { token: "local-test", user: { id: 7 } }, isCheckingSession: false }),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -136,6 +140,46 @@ describe("Connectors", () => {
     ws.getWenshuAgent.mockResolvedValue({state:"python",agentEnabled:false});
     atlas.getAtlasAgent.mockResolvedValue({ state: "ready", agentEnabled: false });
     getExternalMcpServersMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => { delete window.cloudServices; });
+
+  it("keeps Mira ID distinct from a manual server with the same name and origin", async () => {
+    const user = userEvent.setup();
+    getExternalMcpServersMock.mockResolvedValue([installedServer]);
+    let notify = () => {};
+    const service = { key: "opaque", serviceId: "docs", name: "Cloud search", enabled: false,
+      allowAgent: false, state: "idle", scopes: ["docs.read"], tools: [] as string[] };
+    const change = vi.fn(async (_token, _key, action) => {
+      service.enabled = action !== "disable";
+      service.allowAgent = action === "allow";
+      service.state = service.enabled ? "ready" : "idle";
+      service.tools = service.enabled ? ["search_docs"] : [];
+      notify();
+    });
+    window.cloudServices = {
+      status: vi.fn().mockImplementation(async () => ({ phase: "ready", conflicts: 0,
+        apps: [{ appId: "app-docs", name: "Remote Docs", origin: "https://remote.example", services: [{ ...service }] }] })),
+      subscribe(listener) { notify = listener; return () => {}; },
+      change, refresh: vi.fn(), brand: vi.fn(),
+    };
+    renderPage();
+    await user.click(await screen.findByText("https://remote.example"));
+    expect(screen.getAllByText("Remote Docs").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("docs.read")).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "在本机启用" }));
+    expect(change).toHaveBeenCalledWith("local-test", "opaque", "enable");
+    expect(await screen.findByText("search_docs")).toBeInTheDocument();
+    const agent = screen.getByRole("switch", { name: "允许 Mira 使用Cloud search" });
+    expect(agent).not.toBeChecked();
+    await user.click(agent);
+    expect(change).toHaveBeenCalledWith("local-test", "opaque", "allow");
+    await user.click(screen.getByRole("button", { name: "停用" }));
+    expect(screen.queryByText("search_docs")).toBeNull();
+    expect(enabledMock).not.toHaveBeenCalled();
+    expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
+    expect(startOAuth).not.toHaveBeenCalled();
   });
 
   it("keeps discovery offline and imports only confirmed, edited MCP JSON", async () => {

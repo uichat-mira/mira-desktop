@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createCloudSessionClient, renewalTime } = require("./cloud-session.cjs");
+const { createCloudServices } = require("./cloud-services.cjs");
 const ORIGIN = "https://cloud-auth.tomzlab.cn";
 const CALLBACK = "mira-desktop://oauth/callback";
 const SCOPES = Object.freeze([
@@ -208,8 +209,20 @@ function createCloudAccountController(options) {
 
   let view = empty;
 
+  const services = createCloudServices({
+    request: requestApplication,
+    origin, fetcher,
+    notify: options.notifyServices ?? (() => {}),
+    save(enabledServices) {
+      const next = { ...record, enabledServices };
+      persist(next);
+      record = next;
+    },
+  });
+
   function publish(patch) {
     view = { ...view, ...patch };
+    services.setSession(view.status === "signed_in" && ownsSession() ? record : null);
     scheduleHostPresenceRefresh(hostPresenceRenewDelay(lastHostPresence));
     notify(status());
     return status();
@@ -321,6 +334,23 @@ function createCloudAccountController(options) {
       throw new Error("云账号或远程访问状态已变化");
     }
     return send(route, method, record.sessionToken, body);
+  }
+
+  async function requestApplication(route, method, body) {
+    const epoch = sessionEpoch;
+    const check = currentCheck();
+    if (check) await check;
+    if (epoch !== sessionEpoch || view.status !== "signed_in" || !ownsSession() ||
+        Date.parse(record.expiresAt) <= Date.now()) throw new Error("云账号已变化");
+    const token = record.sessionToken;
+    try {
+      return await send(route, method, token, body);
+    } catch (error) {
+      if (error.code === "reauth" && epoch === sessionEpoch && record?.sessionToken === token && !currentCheck()) {
+        resetRejectedSession();
+      }
+      throw error;
+    }
   }
 
   async function send(route, method, token, body) {
@@ -969,7 +999,7 @@ function createCloudAccountController(options) {
     }
     return status();
   }
-  return { initialize, setLocalOwner, isLocalOwner, refreshSession, begin, cancelAuthorization, handleCallback, enableRelay, disableRelay,
+  return { services, initialize, setLocalOwner, isLocalOwner, refreshSession, begin, cancelAuthorization, handleCallback, enableRelay, disableRelay,
     resetLocalCredentials, signOut, status, withRelayHostTicket,
     requestHostGrantSnapshot, readHostPolicy, updateHostPolicy, getBoundLocalOwnerUserId };
 }
