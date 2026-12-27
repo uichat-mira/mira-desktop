@@ -4,6 +4,7 @@ import {
   createRole as createRoleRequest,
   deleteRole as deleteRoleRequest,
   listRoles,
+  type RoleSummary,
   updateRole as updateRoleRequest,
 } from "@/shared/api/roles";
 import { message } from "@/shared/ui/Message";
@@ -12,7 +13,6 @@ import type {
   RolePreviewMode,
   RoleField,
   RoleLlmProfile,
-  RoleRecord,
 } from "../types";
 import { createBlankRole } from "../constants";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
@@ -28,7 +28,7 @@ export function useRoles() {
   const t = useRoleTranslation();
   const { t: globalT } = useTranslation();
   const skipSelectedRoleHydrationRef = useRef(false);
-  const [roles, setRoles] = useState<RoleRecord[]>([]);
+  const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
 
@@ -294,6 +294,7 @@ export function useRoles() {
 
     const run = async () => {
       const saved = await updateRoleRequest(selectedRole.id, {
+        expectedGeneration: selectedRole.generation,
         name: draftName.trim() || selectedRole.name,
         summary: draftSummary.trim(),
         tags: draftTags.slice(0, 3).map((tag) => tag.trim()),
@@ -350,6 +351,7 @@ export function useRoles() {
     const run = async () => {
       setIsSavingLlmProfile(true);
       const saved = await updateRoleRequest(selectedRole.id, {
+        expectedGeneration: selectedRole.generation,
         llmProfile: nextLlmProfile,
       });
 

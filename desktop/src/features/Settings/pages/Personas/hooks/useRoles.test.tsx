@@ -35,6 +35,8 @@ vi.mock("@/shared/ui/Modal", () => ({
 
 const baseRole = {
   id: "role-1",
+  revisionId: "rev1",
+  generation: 4,
   name: "Formal Reviewer",
   summary: "Persisted summary",
   avatarId: null,
@@ -113,6 +115,7 @@ test("useRoles persists llm profile from the drawer without sending unrelated fo
   assert.deepEqual(updateRoleMock.mock.calls[0], [
     "role-1",
     {
+      expectedGeneration: 4,
       llmProfile: {
         temperature: 0.8,
         maxTokens: 512,
@@ -131,4 +134,17 @@ test("useRoles persists llm profile from the drawer without sending unrelated fo
   assert.deepEqual(messageSuccessMock.mock.calls[0], [
     "Role model parameters saved",
   ]);
+});
+
+test("a stale save keeps user edits and never silently retries", async () => {
+  updateRoleMock.mockRejectedValue(new Error("Reload before saving"));
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.selectedRole));
+  act(() => result.current.setDraftName("Unsaved name"));
+  act(() => result.current.handleSave());
+  await waitFor(() => assert.deepEqual(messageErrorMock.mock.calls[0], ["Reload before saving"]));
+  assert.equal(updateRoleMock.mock.calls.length, 1);
+  assert.equal(updateRoleMock.mock.calls[0][1].expectedGeneration, 4);
+  assert.equal(result.current.draftName, "Unsaved name");
+  assert.equal(result.current.selectedRole?.name, baseRole.name);
 });

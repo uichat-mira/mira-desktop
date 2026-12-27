@@ -1,11 +1,21 @@
 import type { FastifyInstance } from "fastify";
-import { roleService } from "@/services/role.service.js";
+import { roleService, type RoleContent } from "@/services/role.service.js";
 import { success } from "@/utils/index.js";
 import { notFound, routeHandler } from "@/utils/route-errors.js";
 import { roleRouteSchemas } from "./schemas.js";
 import type { RoleListQuery, RoleMutationBody } from "./types.js";
 
 const ROLE_NOT_FOUND_MESSAGE = "Role not found";
+type VersionParams = { id: string; revisionId: string };
+type Edit<Fields = unknown> = {
+  Params: { id: string };
+  Body: { expectedGeneration: number } & Fields;
+};
+
+function owned<T>(result: T | null) {
+  if (!result) throw notFound(ROLE_NOT_FOUND_MESSAGE);
+  return success(result);
+}
 
 export const registerRoleRoutes = async (app: FastifyInstance) => {
   app.get<{ Querystring: RoleListQuery }>(
@@ -43,8 +53,8 @@ export const registerRoleRoutes = async (app: FastifyInstance) => {
     { schema: roleRouteSchemas.createRole },
     routeHandler("Failed to create role", async (request) => {
       const role = roleService.createRole({
-        userId: request.authUser!.id,
         ...request.body,
+        userId: request.authUser!.id,
       });
       return success(role, "Role created");
     }),
@@ -64,6 +74,48 @@ export const registerRoleRoutes = async (app: FastifyInstance) => {
       }
       return success(role, "Role updated");
     }),
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/roles/:id/versions",
+    { schema: roleRouteSchemas.getRoleVersions },
+    routeHandler("Failed to read role versions", async ({ params, authUser }) =>
+      owned(roleService.getVersions(params.id, authUser!.id))),
+  );
+
+  app.get<{ Params: VersionParams }>(
+    "/roles/:id/versions/:revisionId",
+    { schema: roleRouteSchemas.getRoleVersion },
+    routeHandler("Failed to read role version", async ({ params, authUser }) =>
+      owned(roleService.getVersion(params.id, authUser!.id, params.revisionId))),
+  );
+
+  app.patch<Edit<{ content: RoleContent }>>(
+    "/roles/:id/draft",
+    { schema: roleRouteSchemas.saveRoleDraft },
+    routeHandler("Failed to save role draft", async ({ params, body, authUser }) =>
+      owned(roleService.saveDraft(params.id, authUser!.id, body.expectedGeneration, body.content))),
+  );
+
+  app.post<Edit>(
+    "/roles/:id/publish",
+    { schema: roleRouteSchemas.publishRoleDraft },
+    routeHandler("Failed to publish role draft", async ({ params, body, authUser }) =>
+      owned(roleService.publishDraft(params.id, authUser!.id, body.expectedGeneration))),
+  );
+
+  app.post<Edit<{ revisionId: string }>>(
+    "/roles/:id/rollback",
+    { schema: roleRouteSchemas.rollbackRole },
+    routeHandler("Failed to restore role version", async ({ params, body, authUser }) =>
+      owned(roleService.rollback(params.id, authUser!.id, body.expectedGeneration, body.revisionId))),
+  );
+
+  app.post<{ Params: VersionParams }>(
+    "/roles/:id/versions/:revisionId/clone",
+    { schema: roleRouteSchemas.cloneRole },
+    routeHandler("Failed to clone role", async ({ params, authUser }) =>
+      owned(roleService.cloneVersion(params.id, authUser!.id, params.revisionId))),
   );
 
   app.delete<{ Params: { id: string } }>(

@@ -26,6 +26,7 @@ export interface RoleLlmProfileBody {
 }
 
 export interface RoleMutationBody {
+  expectedGeneration?: number;
   name?: string;
   summary?: string;
   avatarId?: string | null;

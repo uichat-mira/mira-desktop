@@ -725,6 +725,8 @@ export const roles = sqliteTable(
     tagsJson: text("tags_json").notNull().default("[]"),
     promptJson: text("prompt_json").notNull().default("{}"),
     llmProfileJson: text("llm_profile_json").notNull().default("{}"),
+    generation: integer("generation").notNull().default(1),
+    revisionId: text("revision_id").notNull().$defaultFn(() => crypto.randomUUID()),
     createdAt: text("created_at")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
