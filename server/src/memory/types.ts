@@ -99,6 +99,7 @@ export interface MemoryAccessState {
   enabled: boolean;
   autoRemember: boolean;
   access: string;
+  writeBarrier?: string;
   learningEpoch?: string;
 }
 

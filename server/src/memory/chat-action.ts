@@ -10,7 +10,9 @@ import { memoryToolInput, relatedSignature, resolveMemoryIntent } from "./chat-i
 import { privateMemoryScope } from "./memory-access.js";
 import { effectiveMemories } from "./memory-selection.js";
 import { memoryService } from "./runtime.js";
+import { writeBasis } from "./chat-write-basis.js";
 import { bindPreferenceScope } from "./preference-scope.js";
+import { preferenceParticipants } from "./preference-participants.js";
 import {
   MemoryChangeError,
   type MemoryRecord,
@@ -100,6 +102,7 @@ function origin(userId: number, t: MemoryChatTarget, tool: boolean) {
     userMessageId: row.assistant_parent_id,
     assistantMessageId: row.assistant_message_id,
   };
+  const participants = preferenceParticipants(userId, input.roleBinding?.name);
   const recent = input.messages.filter((m) => m.role === "assistant" && m.id).map((m) => m.id!);
   return {
     userId,
@@ -108,7 +111,8 @@ function origin(userId: number, t: MemoryChatTarget, tool: boolean) {
     desktop: input.desktopOrigin && !input.channelAccess && scope.audience === "desktop"
       ? { roleBinding: input.roleBinding, persona: input.persona }
       : undefined,
-    evidence: bindPreferenceScope(source.userMessageId, row.content),
+    participants,
+    evidence: bindPreferenceScope(source.userMessageId, row.content, participants),
     recent,
     binding: hash([source, row.content, scope.access, scope.audience, input.channelAccess]),
     grant: { scope, channelAccess: input.channelAccess, action: "write" as const },
@@ -123,10 +127,10 @@ type Interaction = {
   token: string;
   choices: Choice[];
   selected?: Choice;
-  scope?: boolean;
   content?: string;
   kind?: MemoryKind;
-  barrier?: string;
+  writeBasis?: string;
+  writeScope?: Origin["evidence"]["scope"];
   receipt?: MemoryReceipt;
   impact?: string;
   changed?: boolean;
@@ -203,6 +207,16 @@ function interact(
     const args = memoryToolInput.safeParse(raw);
     if (!args.success) throw badRequest("Invalid memory command");
     if (args.data.action === "remember" || args.data.action === "correct") {
+      // Regeneration cannot renew a previous decision, and a delayed first
+      // tool call cannot take a new snapshot after the owner has forgotten.
+      if (o.grant.scope.writeBarrier !== store.barrier) {
+        const expired = {
+          binding: o.binding, action: args.data.action, state: "expired",
+          choices: [], token: randomUUID(),
+        } satisfies Interaction;
+        store.save(JSON.stringify(expired));
+        return { state: expired.state, action: expired.action };
+      }
       const proposal = proposePreferences(o, store);
       if (proposal) return preferenceView(store, o, proposal, command);
     }
@@ -224,11 +238,10 @@ function interact(
       action: plan.action,
       state: "none",
       choices,
-      kind: plan.kind,
-      scope: plan.scope,
-      content: plan.content,
       token: randomUUID(),
-      barrier: plan.action === "remember" ? store.barrier : undefined,
+      ...("content" in plan && {
+        kind: plan.kind, content: plan.content, writeBasis: writeBasis(store), writeScope: o.evidence.scope,
+      }),
     };
   }
   const find = (target?: Choice) => target && store.current.find((r) => r.id === target.id);
@@ -239,14 +252,14 @@ function interact(
   const show = (): MemoryChatView => {
     const { state, action, token } = row;
     const item = find(row.selected);
-    if (state === "choose")
+    if (state === "choose" || state === "scope") {
+      if (state === "scope" && action === "correct")
+        return { state, action, token, content: row.content, previousContent: item!.content };
       return {
-        state,
-        action,
-        token,
+        state, action, token, content: state === "scope" ? row.content : undefined,
         choices: row.choices.map((c) => ({ id: c.id, content: find(c)!.content })),
       };
-    if (state === "scope") return { state, action, token, content: row.content };
+    }
     if (state === "preview" && item) {
       const { affected, retained } = impact(store, item);
       return {
@@ -302,11 +315,14 @@ function interact(
       row.impact = impact(store, item!).stamp;
       return move("preview");
     }
-    if (row.scope) return move("scope");
+    // Selecting a target never authorizes replacing it. Existing free-text
+    // facts have no verified disjoint scope, even when no words match.
+    if (row.action === "correct" || row.writeScope !== "shared" || store.current.length) return move("scope");
     publish();
   };
   if (!stored) {
-    if (row.choices.length > 1) move("choose");
+    if (row.action === "remember") select();
+    else if (row.choices.length > 1) move("choose");
     else select(find(row.choices[0]));
   } else {
     const item = find(row.selected);
@@ -322,14 +338,12 @@ function interact(
     if (
       (choosing || pending) &&
       (row.action === "remember" || row.action === "correct") &&
-      o.evidence.scope !== "shared"
+      (o.evidence.scope !== row.writeScope || row.writeBasis !== writeBasis(store))
     ) {
       move("expired");
     } else if (undoable && row.receipt && store.revision(row.receipt.id) !== row.receipt.version) {
       move("expired");
     } else if (choosing && row.choices.some((c) => find(c)?.version !== c.version)) {
-      move("expired");
-    } else if (pending && row.action === "remember" && row.barrier !== store.barrier) {
       move("expired");
     } else if (pending && row.selected) {
       if (!item) move("expired");
@@ -423,7 +437,9 @@ export async function executeMemoryAction(
     case "choose":
       return "有多个可能的目标，请本人在原回复下选择。尚未变更。";
     case "scope":
-      return "请本人选择仅这次或更新长期偏好。尚未变更。";
+      return result.action === "correct"
+        ? "请本人在原回复下核对原内容和新内容后确认更新。尚未变更。"
+        : "请本人在原回复下确认是否单独新增并保留已有约定。尚未保存。";
     case "preview":
       return "需要本人在原回复下确认忘记。原聊天会保留，尚未变更。";
     case "source":

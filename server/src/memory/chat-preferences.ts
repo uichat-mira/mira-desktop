@@ -6,7 +6,8 @@ import { readRoleGrant } from "@/db/role-lifecycle";
 import { readSelection } from "@/db/role-selection";
 import { roleChatPreferences as roles, type RoleChatTarget } from "@/services/role-chat-preferences";
 import { badRequest, notFound } from "@/utils/route-errors";
-import { preferenceFragments, type PreferenceFragment } from "./chat-preference-fragments.js";
+import { writeBasis } from "./chat-write-basis.js";
+import { preferenceFragments, priorSharedRanges, type PreferenceFragment } from "./chat-preference-fragments.js";
 import { MemoryChangeError, type MemoryReceipt } from "./types.js";
 import type { MemoryActionStore } from "./versioned-memory.repository.js";
 
@@ -14,6 +15,7 @@ type Origin = {
   userId: number;
   source: { threadId: string; userMessageId: string };
   original: string;
+  participants: readonly string[];
   binding: string;
   desktop?: Pick<AgentRunRuntimeInput, "roleBinding" | "persona">;
 };
@@ -32,7 +34,7 @@ export type PreferenceProposal = {
   seal: string;
   invalidated?: true;
   selection: number;
-  barrier: string;
+  writeBasis?: string;
   plan: string;
   fragments: Item[];
 };
@@ -42,7 +44,7 @@ const fingerprint = (fragments: PreferenceFragment[]) =>
 
 export function proposePreferences(o: Origin, store: MemoryActionStore): PreferenceProposal | undefined {
   if (!o.desktop) return;
-  const parts = preferenceFragments(o.original);
+  const parts = preferenceFragments(o.original, o.participants);
   if (!parts.length) return;
   const { roleBinding: role, persona } = o.desktop;
   const { userId, source: { threadId } } = o;
@@ -73,7 +75,7 @@ export function proposePreferences(o: Origin, store: MemoryActionStore): Prefere
   const seal = fragments[parts.findIndex(p => p.changes)].operation;
   bindPreferenceMessage(o.source.userMessageId, seal);
   return { binding: o.binding, seal, selection: pin.generation, plan: fingerprint(parts),
-    barrier: store.barrier, fragments };
+    writeBasis: writeBasis(store), fragments };
 }
 
 function move(item: Item, state: Item["state"], retry?: Item["retry"]) {
@@ -138,7 +140,8 @@ export function preferenceView(
   command: MemoryChatCommand | "invoke", token?: string, choice?: string,
 ): MemoryChatView {
   if (!o.desktop || row.binding !== o.binding) throw notFound("Preference unavailable");
-  const parts = preferenceFragments(o.original);
+  let parts = preferenceFragments(o.original, o.participants);
+  if (!row.writeBasis && row.plan !== fingerprint(parts)) parts = priorSharedRanges(o.original, parts);
   const { userId, source: { threadId } } = o;
   const pin = readSelection(userId, threadId);
   const role = o.desktop.roleBinding;
@@ -150,14 +153,22 @@ export function preferenceView(
     if (!row.invalidated) store.save(JSON.stringify({ ...row, invalidated: true }));
     return { state: "expired", action: "remember" };
   }
+  // Each approved shared fragment creates a fresh version. Exclude only
+  // this card's own exact receipts when checking the original snapshot.
+  const current = store.current.filter(record => !row.fragments.some(({ receipt }) =>
+    receipt?.id === record.id && receipt.version === record.version));
+  const canShare = row.writeBasis === writeBasis({ ...store, current });
   const previous = JSON.stringify(row);
   const preferences = row.fragments.map((item, index): MemoryChatPreference => {
     const part = parts[index];
     reconcile(store, o, item);
-    if ((item.state === "pending" || item.retry === "commit") && part.target &&
-        roles.named(userId, part.target, pin) !== item.target?.roleId) move(item, "expired");
-    if ((item.state === "pending" || item.retry === "commit") &&
-        item.scope !== "persona" && row.barrier !== store.barrier) move(item, "expired");
+    if (item.state === "pending" || item.retry === "commit") {
+      const sharing = item.scope === "shared" ||
+        (item.scope === "choose" && token === item.token && command === "select" && choice === "shared");
+      if (!row.writeBasis || (sharing && !canShare) ||
+          (part.target && roles.named(userId, part.target, pin) !== item.target?.roleId))
+        move(item, "expired");
+    }
     if (token === item.token) {
       if (command === "cancel" && (item.state === "pending" || item.retry === "commit")) {
         move(item, "cancelled");

@@ -71,11 +71,23 @@ async function observe(text: string) {
   return parent;
 }
 
+it.each(["以后周报附上链接", "以后周报标注日期"])(
+  "does not authorize an ambiguous new source or send its text for embedding: %s", text => {
+    const { owner, service, user } = site;
+    const ticket = issueLearningTicket({
+      owner, learningEpoch: service.accessState(owner).learningEpoch!, text, id: randomUUID(),
+      desktopToken: user.headers.authorization.slice(7), fresh: true,
+    });
+    expect(ticket).toBeUndefined();
+    expect(sent).toHaveLength(0);
+  },
+);
+
 it("encodes only live authorized observations and facts, sharing vectors when the query changes", async () => {
   const { owner, service } = site;
   const fact = "周报先给结论";
   const statement = "我喜欢周报附上原始数据链接";
-  const extra = "以后周报标注日期";
+  const extra = "我偏好周报标注日期";
   await service.change(owner, { action: "create", operationId: randomUUID(), kind: "preference", content: fact });
   const obsolete = await service.change(owner, {
     action: "create", operationId: randomUUID(), kind: "fact", content: "橘猫爱吃鱼",
@@ -99,14 +111,14 @@ it("encodes only live authorized observations and facts, sharing vectors when th
 });
 
 it("discards a late query vector on revocation and sends no further batch", async () => {
-  const id = await observe("以后周报附上链接");
-  await observe("以后周报标注日期");
+  const id = await observe("我偏好周报附上链接");
+  await observe("我偏好周报标注日期");
   const batch = authorizeConsolidation(site.owner);
   afterSend = async () => {
     const login = site.user.login;
     await saveConsolidation(login, { enabled: false, revision: consolidationView(login).revision });
   };
   await expect(recallForObservation(batch, id)).rejects.toThrow();
-  expect(sent).toEqual(["以后周报附上链接"]);
+  expect(sent).toEqual(["我偏好周报附上链接"]);
   expect(site.service.observations(site.owner, batch.epoch)).toHaveLength(0);
 });

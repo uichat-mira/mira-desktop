@@ -33,7 +33,7 @@ type Db = Database.Database;
 type FactChange = MemoryConversationChange;
 type Change = FactChange | Extract<MemoryChange, { action: "undo" }>;
 
-function accessState(db: Db): MemoryAccessState {
+function accessState(db: Db): MemoryAccessState & { writeBarrier: string } {
   const state = db
     .prepare<
       [],
@@ -44,6 +44,7 @@ function accessState(db: Db): MemoryAccessState {
     enabled: Boolean(state.enabled),
     autoRemember: Boolean(state.autoRemember),
     access: state.access,
+    writeBarrier: state.barrier,
     ...(state.enabled && state.autoRemember && {
       learningEpoch: [state.access, state.barrier, state.learningEpoch].join("/"),
     }),
@@ -305,7 +306,7 @@ export class VersionedMemoryRepository {
         key TEXT PRIMARY KEY, state TEXT NOT NULL
       ) WITHOUT ROWID`);
       return operation({
-        barrier: db.prepare<[], {barrier:string}>("SELECT barrier FROM settings").get()!.barrier,
+        barrier: settings.writeBarrier,
         current: effectiveMemories(currentRecords(db).heads),
         revision: id => currentRevision(db, id)?.version,
         sources: id => db.prepare<[string],{sources:string}>(

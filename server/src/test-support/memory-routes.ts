@@ -83,10 +83,11 @@ export function seedTurn(owner: number, service: MemoryService, content: string,
     assistant = randomUUID(),
     parent = randomUUID();
   const target = { threadId: "thread", runId, taskId: 6, callId: "a".repeat(64) };
+  const { access, writeBarrier } = service.accessState(owner);
   const memoryScope = {
     userId: owner,
     audience: "desktop",
-    access: service.accessState(owner).access,
+    access, writeBarrier,
     ...overrides,
   };
   const runtime = {

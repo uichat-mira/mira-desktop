@@ -4,6 +4,7 @@ import type { AgentRunRuntimeInput } from "@/agent/types";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { memoryAllowed, privateMemoryScope } from "../memory-access";
 import { obsoleteEvidence } from "../memory-evidence";
+import { preferenceParticipants } from "../preference-participants";
 import { issuePreferenceGrant } from "../preference-candidate";
 import { memoryService } from "../runtime";
 import type { MemoryProjectionState } from "../types";
@@ -22,7 +23,7 @@ function topics(text: string) {
 // Only the host can issue these bindings. A single-turn grant is spent by
 // its Pi task. A registered observation keeps a revocable source binding
 // on the original Run after its one-shot marker has been cleared.
-type ObservationCheck = { owner: number; epoch: string; view?: MemoryProjectionState };
+type ObservationCheck = { owner: number; epoch: string; view?: MemoryProjectionState; participants?: readonly string[] };
 type Answer = {
   userId: number;
   threadId: string;
@@ -31,6 +32,7 @@ type Answer = {
   content: string;
   occurredAt: number | null;
   audience: string;
+  roleName: string | null;
 };
 
 // Desktop regeneration removes the old assistant row but preserves its
@@ -62,6 +64,7 @@ function answered(runId: string, binding: string, observation?: ObservationCheck
     : "r.preference_grant=?";
   return getSqlite().prepare<Array<string | number>, Answer>(`
     SELECT r.user_id userId, r.thread_id threadId, u.id userMessageId, r.assistant_message_id assistantMessageId,
+           r.runtime_input_json->>'$.roleBinding.name' AS roleName,
            u.content, round(unixepoch(u.created_at, 'subsec') * 1000) AS occurredAt,
            json_extract(r.runtime_input_json, '$.memoryScope', '$.channelAccess') AS audience
     FROM agent_runs r
@@ -109,7 +112,9 @@ function original(runId: string, binding: string, observation?: ObservationCheck
   const view = observation?.view ?? memoryService.projectionState(userId);
   const epoch = observation ? observation.epoch : view.learningEpoch;
   if (!epoch || !memoryAllowed(scope, "learn", view)) return;
-  const candidate = issuePreferenceGrant(epoch, userMessageId, row.content);
+  const participants = observation?.participants ?? preferenceParticipants(userId);
+  const candidate = issuePreferenceGrant(epoch, userMessageId, row.content,
+    row.roleName ? [...participants, row.roleName] : participants);
   if (!candidate || candidate.grant !== binding) return;
   const { text, evidence } = candidate;
 
@@ -118,13 +123,13 @@ function original(runId: string, binding: string, observation?: ObservationCheck
   const keys = new Set(topics(text));
   const blocked = observation ? view.excluded : [...view.current, ...view.excluded];
   if (!keys.size || blocked.some(
-    r => (r.kind === "preference" || r.content.trim() === text ||
+    r => (r.kind === "preference" || r.kind === "constraint" || r.content.trim() === text ||
           (r.content.length >= 4 && text.includes(r.content))) &&
          topics(r.content).some(k => keys.has(k)),
   )) return;
   if (observation) {
     const message = { id: userMessageId, role: "user", content: row.content };
-    if (evidence.globalDirective || obsoleteEvidence(threadId, view.excluded, [message]).omit(message)) return;
+    if (obsoleteEvidence(threadId, view.excluded, [message]).omit(message)) return;
   }
   return {
     userId, text, evidence, occurredAt: row.occurredAt,
@@ -144,8 +149,9 @@ export function readSinglePreference(runId: string, ticket: string) {
 // must cover the same owner and be paired with the unprocessed-source query.
 export function readObservation(
   runId: string, epoch: string, binding: string, owner: number, view?: MemoryProjectionState,
+  participants?: readonly string[],
 ) {
-  const row = original(runId, binding, { owner, epoch, view });
+  const row = original(runId, binding, { owner, epoch, view, participants });
   if (!row || row.occurredAt === null) return;
   const { userId, text, occurredAt, source, evidence } = row;
   const { threadId, userMessageId, assistantMessageId } = source;

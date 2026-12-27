@@ -10,6 +10,8 @@ export type MemoryScope = {
   scheduled?: boolean;
   disabled?: boolean;
   access?: string;
+  // Only a new or edited original can authorize a new chat proposal.
+  writeBarrier?: string;
 };
 
 type Settings = { enabled: boolean; autoRemember?: boolean; access?: string };

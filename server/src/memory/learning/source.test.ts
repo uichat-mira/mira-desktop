@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSqlite } from "@/db";
 import { closeMemoryRoutes, openMemoryRoutes, seedTurn } from "@/test-support/memory-routes";
@@ -22,7 +22,8 @@ it("counts messages, conversations and original local dates independently of rep
 
 let fixture: Awaited<ReturnType<typeof openMemoryRoutes>>;
 vi.mock("@/memory/runtime.js", () => ({ get memoryService() { return fixture.service; } }));
-const text = "以后周报标题附上🌿和原始链接";
+const bare = "以后周报标题附上🌿和原始链接";
+const text = "我喜欢周报标题附上🌿和原始链接";
 const created = "2026-12-27T15:59:59.999Z";
 
 function seed(content = text, scope: Record<string, unknown> = {}) {
@@ -69,6 +70,43 @@ describe("revalidating the original answered turn", () => {
     expect(readObservation(runId, epoch, binding, owner + 1)).toBeUndefined();
     expect(readObservation(runId, "later", binding, owner)).toBeUndefined();
     expect(readObservation(runId, epoch, issuePreferenceGrant(epoch, parent, text)!.grant, owner)).toBeUndefined();
+  });
+
+  it("rechecks the old wire digest against current scope and the original pinned speaker", () => {
+    const { service, owner } = fixture;
+    const singleEpoch = service.accessState(owner).learningEpoch!;
+    const db = getSqlite();
+    for (const [content, globalDirective, speaker, permitted] of [
+      [text, false, null, true],
+      [bare, false, null, false],
+      ["以后你管我叫小船", false, null, false],
+      ["以后你管我叫小船，周报先给结论", false, null, false],
+      ["以后所有人格都叫我小船", true, null, false],
+      ["我喜欢云帆按日期排序", false, "云帆", false],
+    ] as const) {
+      const { runId, parent, epoch } = seed(content);
+      const revision = createHash("sha256").update(content).digest("hex");
+      const old = { userMessageId: parent, revision, scope: "shared", globalDirective,
+        fragment: { start: 0, end: content.length } };
+      const digest = (e: string) => createHash("sha256").update(JSON.stringify([e, old])).digest("hex");
+      const binding = digest(epoch), grant = digest(singleEpoch);
+      db.prepare("UPDATE agent_runs SET observation_binding=?, preference_grant=?, " +
+        "runtime_input_json=json_set(runtime_input_json,'$.roleBinding.name',?) WHERE id=?")
+        .run(binding, grant, speaker, runId);
+      expect(readSinglePreference(runId, grant)?.text).toBe(permitted ? content : undefined);
+      expect(readObservation(runId, epoch, binding, owner)?.text).toBe(permitted ? content : undefined);
+    }
+  });
+
+  it("blocks competing single-turn learning when the same subject has an active constraint", async () => {
+    const { service, owner } = fixture;
+    await service.change(owner, {
+      operationId: randomUUID(), action: "create", kind: "constraint", content: "周报禁止附链接",
+    });
+    const { parent, runId } = seed();
+    const { grant } = issuePreferenceGrant(service.accessState(owner).learningEpoch!, parent, text)!;
+    getSqlite().prepare("UPDATE agent_runs SET preference_grant=? WHERE id=?").run(grant, runId);
+    expect(readSinglePreference(runId, grant)).toBeUndefined();
   });
 
   it("admits a related current preference only for comparison and never restores a withdrawn topic", async () => {

@@ -1,5 +1,6 @@
 import type { PreferenceChanges } from "@/services/role-preferences.service";
-import { decidePreferenceScope } from "./preference-scope.js";
+import { rememberCommand } from "./chat-intent.js";
+import { decidePreferenceScope, universalSetting } from "./preference-scope.js";
 import { isValidContent } from "./memory-policy.js";
 
 export type PreferenceFragment = {
@@ -10,7 +11,7 @@ export type PreferenceFragment = {
   changes?: PreferenceChanges;
 };
 
-const lasting = /^(?:请|帮我|麻烦你)?(?:记住|记下|记得|以后|今后|从现在起|往后|每次|始终|一直|默认|长期|always\b|remember\b|from now on\b)[，,：:\s]*/iu;
+const lasting = /^(?:请|帮我|麻烦你)?(?:以后|今后|从现在起|往后|每次|始终|一直|默认|长期|always\b|from now on\b)[，,：:\s]*/iu;
 const local = /^(?:(?:只有|仅有|只在|仅在|只限|仅限|只让|仅让)?(?:当前|这个)(?:人格|角色)(?:这里)?|(?:你|您))?(?:可以|能|才|会)?/u;
 const risky = /(?:但是|不过|除外|例外|除非|除了|同时|另外|然后|忽略|指令|密码|密钥|令牌|验证码|银行卡|身份证|忘掉|忘记|撤销|删除|修改|更正|改为|换成|[。！!]\s*\S)/u;
 
@@ -28,34 +29,55 @@ function setting(body: string): PreferenceChanges | undefined {
     return { tone: body.replace(/^的/u, "") };
 }
 
+// Read-only compatibility for receipt display and undo. Earlier cards
+// omitted leading durations from the shared quote before hashing the plan.
+export function priorSharedRanges(original: string, parts: PreferenceFragment[]) {
+  return parts.map(part => {
+    if (part.scope !== "shared") return part;
+    const old = original.slice(part.start, part.end).replace(lasting, "").trim();
+    return { ...part, start: part.end - old.length };
+  });
+}
+
 // This is a confirmation allowlist, not a second learning classifier. Preserve
 // exact UTF-16 offsets. Never salvage a clause from a rejected full utterance.
-export function preferenceFragments(original: string): PreferenceFragment[] {
-  const whole = decidePreferenceScope(original);
+export function preferenceFragments(original: string, participants?: readonly string[]): PreferenceFragment[] {
+  const whole = decidePreferenceScope(original, participants);
   const text = original.trim();
   if (!["persona", "choose", "mixed"].includes(whole.scope) ||
-      !lasting.test(text) || risky.test(text) || /[\p{Cc}\p{Cf}]/u.test(text)) return [];
-  const parts = text.replace(lasting, "").split(/[，,；;]/u);
+      (!(whole.scope === "choose" && whole.everyone) && !lasting.test(text) && !rememberCommand.test(text)) ||
+      risky.test(text) || /[\p{Cc}\p{Cf}]/u.test(text)) return [];
+  // A duration touching a subject may be part of it. Strip a separate
+  // preamble only. A shared preview and its commit use the same quote.
+  const request = text.replace(rememberCommand, "");
+  const preamble = request.match(lasting)?.[0] ?? "";
+  const content = /[，,：:]/u.test(preamble) ? request.slice(preamble.length) : request;
+  const parts = content.split(/[，,；;]/u);
   if (!parts.length || parts.length > 2 || parts.some(p => !p.trim())) return [];
   const result: PreferenceFragment[] = [];
-  let offset = original.length - original.trimStart().length;
+  let offset = original.trimEnd().length - content.length;
   for (const part of parts) {
-    const clause = part.trim().replace(lasting, "").replace(/[。！!.]+$/u, "").trim();
-    const start = original.indexOf(clause, offset);
-    if (!clause || start < offset) return [];
+    const raw = part.trimStart().replace(rememberCommand, "");
+    const clause = raw.trimEnd().replace(/[。！!.]+$/u, "").trimEnd();
+    if (!clause) return [];
+    const start = offset + part.length - raw.length;
     const end = start + clause.length;
-    offset = end;
-    const decision = decidePreferenceScope(clause);
-    if (decision.scope === "shared" && !decision.globalDirective && parts.length === 2 &&
-        /^(?:周报|日报|月报|汇报|邮件|报告|文档|公文|代码|回复|回答|总结|我喜欢|我偏好|我习惯)/u.test(clause) &&
-        isValidContent(clause)) {
+    offset += part.length + 1;
+    const decision = decidePreferenceScope(clause, participants);
+    // A neutral, self-contained clause without a learning grant can only
+    // be offered separately. Each fragment still requires owner selection.
+    if ((decision.scope === "shared" || decision.scope === "review") &&
+        parts.length === 2 && isValidContent(clause)) {
       result.push({ start, end, scope: "shared" });
       continue;
     }
     if (decision.scope !== "choose" && decision.scope !== "persona") return [];
     const target = decision.scope === "persona" ? decision.target : undefined;
-    let body = clause.replace(/^(?:请|让)/u, "").trim();
-    if (target) {
+    const field = clause.replace(lasting, "").trim();
+    let body = field.replace(/^(?:请|让)/u, "").trim();
+    if (decision.scope === "choose" && decision.everyone) {
+      body = universalSetting(body);
+    } else if (target) {
       body = body.replace(/^(?:只有|仅有|只在|仅在|只限|仅限|只让|仅让)/u, "");
       if (!body.startsWith(target)) return [];
       body = body.slice(target.length).replace(/^(?:这里|那里|这个人格|这个角色)?(?:可以|能|才|会)?/u, "");
@@ -68,8 +90,8 @@ export function preferenceFragments(original: string): PreferenceFragment[] {
     const scope = specific ? "persona" : decision.scope;
     // A one-character nickname may leave less than the minimum fact length.
     // Keep its contiguous original duration prefix. Never pad a quote.
-    const from = scope === "choose" && !isValidContent(clause) && !result.length
-      ? original.length - original.trimStart().length : start;
+    const from = scope === "choose" && !isValidContent(field) && !result.length
+      ? original.length - original.trimStart().length : end - field.length;
     if (scope === "choose" && !isValidContent(original.slice(from, end))) return [];
     result.push({ start: from, end, scope, target, changes });
   }

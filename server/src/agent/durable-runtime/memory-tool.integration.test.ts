@@ -33,7 +33,7 @@ let service: MemoryService;
 let userId: number;
 let root: string;
 let endpoint: string;
-const preference = "以后周报先给结论";
+const preference = "我喜欢周报先给结论";
 const request = "记住，" + preference;
 const remember = { action: "remember", kind: "preference", content: preference };
 vi.mock("@/memory/runtime.js", () => ({
@@ -224,6 +224,10 @@ it("keeps personal and mixed requests out of both memory paths at host admission
       "以后叫我小船",
       "这次叫我小船",
       "以后叫我小船，周报先给结论",
+      "以后你管我叫小舟",
+      "以后所有人格都叫我小舟",
+      "以后你管我叫小舟，简报先给结论",
+      "From now on you can refer to me by my initials",
     ]) {
       let grant: string | null | undefined;
       const { run, activity } = await send(text, { action: "remember", content: text }, {
@@ -253,7 +257,11 @@ it("does not issue new permission for a regenerated answer but admits an owner e
     await waitForLearning(replay.run.id);
     expect(grant).toBeNull();
     expect(generate).not.toHaveBeenCalled();
-    const text = "以后文档使用衬线字体";
+    const unscoped = await send("以后文档使用衬线字体", undefined, options);
+    await waitForLearning(unscoped.run.id);
+    expect(grant).toBeNull();
+    expect(generate).not.toHaveBeenCalled();
+    const text = "我偏好文档使用衬线字体";
     const edited = await send(text, undefined, options);
     await waitForLearning(edited.run.id);
     expect(grant).toBeTruthy();
@@ -288,12 +296,16 @@ it("delivers a shared preference once, via either explicit memory or the auxilia
   const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
   try {
     await service.setAutoRemember(userId, true);
-    const { run } = await send(preference, remember);
+    let initialGrant: string | null | undefined;
+    const { run } = await send(request, remember, {
+      onAdmitted(id) { initialGrant = grantFor(id); },
+    });
     await waitForLearning(run.id);
+    expect(initialGrant).toBeNull();
     expect(calls[2].body).toContain("已记住");
     expect(generate).not.toHaveBeenCalled();
     expect(service.projectionState(userId).current).toHaveLength(1);
-    const other = "以后文档使用衬线字体";
+    const other = "我偏好文档使用衬线字体";
     let grant: string | null | undefined;
     const learned = await send(other, undefined, {
       onAdmitted(id) { grant = grantFor(id); },
@@ -307,6 +319,24 @@ it("delivers a shared preference once, via either explicit memory or the auxilia
     expect(service.projectionState(userId).current.map(r => r.content).sort()).toEqual(
       [preference, other].sort(),
     );
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("keeps a learning grant separate from an unrequested explicit write", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    await service.setAutoRemember(userId, true);
+    let grant: string | null | undefined;
+    const { run } = await send(preference, remember, {
+      onAdmitted(id) { grant = grantFor(id); },
+    });
+    expect(grant).toBeTruthy();
+    expect(calls[2].body).toContain("未更改长期记忆");
+    await waitForLearning(run.id);
+    expect(generate).not.toHaveBeenCalled();
+    expect(service.projectionState(userId).current).toEqual([]);
   } finally {
     generate.mockRestore();
   }
@@ -654,7 +684,13 @@ it("updates the unique limit, previews without deleting, and respects cancellati
     content: "澄灯每分钟 31 次",
     kind: "constraint",
   });
-  expect((await handleMemoryAction(userId, "open", { target })).state).toBe("done");
+  const correction = await handleMemoryAction(userId, "open", { target });
+  expect(correction).toMatchObject({
+    state: "scope", action: "correct", previousContent: rule, content: "澄灯每分钟 31 次",
+  });
+  expect(calls[2].body).not.toContain(correction.token!);
+  expect(service.buildContextSync(userId).content).toContain(rule);
+  expect((await handleMemoryAction(userId, "apply", { target, token: correction.token })).state).toBe("done");
   expect(service.buildContextSync(userId).content).toMatch(/31/);
   expect(service.buildContextSync(userId).content).not.toContain(rule);
   for (const decision of ["cancel", "confirm"] as const) {
@@ -680,6 +716,62 @@ it("does not authorize a quotation or an invented confirmation in model argument
   expect(service.buildContextSync(userId).recordCount).toBe(0);
   await send(request, { ...remember, confirm: true, token: "invented" });
   expect(service.buildContextSync(userId).recordCount).toBe(0);
+}, 30000);
+
+it("withdraws whole oversized memory records on a later request in the same Pi run", async () => {
+  const rows = Array.from({ length: 6 }, (_, i) =>
+    `签印起点${i}：` + "装订要求".repeat(78) + `\n签印终点${i}`,
+  );
+  for (const [i, content] of rows.entries()) {
+    await service.change(userId, { action: "create", operationId: "seal-" + i, kind: "preference", content });
+  }
+  await send(request, remember, {
+    duringCall: async () => {
+      await service.setEnabled(userId, false);
+      await service.setEnabled(userId, true);
+    },
+  });
+  expect(calls).toHaveLength(3);
+  for (const { body } of calls.slice(0, 2)) {
+    const seen = rows.filter((_, i) => body.includes("签印起点" + i));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.length).toBeLessThan(rows.length);
+    for (const row of seen) expect(body).toContain(JSON.stringify(row).slice(1, -1));
+  }
+  expect(calls[2].body).toContain(request);
+  expect(calls[2].body).not.toMatch(/签印起点|装订要求|签印终点/);
+}, 30000);
+
+it("does not revive a fact forgotten between host admission and the first memory call", async () => {
+  const fact = await service.change(userId, {
+    action: "create", operationId: randomUUID(), kind: "preference", content: preference,
+  });
+  await send(request, remember, {
+    duringCall: () => service.change(userId, {
+      action: "forget", operationId: randomUUID(), id: fact.id, expectedVersion: fact.version,
+    }),
+  });
+  expect(calls[1].names).toContain("memory");
+  expect(service.projectionState(userId).current).toEqual([]);
+}, 30000);
+
+it.each(["once", "cancel"] as const)("cannot renew a %s decision on regeneration", async decision => {
+  const fact = await service.change(userId, {
+    action: "create", operationId: randomUUID(), kind: "preference", content: "周报先给背景",
+  });
+  const { run, activity } = await send(request, remember);
+  const target = { threadId: run.threadId, runId: run.id, taskId: activity!.taskId, callId: activity!.callId };
+  const review = await handleMemoryAction(userId, "open", { target });
+  expect(review.state).toBe("scope");
+  await handleMemoryAction(userId, decision, { target, token: review.token });
+  await service.change(userId, {
+    action: "forget", operationId: randomUUID(), id: fact.id, expectedVersion: fact.version,
+  });
+  const replay = await send(request, remember, {
+    resend: { threadId: run.threadId, messageId: run.assistantParentId! },
+  });
+  expect(replay.run.assistantParentId).toBe(run.assistantParentId);
+  expect(service.projectionState(userId).current).toEqual([]);
 }, 30000);
 
 it("revokes the tool even after successful native discovery", async () => {
@@ -725,7 +817,7 @@ it("honors an owner binding, but never advertises writes on an unmigrated accoun
   expect((await service.getOverview(userId)).records).toHaveLength(1);
 }, 30000);
 
-it("links a remembered preference to its user message and asks only when duration is ambiguous", async () => {
+it("links a remembered preference to its user message and always requests review for a change", async () => {
   const original = await invoke(request, remember);
   const target = await invoke("你为什么记得周报先给结论？", {
     action: "source",
@@ -780,11 +872,14 @@ it("requires a fresh confirmation when a selected target changes", async () => {
     choice,
   });
   expect(preview.state).toBe("preview");
-  await invoke("澄灯每分钟改成 31 次", {
+  const edit = await invoke("澄灯每分钟改成 31 次", {
     action: "correct",
     query: "澄灯每分钟",
     content: "澄灯每分钟 31 次",
   });
+  const review = await handleMemoryAction(userId, "open", { target: edit });
+  expect(review.state).toBe("scope");
+  expect((await handleMemoryAction(userId, "apply", { target: edit, token: review.token })).state).toBe("done");
   const changed = await handleMemoryAction(userId, "confirm", { target, token: preview.token });
   expect(changed).toMatchObject({
     state: "preview",

@@ -54,6 +54,7 @@ export interface MemoryChatView {
   token?: string;
   choices?: Array<{ id: string; content: string }>;
   content?: string;
+  previousContent?: string;
   affected?: string[];
   retained?: string[];
   changed?: boolean;

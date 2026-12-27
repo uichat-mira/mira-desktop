@@ -171,23 +171,125 @@ it("opens a streamed activity once, reads the durable receipt after remount, and
   ]);
 });
 
+const correction = {
+  state: "scope",
+  action: "correct",
+  previousContent: "原图交付使用无损格式",
+  content: "原图交付使用压缩格式",
+  token: "scope",
+} satisfies MemoryChatView;
+
 it.each([
-  ["仅这次", "once"],
-  ["更新长期偏好", "apply"],
-])("resolves only the explicitly selected scope %s", async (label, command) => {
-  reply
-    .mockResolvedValueOnce({
-      state: "scope",
-      action: "correct",
-      content: "周报写详细些",
-      token: "scope",
-    })
-    .mockResolvedValueOnce({ action: "correct", state: command === "once" ? "none" : "done" });
+  ["仅这次", "once", "none"],
+  ["取消", "cancel", "cancelled"],
+  ["更新这条记忆", "apply", "done"],
+] as const)("shows the current and proposed values before %s", async (label, command, state) => {
+  reply.mockResolvedValueOnce(correction).mockResolvedValueOnce({ action: "correct", state });
   render(extensions());
-  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const action = await screen.findByRole("button", { name: label });
+  expect(screen.getByText("要更新这条共享记忆吗？")).toBeVisible();
+  expect(screen.getByText(correction.previousContent)).toBeVisible();
+  expect(screen.getByText(correction.content)).toBeVisible();
+  expect(screen.queryByText("已更新")).toBeNull();
+  fireEvent.click(action);
   await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
   expect(!!screen.queryByText("已更新")).toBe(command === "apply");
-  expect(reply).toHaveBeenLastCalledWith("/memory/chat/" + command, { target, token: "scope" });
+  expect(reply.mock.calls).toEqual([
+    ["/memory/chat/open", { target }],
+    ["/memory/chat/" + command, { target, token: "scope" }],
+  ]);
+});
+
+it("uses the new token after choosing a target and clears both values on expiry", async () => {
+  reply
+    .mockResolvedValueOnce({
+      state: "choose",
+      action: "correct",
+      token: "choose",
+      choices: [
+        { id: "print", content: "印刷稿须用矢量图" },
+        { id: "original", content: correction.previousContent },
+      ],
+    })
+    .mockResolvedValueOnce(correction)
+    .mockResolvedValueOnce({ state: "expired", action: "correct" });
+  render(extensions());
+  fireEvent.click(await screen.findByRole("button", { name: correction.previousContent }));
+  const apply = await screen.findByRole("button", { name: "更新这条记忆" });
+  expect(screen.queryByText("印刷稿须用矢量图")).toBeNull();
+  expect(screen.getByText(correction.previousContent)).toBeVisible();
+  expect(screen.getByText(correction.content)).toBeVisible();
+  fireEvent.click(apply);
+  await screen.findByText("操作已失效");
+  expect(screen.queryByText(correction.previousContent)).toBeNull();
+  expect(screen.queryByText(correction.content)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(reply.mock.calls.slice(1)).toEqual([
+    ["/memory/chat/select", { target, token: "choose", choice: "original" }],
+    ["/memory/chat/apply", { target, token: correction.token }],
+  ]);
+});
+
+it.each(["previousContent", "content", "token"] as const)(
+  "does not offer an update if the host omits %s",
+  async (field) => {
+    reply.mockResolvedValueOnce({ ...correction, [field]: undefined });
+    render(extensions());
+    await screen.findByText("操作已失效");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(reply).toHaveBeenCalledOnce();
+  },
+);
+
+it("displays related memories as read-only when saving a separate requirement", async () => {
+  const related = [
+    { id: "a", content: "航次计划出发前先确认" },
+    { id: "b", content: "航次计划附天气报告" },
+  ];
+  reply
+    .mockResolvedValueOnce({
+      action: "remember",
+      state: "scope",
+      choices: related,
+      content: "以后航次计划列出备选路线",
+      token: "add",
+    })
+    .mockResolvedValueOnce(remembered)
+    .mockResolvedValueOnce({ state: "undone", action: "remember" });
+  render(extensions());
+  const save = await screen.findByRole("button", { name: "单独记住" });
+  expect(screen.getByText("要把这条要求单独存为共享记忆吗？原有约定会保留。")).toBeVisible();
+  for (const { content } of related) {
+    expect(screen.getByText(content)).toBeVisible();
+    expect(screen.queryByRole("button", { name: content })).toBeNull();
+  }
+  expect(screen.getByText("以后航次计划列出备选路线")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "更新这条记忆" })).toBeNull();
+  fireEvent.click(save);
+  await screen.findByText("已记住");
+  fireEvent.click(button("撤销"));
+  await screen.findByText("已撤销");
+  expect(reply.mock.calls).toEqual([
+    ["/memory/chat/open", { target }],
+    ["/memory/chat/apply", { target, token: "add" }],
+    ["/memory/chat/undo", { target, token: "receipt" }],
+  ]);
+});
+
+it("can cancel an independent proposal without a matched memory", async () => {
+  reply
+    .mockResolvedValueOnce({
+      action: "remember",
+      state: "scope",
+      content: "交付时附上里程表",
+      token: "independent",
+    })
+    .mockResolvedValueOnce({ action: "remember", state: "cancelled" });
+  render(extensions());
+  await screen.findByRole("button", { name: "单独记住" });
+  fireEvent.click(button("取消"));
+  await screen.findByText("已取消");
+  expect(reply).toHaveBeenLastCalledWith("/memory/chat/cancel", { target, token: "independent" });
 });
 
 it("selects a target, displays both sides of impact, and cancels when the preview has changed", async () => {
@@ -620,7 +722,7 @@ it("leaves the current conversation in place if the claimed source is not a user
 
 it("leaves keyboard focus at the original answer if only this turn is selected", async () => {
   reply
-    .mockResolvedValueOnce({ state: "scope", action: "correct", token: "scope" })
+    .mockResolvedValueOnce(correction)
     .mockResolvedValueOnce({ state: "none", action: "correct" });
   const { chat } = await showSource("user", false);
   const user = userEvent.setup();

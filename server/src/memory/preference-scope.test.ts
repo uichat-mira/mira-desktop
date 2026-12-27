@@ -47,25 +47,56 @@ describe("host-owned preference scope", () => {
   });
 
   it.each([
-    "以后周报先给结论",
-    "以后只有周报需要先写结论",
-    "以后周报语气正式一点",
-    "以后开会前叫我一下",
+    "我喜欢周报先给结论",
+    "我习惯把蝴蝶标本的标签按采集地排序",
+    "我喜欢在首页看到检索框",
     "I prefer only text in reports",
-    "From now on call me before the meeting",
   ])("keeps ordinary shared candidates eligible: %s", (text) => {
     expect(preferenceCandidate(text)).toBe(true);
     expect(issuePreferenceGrant("epoch", "source", text)?.text).toBe(text);
   });
 
   it.each([
-    "记住，周报先给结论",
+    "以后开会前叫我一下",
+    "From now on call me before the meeting",
+    "以后周报语气正式一点",
+    "以后你管我叫小舟",
+    "以后你管我叫小舟，简报先给结论",
+    "我喜欢你唤我雪梨",
+    "From now on refer to us as friends",
+    "I prefer being called River",
+    "我希望以后木雕定期打蜡",
+    "我喜欢聊天时亲切一些",
+  ])("does not infer cross-persona permission from a request: %s", text => {
+    expect(decidePreferenceScope(text).scope).not.toBe("persona");
+    expect(preferenceCandidate(text)).toBe(false);
+    expect(issuePreferenceGrant("v1", "a", text)).toBeUndefined();
+    expect(resolveMemoryIntent({ action: "remember" }, text, [], [])).toBeUndefined();
+  });
+
+  it("does not let a name select a target or authorize sharing", () => {
+    const text = "我喜欢 ＭｉrA 每天多休息";
+    const evidence = bindPreferenceScope("a", text, ["Mira"]);
+    expect(evidence.scope).toBe("defer");
+    expect(issuePreferenceGrant("v1", "a", text, ["Mira"])).toBeUndefined();
+    expect(resolveMemoryIntent({ action: "remember" }, text, [], [], evidence)).toBeUndefined();
+  });
+
+  it("passes a literal shared proposal without a write permission flag", () => {
+    const plan = resolveMemoryIntent({ action: "remember" }, "记住，周报先给结论", [], []);
+    expect(plan).toMatchObject({ action: "remember", content: "周报先给结论" });
+    expect(plan).not.toHaveProperty("scope");
+  });
+
+  it.each([
     "记住，所有人格都叫我小船",
     "以后所有人格都叫我小船",
     "所有人格都叫我小船",
-  ])("permits a literal shared instruction: %s", (text) => {
-    const plan = resolveMemoryIntent({ action: "remember" }, text, [], []);
-    expect(plan).toMatchObject({ action: "remember", scope: false });
+  ])("requires an explicit owner selection before sharing %s", text => {
+    expect(decidePreferenceScope(text)).toMatchObject({ scope: "choose", everyone: true });
+    expect(issuePreferenceGrant("v1", "a", text)).toBeUndefined();
+    for (const action of ["remember", "correct"] as const)
+      expect(resolveMemoryIntent({ action }, text, [], [])).toBeUndefined();
   });
 
   it.each(["全局搜索暂时不可用", "所有人格都能导入模板", "全局变量暂不可用"])(
@@ -75,8 +106,20 @@ describe("host-owned preference scope", () => {
     },
   );
 
+  it.each([
+    "以后周报先给结论", "以后只有周报需要先写结论", "以后蝴蝶标本的标签按采集地排序",
+    "以后亲切一点", "以后周报写详细些", "以后闹钟设在早上八点",
+    "以后见面先打招呼", "以后出门先拥抱",
+    "以后周报标题加上🌿", "以后周报标注日期", "以后周报附上链接", "以后文档使用衬线字体",
+    "以后好好对待", "以后常陪伴", "以后别再撒娇", "From now on use bullet points",
+  ])("has no grant or automatic write proof for a bare instruction: %s", text => {
+    expect(decidePreferenceScope(text)).toEqual({ scope: "review" });
+    expect(preferenceCandidate(text)).toBe(false);
+    expect(issuePreferenceGrant("v1", "a", text)).toBeUndefined();
+  });
+
   it("binds the exact source revision, UTF-16 range, message and access generation", () => {
-    const text = "  以后周报标题加上🌿  ";
+    const text = "  我喜欢周报标题加上🌿  ";
     const evidence = bindPreferenceScope("a", text);
     expect(evidence).toMatchObject({
       userMessageId: "a", scope: "shared", fragment: { start: 2, end: text.length - 2 },

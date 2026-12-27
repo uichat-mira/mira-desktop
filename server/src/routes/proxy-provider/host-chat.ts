@@ -32,8 +32,10 @@ function admitMemory(scope: MemoryScope): MemoryScope & { learningEpoch?: string
   if (privateMemoryScope(scope)) {
     try {
       const settings = memoryService.accessState(scope.userId);
-      if (settings.enabled && settings.access) return { ...scope, access: settings.access,
-        ...(settings.learningEpoch && {learningEpoch:settings.learningEpoch}) };
+      if (settings.enabled && settings.access) return {
+        ...scope, access: settings.access, writeBarrier: settings.writeBarrier,
+        learningEpoch: settings.learningEpoch,
+      };
     } catch {
       // A settings read failure must not authorize memory or block the chat itself.
       return { ...scope, disabled: true };
@@ -211,7 +213,7 @@ export async function submitHostChat({
   const desktopPersona = audience === "desktop" && !channelBinding && !isRemoteCaller && !appendRequest;
   const roleId = privateContext && !scope.temporary ? thread.roleId : null;
   const role = roleId ? captureRole(userId, threadId, roleId, desktopPersona) : undefined;
-  const { learningEpoch, ...admitted } = admitMemory(scope);
+  const { learningEpoch, writeBarrier, ...admitted } = admitMemory(scope);
   let memoryScope: MemoryScope = admitted;
   // The desktop expression belongs to the immutable Run, never to a
   // second legacy role message in the shared summary/memory preface.
@@ -222,10 +224,11 @@ export async function submitHostChat({
   // issued during that wait must not reach a message already submitted.
   const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
   const previous = before.find(m => m.id === parentId);
-  const ticket = learningEpoch && memoryScope.access && latest.parts?.every(p => p.type === "text") &&
-    (!previous || (previous.role === "user" && previous.content !== latest.content))
+  const original = !previous || (previous.role === "user" && previous.content !== latest.content);
+  if (original && writeBarrier) memoryScope = { ...memoryScope, writeBarrier };
+  const ticket = original && learningEpoch && memoryScope.access && latest.parts?.every(p => p.type === "text")
     ? issueLearningTicket({
-        owner: userId, learningEpoch, id: parentId, text: latest.content,
+        owner: userId, learningEpoch, id: parentId, text: latest.content, roleName: role?.binding.name,
         desktopToken: desktopPersona ? localBrowserToken : undefined,
         fresh: !previous && (messages.at(-2)?.id ?? null) === (before.at(-1)?.id ?? null),
       })

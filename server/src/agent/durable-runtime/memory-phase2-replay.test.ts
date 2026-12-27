@@ -109,15 +109,25 @@ async function send(text: string, step: ReplayStep = {}) {
   const persisted = getSqlite().prepare("SELECT status FROM agent_runs WHERE id=?").get(run.id);
   expect(persisted).toMatchObject({ status: "completed" });
   const assistant = threadService.getMessageById(run.assistantMessageId!, userId)!;
+  let confirmed: "remember" | "forget" | undefined;
   if (tool) {
     const activity = assistant.parts.flatMap((part) =>
       part.type === "data" && part.name === "durable-activity"
         ? [part.value as { toolId?: string; taskId: number; callId: string; status: string }] : [],
     ).find(item => item.toolId === "memory");
     expect(activity?.status).toBe("completed");
-    if ("action" in tool && tool.action === "forget") {
-      const target = { threadId, runId: run.id, taskId: activity!.taskId, callId: activity!.callId };
-      const choices = await handleMemoryAction(userId, "open", { target });
+    const target = { threadId, runId: run.id, taskId: activity!.taskId, callId: activity!.callId };
+    const choices = await handleMemoryAction(userId, "open", { target });
+    if ("action" in tool && tool.action === "remember") {
+      // Replay the owner's explicit addition only after the original reply.
+      // The unprompted learning turn has no tool or approval.
+      expect(choices).toMatchObject({ state: "scope", action: "remember" });
+      expect(text).toBe("记住，" + choices.content);
+      expect(current()).toEqual(before);
+      const result = await handleMemoryAction(userId, "apply", { target, token: choices.token });
+      expect(result).toMatchObject({ state: "done", action: "remember" });
+      confirmed = tool.action;
+    } else if ("action" in tool && tool.action === "forget") {
       const preview = choices.state === "choose" ? await handleMemoryAction(userId, "select", {
         target, token: choices.token, choice: choices.choices!.find(choice => choice.content === links)!.id,
       }) : choices;
@@ -125,13 +135,14 @@ async function send(text: string, step: ReplayStep = {}) {
       expect(preview.state).toBe("preview");
       expect(current()).toEqual(before);
       const result = await handleMemoryAction(userId, "confirm", { target, token: preview.token });
-      expect(result.state).toBe("done");
+      expect(result).toMatchObject({ state: "done", action: "forget" });
+      confirmed = tool.action;
     }
   }
   const facts = current();
   const main = wire.filter(call => !call.utility);
   const result = {
-    text, admitted, initial, wire, answer: assistant.content,
+    text, admitted, confirmed, initial, wire, answer: assistant.content,
     mainCalls: main.length, utilityCalls: wire.length - main.length,
     memory: main.at(-1)!.memory, facts,
     added: facts.filter(item => !before.includes(item)),
@@ -193,14 +204,21 @@ it.each(["A", "B", "C"])("replays the same synthetic timeline on isolated Pi + S
       step.delivery && scoreEvidence(step.delivery, sample.answer),
     ];
   });
-  trace(arm, { scores });
+  const confirmations = timeline.flatMap((sample, i) =>
+    sample.confirmed ? [[weeklyTrajectory[i].id, sample.confirmed]] : [],
+  );
+  trace(arm, { scores, confirmations, confirmationCount: confirmations.length });
+  expect(confirmations).toEqual([["w1", "remember"], ["w4", "remember"], ["w7", "forget"]]);
   expect(scores.filter(row => row.includes("fail"))).toEqual([
     ["w2", "fail", "pass", null],
     ["w3", "fail", "fail", "fail"],
     ["w4", "pass", "fail", null],
   ]);
   expect(weekly.added).toEqual([first]);
-  expect(addition.admitted).toBe(arm !== "A");
+  // B/C previously admitted this bare instruction and blocked it at topic
+  // overlap. It now needs owner review before learning. Keep the original
+  // timeline and its observed retrieval and delivery failures unchanged.
+  expect(addition.admitted).toBe(false);
   expect(addition.utilityCalls).toBe(0);
   expect(addition.added).toEqual([]);
   expect(unprompted.answer).toBe(conclusion);
@@ -218,6 +236,22 @@ it.each(["A", "B", "C"])("replays the same synthetic timeline on isolated Pi + S
   expect(learning.added).toEqual(arm === "A" ? [] : [control]);
   if (arm !== "A") expect(learning.wire.at(-1)?.question).toBe(JSON.stringify({ statement: control }));
 }, 60_000);
+
+it.each(["A", "B", "C"])("checks explicit owner statements outside the scored timeline (%s)", async arm => {
+  await configure(arm);
+  const enabled = arm !== "A";
+  const original = "我偏好周报先给结论";
+  const baseline = await send(original);
+  expect(baseline.admitted).toBe(enabled);
+  expect(baseline.utilityCalls).toBe(enabled ? 1 : 0);
+  expect(baseline.added).toEqual(enabled ? [original] : []);
+
+  // Admission alone still cannot integrate a related addition.
+  const supplement = await send("我偏好周报附上原始链接");
+  expect(supplement.admitted).toBe(enabled);
+  expect(supplement.utilityCalls).toBe(0);
+  expect(supplement.facts).toEqual(baseline.facts);
+}, 15_000);
 
 const seed = async (content: string) => service.change(userId, {
   action: "create", kind: "preference", operationId: randomUUID(), content,

@@ -13,16 +13,19 @@ import { fixtureMainModel } from "@/test-support/language-model-fixture";
 import { agentLanguageModelBindings } from "@/language-models/repository";
 import { submitHostChat } from "@/routes/proxy-provider/host-chat";
 import { bindScheduleSession } from "@/schedules/session";
+import { setRoleEnabled } from "@/db/role-lifecycle";
+import { roleService } from "@/services/role.service";
 import { threadService } from "@/services/thread.service";
 import { durableChatStorageRoot } from "@/agent/durable-runtime/chat-transport";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
 import { finishPreference, recoverPreferences } from "@/agent/durable-runtime/preference-task";
-import { replayPeer, links, first } from "../../../../scripts/memory-smoke/phase2/host";
+import { replayPeer, links as bare, first } from "../../../../scripts/memory-smoke/phase2/host";
 import { createMemoryService } from "../memory-store";
 import { withMemoryDatabase } from "../memory-versions";
 import { authorizeConsolidation, consolidationView, saveConsolidation } from "../consolidation/authority";
 import { collectObservations } from "./evidence";
 
+const links = "我偏好周报附上原始链接";
 const peer = replayPeer();
 let endpoint: string, root: string, owner: number, token: string, unbind: () => void;
 let login: NonNullable<ReturnType<typeof verifyScheduleLogin>>;
@@ -109,6 +112,21 @@ it("retains a same-topic addition once, without publishing it or calling the sin
   expect((await send("以后请叫我小林")).ticket).toBeNull();
   expect((await send("我喜欢周报包括风险", false)).ticket).toBeNull();
   expect(collect().sources.map(s => s.userMessageId)).toContain(next.parent);
+}, 30000);
+
+it("does not issue an observation ticket for ambiguous, mixed or named interactions", async () => {
+  expect((await send(bare)).ticket).toBeNull();
+  const task = "我喜欢云帆按日期排序";
+  expect((await send(task)).ticket).toEqual(expect.any(String));
+  expect(collect().sources).toHaveLength(1);
+  const role = roleService.createRole({ userId: owner, name: "云帆", status: "active" });
+  expect(collect().sources).toHaveLength(0);
+  expect(setRoleEnabled(owner, role.id, 1, false)).toBe(true);
+  expect(collect().sources).toHaveLength(0);
+  for (const text of [task, first, "我希望以后周报附上原始链接", "以后你管我叫小舟", "以后你管我叫小舟，简报先给结论", "以后所有人格都叫我小舟"])
+    expect((await send(text)).ticket, text).toBeNull();
+  expect(collect().sources).toHaveLength(0);
+  expect(service.projectionState(owner).current).toHaveLength(0);
 }, 30000);
 
 it("does not count a regenerated answer or a rewritten branch as a new expression", async () => {

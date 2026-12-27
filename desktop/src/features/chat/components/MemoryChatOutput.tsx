@@ -259,28 +259,55 @@ function MemoryReceipt({
               ))}
           </>
         );
-      case "scope":
+      case "scope": {
+        const update = view.action === "correct";
+        if (
+          !view.token ||
+          !view.content?.trim() ||
+          (update ? !view.previousContent?.trim() : view.action !== "remember")
+        )
+          return <span className={compact}>{t("chat.thread.memory.expired")}</span>;
+
         return (
           <>
-            <p>{t("chat.thread.memory.scope")}</p>
-            {view.content && <p className="text-text-secondary">{view.content}</p>}
-            {view.token && (
-              <div className={actions}>
-                <Button size="sm" disabled={busy} onClick={() => act("once")}>
-                  {t("chat.thread.memory.once")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => act("apply")}
-                >
-                  {t("chat.thread.memory.apply")}
-                </Button>
+            <p className="font-medium">
+              {update ? t("chat.thread.memory.scope") : t("chat.thread.memory.independent")}
+            </p>
+            <dl className="space-y-1.5">
+              {update ? (
+                <div>
+                  <dt className="text-xs text-text-secondary">{t("chat.thread.memory.previous")}</dt>
+                  <dd className="whitespace-pre-wrap">{view.previousContent}</dd>
+                </div>
+              ) : view.choices?.length ? (
+                <div>
+                  <dt className="text-xs text-text-secondary">{t("chat.thread.memory.retained")}</dt>
+                  {view.choices.map((item) => (
+                    <dd key={item.id} className="whitespace-pre-wrap">{item.content}</dd>
+                  ))}
+                </div>
+              ) : null}
+              <div>
+                <dt className="text-xs text-text-secondary">
+                  {update ? t("chat.thread.memory.replacement") : t("chat.thread.memory.addition")}
+                </dt>
+                <dd className="whitespace-pre-wrap">{view.content}</dd>
               </div>
-            )}
+            </dl>
+            <div className={actions}>
+              <Button size="sm" disabled={busy} onClick={() => act("once")}>
+                {t("chat.thread.memory.once")}
+              </Button>
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => act("apply")}>
+                {update ? t("chat.thread.memory.apply") : t("chat.thread.memory.add")}
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("cancel")}>
+                {t("chat.thread.memory.cancel")}
+              </Button>
+            </div>
           </>
         );
+      }
       case "preview":
         return (
           <>

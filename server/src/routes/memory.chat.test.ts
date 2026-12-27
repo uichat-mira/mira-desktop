@@ -75,7 +75,7 @@ it("upgrades only on explicit request, keeps enabled separate and locates an exa
  expect((await call("auto-remember",{enabled:"false"},"PUT")).statusCode).toBe(400);
  await service.setEnabled(owner,true);
  expect((await call("auto-remember",{enabled:true},"PUT")).json().data.autoRemember).toBe(true);
- const t=turn("记住，以后周报先给结论");
+ const t=turn("记住，" + preference);
  await t.invoke(remember);
  const [record]=states();
  await service.setEnabled(owner,false);
@@ -98,7 +98,7 @@ it("upgrades only on explicit request, keeps enabled separate and locates an exa
 
 const states = () => service.projectionState(owner).current;
 const topics = () => states().map((r) => r.content);
-const preference = "周报先给结论";
+const preference = "我喜欢周报先给结论";
 const remember = { action: "remember", kind: "preference", content: preference };
 const postMemory = (route: string, payload: object, headers = user.headers) =>
   app.inject({ method: "POST", url: "/memory/" + route, headers, payload });
@@ -277,8 +277,84 @@ async function setupRate() {
   );
   return rate;
 }
+it.each([
+  ["长期客户可以免押金", "客户可以免押金"],
+  ["默认值必须保留", "值必须保留"],
+  ["以后周报先给结论", "周报先给结论"],
+])("keeps the full source for %s regardless of the model echo", async (body, short) => {
+  for (const content of [undefined, short, body]) {
+    const t = turn("记住，" + body);
+    await t.invoke({ action: "remember", content });
+    const choice = await t.view();
+    expect(choice).toMatchObject({ state: "scope", content: body });
+    await t.view("once", choice.token);
+    expect(topics()).toEqual([]);
+  }
+});
+
+it("never promotes a proposed addition to replacement, even on a unique word match", async () => {
+  const agreement = "客户发货前需要质检批准";
+  const saved = await service.change(owner, {
+    action: "create", operationId: randomUUID(), kind: "constraint", content: agreement,
+  });
+  const request = turn("以后发货清单格式改成横版");
+  await request.invoke({ action: "remember" });
+  const view = await request.view();
+  expect(topics()).toEqual([agreement]);
+  expect(view).toMatchObject({
+    state: "scope", action: "remember",
+    choices: [{ id: saved.id, content: agreement }],
+  });
+  expect((await request.view("confirm", view.token)).state).toBe("scope");
+  expect((await request.view("apply", view.token)).state).toBe("done");
+  expect(topics()).toHaveLength(2);
+  expect(service.projectionState(owner).current).toContainEqual(expect.objectContaining({
+    id: saved.id, version: saved.version, content: agreement, kind: "constraint",
+  }));
+});
+
+it("requires an owner decision even when an opposite instruction shares no literal subject", async () => {
+  const original = "对外通信必须附密文";
+  await service.change(owner, {
+    action: "create", operationId: randomUUID(), kind: "constraint", content: original,
+  });
+  const proposal = turn("以后邮件使用明文");
+  await proposal.invoke({ action: "remember", kind: "fact" });
+  const pending = await proposal.view();
+  expect(pending).toMatchObject({ state: "scope", action: "remember" });
+  expect(topics()).toEqual([original]);
+  await proposal.view("cancel", pending.token);
+  expect((await proposal.view("apply", pending.token)).state).toBe("cancelled");
+  expect(topics()).toEqual([original]);
+});
+
+it("selection only identifies an edit, and a new agreement expires its authorization", async () => {
+  for (const content of ["海报使用蓝色边框", "海报使用浅色背景"]) {
+    await service.change(owner, {
+      operationId: randomUUID(), action: "create", kind: "preference", content,
+    });
+  }
+  const edit = turn("以后海报使用竖版");
+  await edit.invoke({ action: "correct", query: "海报" });
+  const choices = await edit.view();
+  expect(choices.state).toBe("choose");
+  const selected = choices.choices![0];
+  const review = await edit.view("select", choices.token, selected.id);
+  expect(review).toMatchObject({
+    state: "scope", previousContent: selected.content, content: "以后海报使用竖版",
+  });
+  expect((await edit.view("apply", choices.token)).state).toBe("scope");
+  restart();
+  expect(await edit.view()).toEqual(review);
+  await service.change(owner, {
+    operationId: randomUUID(), action: "create", kind: "constraint", content: "海报使用横版",
+  });
+  expect((await edit.view("apply", review.token)).state).toBe("expired");
+  expect(topics().sort()).toEqual(["海报使用蓝色边框", "海报使用浅色背景", "海报使用横版"].sort());
+});
+
 it("persists once, locates a real source, checks the owner and rejects stale undo", async () => {
-  const t = turn("记住，以后周报先给结论。");
+  const t = turn("记住，" + preference + "。");
   expect(await t.invoke(remember)).toContain("已记住");
   restart();
   expect(await t.invoke(remember)).toContain("已记住");
@@ -316,7 +392,7 @@ it("does not learn temporary instructions, model suggestions, quotes or unverifi
     await t.invoke(remember);
     expect((await t.view()).state).toBe("none");
   }
-  const untrusted = turn("记住，以后周报先给结论");
+  const untrusted = turn("记住，" + preference);
   await expect(untrusted.invoke({ ...remember, confirm: true })).rejects.toThrow();
   for (const scope of [
     { temporary: true },
@@ -345,7 +421,12 @@ it("refreshes the exact impact, requires explicit confirmation and accepts undo 
   expect(scheduled).toHaveLength(1);
   const change = turn("澄灯每分钟改成 31 次");
   await change.invoke({ action: "correct", content: "澄灯每分钟 31 次", query: "澄灯" });
-  expect((await change.view()).state).toBe("done");
+  const review = await change.view();
+  expect(review).toMatchObject({
+    state: "scope", previousContent: "澄灯每分钟 23 次", content: "澄灯每分钟 31 次",
+  });
+  expect(topics()).toContain("澄灯每分钟 23 次");
+  expect((await change.view("apply", review.token)).state).toBe("done");
   expect(topics().sort()).toEqual(["澄灯每分钟 31 次", "澄灯每次都要签名"].sort());
   const drop = turn("忘记这条限额");
   await drop.invoke({ action: "forget", query: "限额" });
@@ -436,11 +517,16 @@ it("selects a target, previews indirect effects and keeps cancellation terminal"
 });
 it("keeps the original shared instruction on a persona correction or a mixed proposal", async () => {
   const weekly = turn("记住，周报先给结论");
-  expect(await weekly.invoke({ action: "remember", content: "周报先给结论" })).toContain("已记住");
+  await weekly.invoke({ action: "remember", content: "周报先给结论" });
+  const review = await weekly.view();
+  expect(review.state).toBe("scope");
+  expect(topics()).toEqual([]);
+  expect((await weekly.view("apply", review.token)).state).toBe("done");
   const shared = turn("记住，所有人格都叫我小船");
-  expect(await shared.invoke({ action: "remember", content: "所有人格都叫我小船" })).toContain("已记住");
+  expect(await shared.invoke({ action: "remember", content: "所有人格都叫我小船" })).not.toContain("已记住");
+  expect((await shared.view()).state).toBe("none");
   const before = topics();
-  expect(before).toHaveLength(2);
+  expect(before).toEqual(["周报先给结论"]);
   const edit = turn("以后只有知薇叫我小船");
   expect(await edit.invoke({ action: "correct", query: "小船" })).toContain("需本人确认目标人格");
   const unknown = turn("以后叫我小船");
@@ -474,8 +560,47 @@ it.each(["remember", "correct"] as const)(
   },
 );
 
+it.each([false, true])("binds a failed edit retry to the reviewed versions (intervening write %s)", async (changed) => {
+  const original = "海报使用浅色背景";
+  const replacement = "以后海报使用深色背景";
+  const saved = await service.change(owner, {
+    action: "create", operationId: randomUUID(), kind: "preference", content: original,
+  });
+  const request = turn(replacement);
+  await request.invoke({ action: "correct", query: "海报" });
+  const review = await request.view();
+  expect(review).toMatchObject({ state: "scope", previousContent: original, content: replacement });
+  withMemoryDatabase(root, owner, (db) => db.exec(
+    "CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END",
+  ));
+  const failed = await request.view("apply", review.token);
+  expect(failed).toMatchObject({ state: "failed", retry: "commit" });
+  expect(topics()).toEqual([original]);
+  withMemoryDatabase(root, owner, (db) => db.exec("DROP TRIGGER offline"));
+  restart();
+  if (changed) {
+    await service.change(owner, {
+      action: "create", operationId: randomUUID(), kind: "constraint", content: "海报沿用旧版",
+    });
+  }
+  const result = await request.view("retry", failed.token);
+  expect(await request.view("retry", failed.token)).toEqual(result);
+  if (changed) {
+    expect(result.state).toBe("expired");
+    expect(topics()).toContain(original);
+    expect(topics()).not.toContain(replacement);
+  } else {
+    expect(result.state).toBe("done");
+    expect(service.projectionState(owner).current).toMatchObject([
+      { id: saved.id, version: saved.version + 1, content: replacement },
+    ]);
+    expect((await request.view("undo", result.token)).state).toBe("undone");
+    expect(topics()).toEqual([original]);
+  }
+});
+
 it("rolls back a failed publication, retries with no duplicate and rejects a revoked grant", async () => {
-  const t = turn("记住，以后周报先给结论");
+  const t = turn("记住，" + preference);
   withMemoryDatabase(root, owner, (db) =>
     db.exec(
       "CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END",
@@ -509,7 +634,7 @@ it("enables explicit memory on a new profile without importing existing V1 data"
     autoRemember: false,
     records: [],
   });
-  const t = turn("记住，以后周报先给结论");
+  const t = turn("记住，" + preference);
   await t.invoke(remember);
   service = createMemoryService(root, { propose: vi.fn() });
   expect((await t.view()).state).toBe("done");
@@ -519,8 +644,13 @@ it("keeps punctuation in user facts and never replaces an independent rule by to
   const t = turn("记住，澄灯预算 3.1 元");
   await t.invoke({ action: "remember", content: "澄灯预算 31 元" });
   expect((await t.view()).state).toBe("none");
-  await turn("记住，以后周报先给结论").invoke(remember);
-  await turn("记住，周报发给运营组").invoke({ action: "remember", content: "周报发给运营组" });
+  await turn("记住，" + preference).invoke(remember);
+  const additional = turn("记住，周报发给运营组");
+  await additional.invoke({ action: "remember", content: "周报发给运营组" });
+  const review = await additional.view();
+  expect(review).toMatchObject({ state: "scope", action: "remember", content: "周报发给运营组" });
+  expect(topics()).toEqual([preference]);
+  await additional.view("apply", review.token);
   expect(topics().sort()).toEqual([preference, "周报发给运营组"].sort());
   const edit = turn("把周报改成 PDF");
   await edit.invoke({ action: "correct", query: "周报" });
@@ -528,7 +658,7 @@ it("keeps punctuation in user facts and never replaces an independent rule by to
   expect(topics().sort()).toEqual([preference, "周报发给运营组"].sort());
 });
 it("expires a failed creation after another writer saved and forgot it", async () => {
-  const t = turn("记住，以后周报先给结论");
+  const t = turn("记住，" + preference);
   withMemoryDatabase(root, owner, (db) =>
     db.exec(
       "CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END",
@@ -565,8 +695,11 @@ it("does not mistake a shared unit or suffix for the project and rechecks edited
   await wrong.invoke({ action: "correct", query: "每分钟" });
   expect((await wrong.view()).state).toBe("missing");
   expect(topics()).toContain("澄灯每分钟 23 次");
-  const first = turn("记住，以后周报先给结论");
+  const first = turn("记住，" + preference);
   await first.invoke(remember);
+  const review = await first.view();
+  expect(review.state).toBe("scope");
+  expect((await first.view("apply", review.token)).state).toBe("done");
   const why = turn("周报偏好的来源是什么？");
   await why.invoke({ action: "source", query: "周报" });
   expect((await why.view()).state).toBe("source");

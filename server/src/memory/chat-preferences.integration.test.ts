@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MemoryChatView } from "@ui-chat-mira/core";
 import { getSqlite } from "@/db";
@@ -77,6 +78,32 @@ it("binds a named local target, blocks forged widening, and undoes only its late
   expect(read(b)).toEqual({ personaId: b, revision: 2 });
 });
 
+it("never commits a global request until the owner chooses its scope", async () => {
+  const t = await turn("所有人格都叫我小船");
+  const [item] = await t.rows();
+  expect(item).toMatchObject({ scope: "choose", state: "pending" });
+  expect(await t.rows("apply", item.token)).toEqual([item]);
+  expect(await t.rows("confirm", item.token)).toEqual([item]);
+  expect(facts()).toEqual([]);
+  restart();
+  const [done] = await t.rows("select", item.token, "shared");
+  expect(done).toMatchObject({ scope: "shared", state: "done" });
+  expect(facts()).toEqual(["所有人格都叫我小船"]);
+  expect(read(a).revision).toBe(0);
+});
+
+it("rechecks the roster before letting an owner approve an independent mixed fragment", async () => {
+  const t = await turn("以后叫我小船，云帆按照日期排序");
+  const [, shared] = await t.rows();
+  expect(shared).toMatchObject({ scope: "shared", state: "pending" });
+  create("云帆");
+  expect((await t.view("select", shared.token, "shared")).state).toBe("expired");
+  const next = await turn("以后叫我小船，云帆按照日期排序");
+  expect((await next.view()).state).toBe("none");
+  expect(facts()).toEqual([]);
+  expect(read(a).revision).toBe(0);
+});
+
 it("keeps local overrides when a shared default is selected and undoes via the version store", async () => {
   settings.update(a, f.owner, 0, { address: { mode: "none" } });
   const t = await turn();
@@ -147,6 +174,86 @@ it("reports actual partial failure and retries just the approved shared fragment
   expect(read(a).revision).toBe(1);
   expect(facts()).toEqual(["周报先给结论"]);
   expect(f.service.processedTurns(f.owner, "thread").size).toBe(1);
+});
+
+it.each(["select", "retry"] as const)("blocks stale shared %s after an intervening creation", async command => {
+  const t = await turn("以后叫我小船，周报先给结论");
+  const [local, shared] = await t.rows();
+  const [saved] = await t.rows("select", local.token, "persona");
+  let token = shared.token;
+  if (command === "retry") {
+    memorySQL("CREATE TRIGGER offline BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    const [, failed] = await t.rows("select", token, "shared");
+    expect(failed).toMatchObject({ state: "failed", retry: "commit" });
+    token = failed.token;
+    memorySQL("DROP TRIGGER offline");
+  }
+  await f.service.change(f.owner, {
+    operationId: randomUUID(), action: "create", kind: "constraint", content: "周报第一行只写日期",
+  });
+  restart();
+  const result = await t.rows(command, token, command === "select" ? "shared" : undefined);
+  expect(result.map(x => x.state)).toEqual(["done", "expired"]);
+  expect(facts()).toEqual(["周报第一行只写日期"]);
+  expect((await t.rows("undo", saved.token))[0].state).toBe("undone");
+  expect(read(a).address).toBeUndefined();
+});
+
+it("does not let a pending scope choice authorize a changed shared snapshot", async () => {
+  const t = await turn();
+  const [pending] = await t.rows();
+  await f.service.change(f.owner, {
+    operationId: randomUUID(), action: "create", kind: "preference", content: "默认称呼是船长",
+  });
+  expect((await t.rows("select", pending.token, "shared"))[0].state).toBe("expired");
+  expect(facts()).toEqual(["默认称呼是船长"]);
+});
+
+it("preserves completed receipts but refuses an unbound legacy mixed selection", async () => {
+  const t = await turn("以后叫我小船，周报先给结论");
+  const [local, shared] = await t.rows();
+  const [done] = await t.rows("select", local.token, "persona");
+  memorySQL("UPDATE chat_actions SET state=json_remove(state,'$.writeBasis')");
+  restart();
+  const stale = await t.rows("select", shared.token, "shared");
+  expect(stale.map(x => x.state)).toEqual(["done", "expired"]);
+  expect(facts()).toEqual([]);
+  expect((await t.rows("undo", done.token))[0].state).toBe("undone");
+  expect(read(a).address).toBeUndefined();
+});
+
+it("allows only receipt undo when the old plan omitted a leading duration", async () => {
+  const text = "以后周报先给结论；叫我小船";
+  const t = await turn(text);
+  const [shared, local] = await t.rows();
+  const [, saved] = await t.rows("select", local.token, "persona");
+  const old = [
+    { start: text.indexOf("周报"), end: text.indexOf("；"), scope: "shared" },
+    { start: text.indexOf("叫我"), end: text.length, scope: "choose",
+      changes: { address: { mode: "custom", text: "小船" } } },
+  ];
+  const plan = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+  memorySQL("UPDATE chat_actions SET state=json_set(json_remove(state,'$.writeBasis'),'$.plan','" + plan + "')");
+  restart();
+  const items = await t.rows("select", shared.token, "shared");
+  expect(items.map(x => x.state)).toEqual(["expired", "done"]);
+  expect(facts()).toEqual([]);
+  expect((await t.rows("undo", saved.token))[1].state).toBe("undone");
+  expect(read(a).address).toBeUndefined();
+});
+
+it("publishes exactly the approved qualifier and restores it after restart", async () => {
+  const t = await turn("以后叫我小舟，长期客户可以免押金");
+  const [, item] = await t.rows();
+  expect(item.content).toBe("长期客户可以免押金");
+  expect(facts()).toEqual([]);
+  restart();
+  const [, done] = await t.rows("select", item.token, "shared");
+  expect(done.state).toBe("done");
+  expect(facts()).toEqual([item.content]);
+  expect(read(a).revision).toBe(0);
+  expect((await t.rows("undo", done.token))[1].state).toBe("undone");
+  expect(facts()).toEqual([]);
 });
 
 it("confirms two shared fragments independently and consumes one source", async () => {
