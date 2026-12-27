@@ -29,13 +29,14 @@ afterEach(() => {
   localAuth.token = "signed.local.jwt";
 });
 
-describe("DSK-005 Cloud Account page", () => {
+describe("DSK-005 Mira ID page", () => {
   it("fails closed in a non-native shell without prompting for a password or local JWT", () => {
     render(<CloudAccountPage />);
-    expect(screen.getByText(/此构建尚不支持原生 Cloud OAuth/)).toBeInTheDocument();
+    expect(screen.getByText(/当前版本不支持登录 Mira ID/)).toBeInTheDocument();
     expect(screen.getByText("移动访问")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "云账号", exact: true }).closest(".max-w-none")).not.toBeNull();
-    expect(screen.queryByRole("button", { name: /系统浏览器登录/ })).not.toBeInTheDocument();
+    expect(document.querySelector("section img")).toHaveAttribute("src", expect.stringContaining("mira-id-app.svg"));
+    expect(screen.getByRole("heading", { name: "Mira ID", exact: true }).closest(".max-w-none")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /登录 Mira ID/ })).not.toBeInTheDocument();
   });
 
   it("aggregates authorized services by app, shows network failure and removes revoked services", async () => {
@@ -83,10 +84,10 @@ describe("DSK-005 Cloud Account page", () => {
       readHostPolicy: vi.fn(), updateHostPolicy: vi.fn(), signIn, cancelSignIn: vi.fn(), retryRelay: vi.fn(),
       resetLocalCredentials: vi.fn(), signOut, status, subscribe };
     render(<CloudAccountPage />);
-    await screen.findByText("当前未登录云账号");
+    await screen.findByText("尚未登录");
     expect(screen.getByText(/登录后自动开启云中继，暂停 Tailscale 直连/)).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "工具模式" })).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    fireEvent.click(screen.getByRole("button", { name: /登录 Mira ID/ }));
     await waitFor(() => expect(signIn).toHaveBeenCalledWith([], "signed.local.jwt", false));
     expect(window.cloudAccount.retryRelay).not.toHaveBeenCalled();
     expect(subscribe).toHaveBeenCalled();
@@ -115,7 +116,7 @@ describe("DSK-005 Cloud Account page", () => {
     fireEvent.click(direct);
     expect(tools).toBeChecked();
     expect(direct).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    fireEvent.click(screen.getByRole("button", { name: /登录 Mira ID/ }));
     await waitFor(() => expect(signIn).toHaveBeenCalledWith(
       ["tools:read", "tools:invoke", "tools:approve", "tools:control"], "signed.local.jwt", false));
     expect(window.cloudAccount.retryRelay).not.toHaveBeenCalled();
@@ -132,7 +133,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     const reenroll = await screen.findByRole("button", { name: "重新登记此设备" });
-    expect(screen.queryByRole("button", { name: /使用系统浏览器登录云账号/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /登录 Mira ID/ })).not.toBeInTheDocument();
     fireEvent.click(reenroll);
     await waitFor(() => expect(signIn).toHaveBeenCalledWith([], "signed.local.jwt", true));
     expect(await screen.findByRole("button", { name: "取消本次授权" })).toBeEnabled();
@@ -150,12 +151,12 @@ describe("DSK-005 Cloud Account page", () => {
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
     render(<CloudAccountPage />);
-    await screen.findByText("当前未登录云账号");
-    fireEvent.click(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    await screen.findByText("尚未登录");
+    fireEvent.click(screen.getByRole("button", { name: /登录 Mira ID/ }));
     fireEvent.click(await screen.findByRole("button", { name: "取消本次授权" }));
     await waitFor(() => expect(cancelSignIn).toHaveBeenCalledWith("signed.local.jwt"));
-    expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
+    expect(await screen.findByText("尚未登录")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /登录 Mira ID/ })).toBeEnabled();
   });
 
   it("revalidates an unavailable session without OAuth or Host setup", async () => {
@@ -169,7 +170,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     fireEvent.click(await screen.findByRole("button", { name: "重新验证" }));
-    expect(await screen.findByText("云账号已登录")).toBeInTheDocument();
+    expect(await screen.findByText("已登录")).toBeInTheDocument();
     expect(retrySession).toHaveBeenCalledWith("signed.local.jwt");
     expect(window.cloudAccount.signIn).not.toHaveBeenCalled();
     expect(window.cloudAccount.retryRelay).not.toHaveBeenCalled();
@@ -191,7 +192,7 @@ describe("DSK-005 Cloud Account page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "重试云中继" }));
     expect(await screen.findByText(/未能开启云中继/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "重试云中继" }));
-    expect(await screen.findByText(/云中继已配置/)).toBeVisible();
+    expect(await screen.findByText(/云中继已配置，可在「远程连接」调整手机权限/)).toBeVisible();
     expect(screen.queryByRole("button", { name: /重试云中继|关闭云中继/ })).toBeNull();
     expect(retryRelay).toHaveBeenCalledWith([], "signed.local.jwt");
     expect(signIn).not.toHaveBeenCalled();
@@ -205,17 +206,17 @@ describe("DSK-005 Cloud Account page", () => {
       status: vi.fn().mockResolvedValue({
         ...empty, status: "unavailable",
         canResetCredentials: true,
-        message: "本机加密 Cloud 凭据无法读取",
+        message: "本机加密 Mira ID 凭据无法读取",
       }),
       signIn: vi.fn(), cancelSignIn: vi.fn(), retryRelay: vi.fn(),
       resetLocalCredentials, signOut: vi.fn(),
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
     render(<CloudAccountPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "重置本机 Cloud 凭据" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重置本机 Mira ID 凭据" }));
     await waitFor(() => expect(resetLocalCredentials).toHaveBeenCalledWith("signed.local.jwt"));
-    expect(await screen.findByText("当前未登录云账号")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /使用系统浏览器登录云账号/ })).toBeEnabled();
+    expect(await screen.findByText("尚未登录")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /登录 Mira ID/ })).toBeEnabled();
   });
 
   it("keeps a second cloud login independent of the previous Host scopes", async () => {
@@ -233,15 +234,15 @@ describe("DSK-005 Cloud Account page", () => {
       }),
     };
     render(<CloudAccountPage />);
-    await screen.findByText("当前未登录云账号");
+    await screen.findByText("尚未登录");
     fireEvent.click(screen.getByRole("checkbox", { name: "工具模式" }));
     act(() => notify?.({ ...empty, status: "signed_in",
       account: { id: "user-a", username: "owner-a" },
       hostId: "host-a", permissionsConfigured: true,
       scopes: ["tools:control"] }));
-    fireEvent.click(await screen.findByRole("button", { name: "退出云账号" }));
+    fireEvent.click(await screen.findByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(signOut).toHaveBeenCalledWith("signed.local.jwt"));
-    fireEvent.click(await screen.findByRole("button", { name: /使用系统浏览器登录云账号/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /登录 Mira ID/ }));
     await waitFor(() => expect(signIn).toHaveBeenCalledWith([], "signed.local.jwt", false));
   });
 
@@ -258,7 +259,7 @@ describe("DSK-005 Cloud Account page", () => {
     };
     render(<CloudAccountPage />);
     expect(await screen.findByRole("button",
-      { name: /使用系统浏览器登录云账号/ })).toBeDisabled();
+      { name: /登录 Mira ID/ })).toBeDisabled();
     expect(signIn).not.toHaveBeenCalled();
   });
 
@@ -397,7 +398,7 @@ describe("DSK-005 Cloud Account page", () => {
       subscribe: vi.fn().mockReturnValue(() => {}),
     };
     render(<RelaySettings />);
-    expect(await screen.findByText(/此云登录早于本地用户绑定/)).toBeInTheDocument();
+    expect(await screen.findByText(/Mira ID 尚未关联本地账号/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "调整 Host 权限上限" }))
       .not.toBeInTheDocument();
     expect(updateHostPolicy).not.toHaveBeenCalled();
@@ -425,6 +426,6 @@ describe("DSK-005 Cloud Account page", () => {
     expect(screen.queryByText("已保存的手机访问权限")).toBeNull();
     expect(screen.queryByText(/已保留云端原有 Host 权限/)).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /使用系统浏览器登录云账号/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /登录 Mira ID/ })).not.toBeInTheDocument();
   });
 });

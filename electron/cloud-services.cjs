@@ -1,26 +1,11 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { readBrand } = require("./cloud-brand.cjs");
 const { supportsServices, selectServices, readCredential, digest } = require("./application-services-v1.cjs");
 
 const CHANNEL = "mira:application-services:v1";
 const CATALOG_TTL = 300000;
-
-async function readBrand(fetcher, origin, appId) {
-  const response = await fetcher(origin + "/v1/application-brand/" + encodeURIComponent(appId), {
-    credentials: "omit", redirect: "error", signal: AbortSignal.timeout(5000),
-  });
-  const type = response.headers.get("content-type")?.split(";")[0];
-  if (!response.ok || !["image/png", "image/jpeg", "image/webp"].includes(type)) return null;
-  let size = 0;
-  const parts = [];
-  for await (const part of response.body) {
-    size += part.length;
-    if (size > 256 * 1024) return null;
-    parts.push(part);
-  }
-  return size ? "data:" + type + ";base64," + Buffer.concat(parts).toString("base64") : null;
-}
 
 function createCloudServices({ request, save, notify, fetcher, origin }) {
   let session = null;
@@ -33,6 +18,7 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
   let pending;
   const jobs = new Map();
   const icons = new Map();
+  let iconEpoch = 0;
   let preferences = new Map();
 
   function status() {
@@ -44,7 +30,7 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
         return { key, serviceId, name, scopes, enabled: preferences.has(key), allowAgent: preferences.get(key) === true,
           state: job?.state ?? "idle", tools: job?.tools ?? [] };
       });
-      apps.push({ appId: app.appId, name: app.appName, origin: app.origin, iconKey: app.icon ? digest([app.icon]) : null, services });
+      apps.push({ appId: app.appId, name: app.appName, origin: app.origin, iconKey: app.icon ? digest([iconEpoch, app.icon]) : null, services });
     }
     return { phase, apps, conflicts: catalog?.conflicts ?? 0 };
   }
@@ -72,6 +58,7 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
     for (const key of jobs.keys()) retire(key);
     pending = null;
     icons.clear();
+    iconEpoch++;
     catalog = null;
     validUntil = 0;
     phase = "hidden";
@@ -146,9 +133,12 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
   async function brand(appId) {
     const app = catalog?.apps.get(appId);
     if (!app?.icon) return null;
-    if (!icons.has(appId)) icons.set(appId, readBrand(fetcher, origin, appId).catch(() => null));
-    const image = await icons.get(appId);
-    return catalog?.apps.get(appId) === app ? image : null;
+    if (!icons.has(appId)) icons.set(appId, readBrand(fetcher, origin, app).catch(() => null));
+    const pendingIcon = icons.get(appId);
+    const image = await pendingIcon;
+    if (icons.get(appId) !== pendingIcon) return null;
+    if (!image) icons.delete(appId);
+    return image;
   }
 
   function change(key, action) {
@@ -261,7 +251,10 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
         catalog.services.delete(key);
         const app = catalog.apps.get(appId);
         app.keys = app.keys.filter(k => k !== key);
-        if (!app.keys.length) catalog.apps.delete(appId);
+        if (!app.keys.length) {
+          catalog.apps.delete(appId);
+          icons.delete(appId);
+        }
         pending = null;
         void refresh();
         pump();
@@ -320,7 +313,17 @@ function createCloudServices({ request, save, notify, fetcher, origin }) {
     return dispose;
   }
 
-  return { status, refresh, change, brand, setSession, attach, onFocus };
+  async function reload() {
+    // Retry even an undecodable image, but only for grants that survived refresh.
+    const owner = session;
+    await refresh();
+    if (owner !== session || phase !== "ready") return;
+    icons.clear();
+    iconEpoch++;
+    notify();
+  }
+
+  return { status, refresh, reload, change, brand, setSession, attach, onFocus };
 }
 
 module.exports = { createCloudServices, CHANNEL };

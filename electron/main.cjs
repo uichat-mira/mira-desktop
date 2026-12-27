@@ -59,7 +59,7 @@ function cloudIpcAuth(event) {
   if (!mainWindow || event.sender !== mainWindow.webContents ||
       !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
       !isAppFrame(event.senderFrame.url)) {
-    throw new Error("Cloud Account IPC is only available to Mira's main window");
+    throw new Error("Mira ID IPC is only available to Mira's main window");
   }
 }
 ipcMain.handle("cloud-account:status", (event) => {
@@ -71,7 +71,7 @@ ipcMain.handle("cloud-account:status", (event) => {
 async function verifyCloudLocalOwner(token) {
   if (typeof token !== "string" || token.length < 20 ||
       token.length > 4096 || token.startsWith("mira_device_")) {
-    throw new Error("请先登录 Mira 本地账户，再关联云账号");
+    throw new Error("请先登录 Mira 本地账户，再关联 Mira ID");
   }
   let response;
   try {
@@ -89,7 +89,7 @@ async function verifyCloudLocalOwner(token) {
   if (!Number.isSafeInteger(user?.id) || user.id <= 0 ||
       typeof user.username !== "string" ||
       (user.role !== "admin" && user.role !== "user")) {
-    throw new Error("本地 Mira 用户身份无效，拒绝关联云账号");
+    throw new Error("本地 Mira 用户身份无效，拒绝关联 Mira ID");
   }
   return user.id;
 }
@@ -140,14 +140,14 @@ function cloudOwnerAction(channel, action) {
 
 cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAccessToken, scopes, reenroll) => {
   if (!cloudCallbackRegistered) {
-    throw new Error("当前桌面构建无法接收 Mira Cloud OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
+    throw new Error("当前桌面构建无法接收 Mira ID OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
   }
   if (reenroll === true) {
     if (!cloudAccount.status().canReenroll) throw new Error("当前设备无法重新登记");
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: "question",
       title: "重新登记此设备",
-      message: "要使用新的设备身份登录 Mira Cloud 吗？",
+      message: "要使用新的设备身份登录 Mira ID 吗？",
       detail: "你需要在系统浏览器重新授权。旧设备的会话和手机访问授权仍处于撤销状态。",
       buttons: ["取消", "重新登记"],
       defaultId: 0,
@@ -186,7 +186,7 @@ cloudOwnerAction("cloud-account:reset-credentials", () => cloudAccount.resetLoca
 cloudOwnerAction("cloud-account:logout", () => cloudAccount.signOut());
 
 cloudOwnerAction("cloud-services:status", () => cloudAccount.services.status());
-cloudOwnerAction("cloud-services:refresh", () => cloudAccount.services.refresh());
+cloudOwnerAction("cloud-services:refresh", () => cloudAccount.services.reload());
 cloudOwnerAction("cloud-services:change", (_owner, _event, _token, key, action) =>
   cloudAccount.services.change(key, action));
 cloudOwnerAction("cloud-services:brand", (_owner, _event, _token, appId) =>
@@ -765,7 +765,7 @@ app.whenReady().then(async () => {
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: "question", title: "确认原有手机权限",
         message: "云端保留的权限比这次选择的更多，仍要开启云中继吗？",
-        detail: scopes.join("、") + "。取消后保留云账号登录，手机无法连接。",
+        detail: scopes.join("、") + "。取消后保留 Mira ID 登录，手机无法连接。",
         buttons: ["取消", "按原权限开启"], defaultId: 0, cancelId: 0, noLink: true,
       });
       return response === 1;

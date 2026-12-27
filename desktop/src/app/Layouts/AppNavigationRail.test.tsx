@@ -24,7 +24,7 @@ vi.mock("react-i18next", () => ({
         "app.navigation.home": "主页",
         "app.navigation.memory": "记忆",
         "app.navigation.remoteAccess": "远程连接",
-        "app.navigation.cloudAccount": "云账号",
+        "app.navigation.cloudAccount": "Mira ID",
         "app.navigation.dashboard": "工作台",
         "app.navigation.projects": "知识与评测",
         "app.navigation.knowledgeBase": "知识库",
@@ -76,7 +76,7 @@ describe("AppNavigationRail extensions menu", () => {
 
   it.each([
     ["远程连接", "远程连接", "/mobile-access/remote-access"],
-    ["远程连接", "云账号", "/mobile-access/cloud-account"],
+    ["远程连接", "Mira ID", "/mobile-access/cloud-account"],
     ["扩展", "能力", "/extensions/capabilities"],
     ["扩展", "连接器", "/extensions/connectors"],
     ["扩展", "技能", "/extensions/skills"],
@@ -157,9 +157,10 @@ describe("AppNavigationRail remote access menu", () => {
     await userEvent.click(screen.getByRole("button", { name: "远程连接" }));
 
     expect(screen.getByRole("menuitem", { name: "远程连接" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "云账号" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Mira ID" })).toBeInTheDocument();
     const [firstItem, secondItem] = screen.getAllByRole("menuitem");
-    expect(firstItem).toHaveTextContent("云账号");
+    expect(firstItem).toHaveTextContent("Mira ID");
+    expect(firstItem.querySelector("img")).toHaveAttribute("src", expect.stringContaining("mira-id-app.svg"));
     expect(secondItem).toHaveTextContent("远程连接");
     expect(screen.getByTestId("location")).toHaveTextContent("/chat");
     await userEvent.keyboard("{Escape}");

@@ -28,7 +28,7 @@ function fixture(t, services = [entry]) {
   const api = createCloudServices({ request, notify() {}, save: value => saved.push(value),
     fetcher: async (url, options) => {
       calls.push({ url, options });
-      return new Response("icon", { headers: { "content-type": "image/png" } });
+      return state.image ? state.image() : png();
     }, origin: "https://issuer.test" });
   const ready = () => child.emit("message", { channel: CHANNEL, type: "ready", capability });
   const result = (job, names) => child.emit("message", { channel: CHANNEL, type: "tools", id: job.id, names });
@@ -39,6 +39,124 @@ function fixture(t, services = [entry]) {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+const branded = { ...entry, appIconUrl: "https://example.test/icon.png?v=2" };
+const png = () => new Response("icon", { headers: { "content-type": "image/png" } });
+
+test("brand requests coalesce, recover after failure and survive an unchanged catalog refresh", async t => {
+  const f = fixture(t, [branded]);
+  f.ready();
+  await f.api.refresh();
+  let resolve;
+  f.state.image = () => new Promise(done => { resolve = done; });
+  const fetch = () => f.api.brand(entry.appId);
+  const one = fetch(), two = fetch();
+  assert.equal(f.calls.filter(c => c.url).length, 1);
+  resolve(new Response("invalid", { headers: { "content-type": "text/html" } }));
+  assert.deepEqual(await Promise.all([one, two]), [null, null]);
+  const next = fetch();
+  await f.api.refresh();
+  resolve(png());
+  const data = await next;
+  assert.match(data, /^data:image\/png;base64,/);
+  assert.equal(await fetch(), data);
+  assert.equal(f.calls.filter(c => c.url).length, 2);
+  const before = f.api.status().apps[0].iconKey;
+  await f.api.reload();
+  assert.notEqual(f.api.status().apps[0].iconKey, before);
+  assert.equal(f.calls.some(c => c.method === "POST"), false);
+  assert.deepEqual(f.sent, []);
+});
+
+test("replacement, withdrawal and sign-out invalidate even an in-flight brand response", async t => {
+  const f = fixture(t, [branded]);
+  f.ready();
+  await f.api.refresh();
+  const pending = [];
+  f.state.image = () => new Promise(done => pending.push(done));
+  const old = f.api.brand(entry.appId);
+  f.state.services = [{ ...branded, appIconUrl: "https://example.test/next.png" }];
+  await f.api.refresh();
+  const changed = f.api.brand(entry.appId);
+  f.state.services = [];
+  await f.api.refresh();
+  assert.equal(await f.api.brand(entry.appId), null);
+  f.state.services = [branded];
+  await f.api.refresh();
+  const stale = f.api.brand(entry.appId);
+  f.api.setSession(null);
+  f.api.setSession({ ...session, sessionToken: "replacement" });
+  await f.api.refresh();
+  const current = f.api.brand(entry.appId);
+  assert.equal(pending.length, 4);
+  for (const done of pending) done(png());
+  assert.deepEqual(await Promise.all([old, changed, stale]), [null, null, null]);
+  assert.match(await current, /^data:image\/png/);
+});
+
+test("only a public same-origin image may replace a missing Mira ID brand", async t => {
+  const https = require("node:https");
+  const dns = require("node:dns");
+  const { Readable } = require("node:stream");
+  const f = fixture(t, [branded]);
+  f.ready();
+  await f.api.refresh();
+  f.state.image = () => new Response(null, { status: 404 });
+  const records = [{ address: "1.1.1.1", family: 4 }];
+  t.mock.method(dns, "lookup", (_host, _opts, done) => done(null, records));
+  let statusCode = 302;
+  const get = t.mock.method(https, "get", (url, opts, accept) => {
+    const req = new EventEmitter();
+    queueMicrotask(() => opts.lookup(url.hostname, { all: true }, (err, answers) => {
+      if (err) return req.emit("error", err);
+      assert.equal(answers, records);
+      accept(Object.assign(Readable.from([Buffer.from("icon")]), {
+        statusCode, headers: { "content-type": "image/png" },
+      }));
+    }));
+    return req;
+  });
+  const fetch = () => f.api.brand(entry.appId);
+  assert.equal(await fetch(), null);
+  statusCode = 200;
+  for (const address of ["127.0.0.1", "169.254.169.254", "10.1.2.3", "::1", "fd00::1", "::ffff:127.0.0.1"]) {
+    records.push({ address, family: address.includes(":") ? 6 : 4 });
+    assert.equal(await fetch(), null);
+    records.pop();
+  }
+  assert.match(await fetch(), /^data:image\/png/);
+  const [url, opts] = get.mock.calls.at(-1).arguments;
+  assert.equal(url.href, branded.appIconUrl);
+  assert.equal(opts.headers, undefined);
+  assert.equal(opts.agent, false);
+  assert.ok(opts.signal);
+  const count = get.mock.callCount();
+  for (const appIconUrl of ["http://example.test/icon", "https://foreign.test/icon",
+    "https://u:p@example.test/icon", "https://example.test/icon#x", "https://example.test/icon?access_token=x"]) {
+    f.state.services = [{ ...entry, appIconUrl }];
+    await f.api.refresh();
+    assert.equal(await fetch(), null);
+  }
+  assert.equal(get.mock.callCount(), count);
+  assert.equal(f.calls.filter(c => c.url).length, count);
+  assert.equal(f.calls.some(c => c.method === "POST"), false);
+});
+
+test("rejected redirects, invalid MIME types and oversized brand bodies never enter the cache", async t => {
+  const f = fixture(t, [branded]);
+  f.ready();
+  await f.api.refresh();
+  for (const response of [
+    () => Promise.reject(new Error("redirect")),
+    () => new Response("bad", { headers: { "content-type": "image/svg+xml" } }),
+    () => new Response(new Uint8Array(256 * 1024 + 1), { headers: { "content-type": "image/png" } }),
+  ]) {
+    f.state.image = response;
+    assert.equal(await f.api.brand(entry.appId), null);
+  }
+  f.state.image = png;
+  assert.match(await f.api.brand(entry.appId), /^data:image\/png/);
+});
 
 test("selects individual services for each host before grouping and quarantines conflicting declarations", () => {
   const mobile = { ...entry, serviceId: "mobile", targets: ["mobile"] };

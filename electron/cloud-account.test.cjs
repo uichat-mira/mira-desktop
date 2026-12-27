@@ -649,7 +649,7 @@ test("sign-out cancels the result of an in-flight owner Host policy edit", async
   await started;
   await controller.signOut();
   release();
-  await assert.rejects(write, /云账号已变更/);
+  await assert.rejects(write, /Mira ID 已变更/);
   assert.equal(controller.status().status, "signed_out");
   assert.deepEqual(controller.status().scopes, []);
   const restored = f.build();

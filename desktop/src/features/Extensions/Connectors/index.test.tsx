@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WenshuPage from "./components/wenshu/WenshuPage";
@@ -143,6 +143,33 @@ describe("Connectors", () => {
   });
 
   afterEach(() => { delete window.cloudServices; });
+
+  it("replaces a broken cloud icon with a placeholder and retries on catalog reload", async () => {
+    const user = userEvent.setup();
+    let notify = () => {};
+    let revision = 0;
+    const brand = vi.fn().mockResolvedValueOnce("data:image/png;base64,YmFk")
+      .mockResolvedValue("data:image/png;base64,b2s=");
+    window.cloudServices = {
+      status: async () => ({ phase: "ready", conflicts: 0, apps: [{
+        appId: "app-docs", name: "Cloud Docs", origin: "https://docs.example", iconKey: String(revision),
+        services: [{ key: "one", serviceId: "docs", name: "Docs", enabled: false,
+          allowAgent: false, state: "idle", scopes: [], tools: [] }],
+      }] }),
+      subscribe(listener) { notify = listener; return () => {}; },
+      refresh: async () => { revision++; notify(); },
+      change: vi.fn(), brand,
+    };
+    renderPage();
+    const row = (await screen.findByText("https://docs.example")).closest("summary")!;
+    await waitFor(() => expect(row.querySelector("img")).not.toBeNull());
+    fireEvent.error(row.querySelector("img")!);
+    expect(row.querySelector("img")).toBeNull();
+    await user.click(within(row.closest("section")!).getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(row.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,b2s="));
+    expect(brand).toHaveBeenCalledTimes(2);
+    expect(window.cloudServices.change).not.toHaveBeenCalled();
+  });
 
   it("keeps Mira ID distinct from a manual server with the same name and origin", async () => {
     const user = userEvent.setup();

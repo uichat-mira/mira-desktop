@@ -31,7 +31,9 @@ function Brand({ api, token, app }: { api: CloudServicesBridge; token: string; a
     }).catch(() => { if (active) setIcon(null); });
     return () => { active = false; };
   }, [api, token, app.appId, app.iconKey]);
-  return app.iconKey && icon ? <img className="size-8 rounded-lg object-contain" src={icon} alt="" /> :
+  return app.iconKey && icon ? (
+    <img className="size-8 rounded-lg object-contain" src={icon} alt="" onError={() => setIcon(null)} />
+  ) :
     <Cloud className="size-8 rounded-lg bg-surface-secondary p-1.5 text-text-secondary" />;
 }
 

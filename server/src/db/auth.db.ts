@@ -402,7 +402,7 @@ export const getAuthUserFromRequest = (
   if (isRemoteDeviceToken(token) &&
       !cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
     throw forbidden(
-      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
     );
   }
 

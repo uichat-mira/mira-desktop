@@ -23,7 +23,7 @@ export function useCloudAccount(ownerId?: number) {
     void api.status().then(view => {
       if (active && !updated) setSnapshot({ ownerId, view });
     }).catch(() => {
-      if (active && !updated) setError("无法读取云账号状态");
+      if (active && !updated) setError("无法读取 Mira ID 状态");
     });
     return () => { active = false; dispose(); };
   }, [api, ownerId]);

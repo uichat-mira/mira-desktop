@@ -420,7 +420,7 @@ const app = {
       forge: "Forge",
       mobileAccess: "Mobile access",
       remoteAccess: "Remote connection",
-      cloudAccount: "Cloud Account",
+      cloudAccount: "Mira ID",
       extensions: "Extensions",
       capabilities: "Capabilities",
       connectors: "Connectors",

@@ -122,7 +122,7 @@ const requireCloudRemoteIdentity = (
 const assertDirectRemoteAccessAllowed = () => {
   if (!cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
     throw forbidden(
-      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
     );
   }
 };

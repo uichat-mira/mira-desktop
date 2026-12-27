@@ -23,7 +23,7 @@ function readSession(payload, previous, now) {
   // authenticated restore response. The local installationId is not a deviceId.
   if (previous && (previous.account?.id !== account.id ||
       (previous.deviceId !== undefined && previous.deviceId !== deviceId))) {
-    throw Object.assign(new Error("云账号或设备不匹配"), { code: "identity_mismatch" });
+    throw Object.assign(new Error("Mira ID 或设备不匹配"), { code: "identity_mismatch" });
   }
   return { account: { id: account.id, username: account.username }, deviceId, expiresAt };
 }

@@ -13,8 +13,8 @@ const SCOPES = Object.freeze([
   "agent:approve", "agent:control", "tools:read", "tools:invoke",
   "tools:approve", "tools:control", "artifacts:read",
 ]);
-const SAFE_ERROR = "Mira Cloud 请求失败。请检查网络或稍后重试。";
-const DEVICE_REVOKED_MESSAGE = "此设备已在 Mira Cloud 被撤销。重新登记此设备后即可登录。";
+const SAFE_ERROR = "Mira ID 请求失败。请检查网络或稍后重试。";
+const DEVICE_REVOKED_MESSAGE = "此设备已在 Mira ID 被撤销。重新登记此设备后即可登录。";
 // DSK-009: mirrored from @uichat-mira/cloud-auth-contracts. Relay tickets are
 // transport-only; they never grant Host tools or business capabilities.
 const SERVICE_CREDENTIAL_ISSUER = "mira:cloud-auth";
@@ -291,7 +291,7 @@ function createCloudAccountController(options) {
         safeStorage.getSelectedStorageBackend() !== "basic_text");
   }
   function persist(value) {
-    if (!secureAvailable()) throw new Error("系统安全凭据存储不可用，不会明文保存 Cloud Session");
+    if (!secureAvailable()) throw new Error("系统安全凭据存储不可用，不会明文保存 Mira ID 会话");
     fs.mkdirSync(path.dirname(storagePath), { recursive: true, mode: 0o700 });
     const buffer = safeStorage.encryptString(JSON.stringify(value));
     const tmp = storagePath + ".tmp";
@@ -308,7 +308,7 @@ function createCloudAccountController(options) {
     const parsed = JSON.parse(safeStorage.decryptString(fs.readFileSync(storagePath)));
     if (!parsed || typeof parsed.installationId !== "string" ||
         !/^[0-9a-f-]{36}$/.test(parsed.installationId)) {
-      throw new Error("本机 Cloud 身份记录损坏，需要重新配置");
+      throw new Error("本机 Mira ID 身份记录损坏，需要重新配置");
     }
     if (parsed.sessionToken) {
       if (!validLocalOwner(parsed.localOwnerUserId)) {
@@ -316,7 +316,7 @@ function createCloudAccountController(options) {
       }
       const { id, username } = parsed.account ?? {};
       if (typeof id !== "string" || !id || typeof username !== "string" || !username) {
-        throw new Error("本机 Cloud 账号信息缺失");
+        throw new Error("本机 Mira ID 信息缺失");
       }
       parsed.account = { id, username };
     }
@@ -330,7 +330,7 @@ function createCloudAccountController(options) {
     if (pendingCheck) await pendingCheck;
     if (revision !== expected || view.status !== "signed_in" || !ownsSession() ||
         Date.parse(record.expiresAt) <= Date.now()) {
-      throw new Error("云账号或远程访问状态已变化");
+      throw new Error("Mira ID 或远程访问状态已变化");
     }
     return send(route, method, record.sessionToken, body);
   }
@@ -340,7 +340,7 @@ function createCloudAccountController(options) {
     const check = currentCheck();
     if (check) await check;
     if (epoch !== sessionEpoch || view.status !== "signed_in" || !ownsSession() ||
-        Date.parse(record.expiresAt) <= Date.now()) throw new Error("云账号已变化");
+        Date.parse(record.expiresAt) <= Date.now()) throw new Error("Mira ID 已变化");
     const token = record.sessionToken;
     try {
       return await send(route, method, token, body);
@@ -377,7 +377,7 @@ function createCloudAccountController(options) {
         if (isRecord(payload) && isRecord(payload.error)) serverCode = payload.error.code;
       } catch { /* bounded error envelope is optional */ }
       if (response.status === 401) {
-        const err = new Error("云账号认证已失效，需要重新登录");
+        const err = new Error("Mira ID 认证已失效，需要重新登录");
         err.code = "reauth";
         err.status = 401;
         if (serverCode) err.serverCode = serverCode;
@@ -398,7 +398,7 @@ function createCloudAccountController(options) {
     try {
       return await response.json();
     } catch {
-      const err = new Error("Cloud Auth 返回数据无法识别");
+      const err = new Error("Mira ID 返回数据无法识别");
       err.code = "invalid_response";
       throw err;
     }
@@ -413,7 +413,7 @@ function createCloudAccountController(options) {
     lastHostPresence = null;
     clearPending();
   }
-  function resetRejectedSession(message = "云账号会话已撤销或过期，请重新登录；本地 Mira 不受影响。") {
+  function resetRejectedSession(message = "Mira ID 会话已撤销或过期，请重新登录；本地 Mira 不受影响。") {
     invalidateSessionWork();
     record = { installationId: record.installationId };
     try {
@@ -462,7 +462,7 @@ function createCloudAccountController(options) {
     const current = () => epoch === sessionEpoch;
     const stored = record;
     if (view.status !== "signed_in" || Date.parse(stored.expiresAt) <= Date.now()) {
-      publish({ ...empty, status: "checking", message: "正在验证云账号会话" });
+      publish({ ...empty, status: "checking", message: "正在验证 Mira ID 会话" });
     }
     let verified;
     try {
@@ -483,13 +483,13 @@ function createCloudAccountController(options) {
       if (error.code === "reauth") return resetRejectedSession();
       if (verified && verified.sessionToken !== stored.sessionToken) {
         void sessions.discard(verified.sessionToken);
-        return resetRejectedSession("无法保存已续期的会话，请重新登录云账号。");
+        return resetRejectedSession("无法保存已续期的会话，请重新登录 Mira ID。");
       }
       const mismatch = error.code === "identity_mismatch";
       return publish({ ...empty, status: "unavailable", account: stored.account,
         expiresAt: stored.expiresAt, permissionsConfigured: relayEnabled(),
-        message: mismatch ? "账号或设备与原会话不符，请退出云账号后重新登录。" :
-          "暂时无法验证云账号。已保留本机会话，请重新验证。" });
+        message: mismatch ? "账号或设备与原会话不符，请退出 Mira ID 后重新登录。" :
+          "暂时无法验证 Mira ID。已保留本机会话，请重新验证。" });
     }
   }
 
@@ -505,7 +505,7 @@ function createCloudAccountController(options) {
     if (!record.sessionToken) return publish({ ...empty, message: record.deviceRevoked ? DEVICE_REVOKED_MESSAGE : "" });
     if (!ownsSession()) {
       return publish({ ...empty, status: "unavailable",
-        message: !localOwner ? "等待本地登录验证" : "请切回原本地账号管理云登录。" });
+        message: !localOwner ? "等待本地登录验证" : "请切回原本地账号管理 Mira ID。" });
     }
     view = empty;
     return refreshSession();
@@ -523,7 +523,7 @@ function createCloudAccountController(options) {
       credentialRecoveryAvailable = secureAvailable() && fs.existsSync(storagePath);
       let message = "系统安全凭据存储不可用；本地 Mira 不受影响。";
       if (credentialRecoveryAvailable) {
-        const reason = error.code === "missing_owner" ? "旧凭据缺少本地账号信息" : "本机加密 Cloud 凭据无法读取";
+        const reason = error.code === "missing_owner" ? "旧凭据缺少本地账号信息" : "本机加密 Mira ID 凭据无法读取";
         message = reason + "。可重置本机记录，旧云端会话不会自动撤销。";
       }
       return publish({ ...empty, status: "unavailable", canResetCredentials: credentialRecoveryAvailable, message });
@@ -532,7 +532,7 @@ function createCloudAccountController(options) {
   }
   function resetLocalCredentials() {
     if (!credentialRecoveryAvailable || record || !secureAvailable()) {
-      throw new Error("当前不允许重置 Cloud 凭据");
+      throw new Error("当前不允许重置 Mira ID 凭据");
     }
     // This explicit recovery may rotate the device identity. Never silently
     // overwrite an unreadable record or claim the remote session was revoked.
@@ -546,17 +546,17 @@ function createCloudAccountController(options) {
     return publish({ status: "signed_out", account: null, hostId: null,
       scopes: [], permissionsConfigured: false, expiresAt: null,
       canResetCredentials: false,
-      message: "已重置本机 Cloud 凭据；旧云端会话未确认撤销，请在 Cloud Portal 检查并撤销旧设备。" });
+      message: "已重置本机 Mira ID 凭据；旧云端会话未确认撤销，请在 Mira ID 管理页检查并撤销旧设备。" });
   }
   async function begin(localOwnerUserId, scopes = [], reenroll = false) {
     if (!isLocalOwner(localOwnerUserId)) {
       throw new Error("本地 Mira 用户 ID 无效");
     }
     if (!secureAvailable()) throw new Error("系统安全凭据存储不可用，无法安全登录");
-    if (!record || view.status === "unavailable") throw new Error("请先恢复本机云账号状态");
+    if (!record || view.status === "unavailable") throw new Error("请先恢复本机 Mira ID 状态");
     if (pending) throw new Error("已有登录流程正在等待浏览器授权");
-    if (view.status === "checking") throw new Error("正在验证云账号，请稍候");
-    if (record && record.sessionToken) throw new Error("请先退出当前云账号");
+    if (view.status === "checking") throw new Error("正在验证 Mira ID，请稍候");
+    if (record && record.sessionToken) throw new Error("请先退出当前 Mira ID");
     if (reenroll && !status().canReenroll) throw new Error("当前设备无法重新登记");
     if (!reenroll && record?.deviceRevoked === true) throw new Error(DEVICE_REVOKED_MESSAGE);
     const selected = validateScopes(scopes);
@@ -578,7 +578,7 @@ function createCloudAccountController(options) {
       if (pending !== transaction || transaction.revision !== revision) return;
       ++revision;
       clearPending();
-      publish({ status: "signed_out", message: "云账号授权等待超时，请重新发起登录。" });
+      publish({ status: "signed_out", message: "Mira ID 授权等待超时，请重新发起登录。" });
     }, authorizationTimeoutMs);
     authorizationTimer.unref?.();
     const params = new URLSearchParams({
@@ -603,7 +603,7 @@ function createCloudAccountController(options) {
     if (!pending) return status();
     ++revision;
     clearPending();
-    return publish({ status: "signed_out", message: "已取消云账号授权，可重新发起登录。" });
+    return publish({ status: "signed_out", message: "已取消 Mira ID 授权，可重新发起登录。" });
   }
   async function configureHost(selected, expectedRevision) {
     const host = await requestHost("/v1/hosts", "POST", {});
@@ -660,13 +660,13 @@ function createCloudAccountController(options) {
     const snapshot = await requestHost("/v1/hosts/" +
       encodeURIComponent(context.hostId) + "/grants", "GET");
     if (!context.stillOwner()) {
-      throw new Error("云账号或本地用户已变更，权限操作已取消");
+      throw new Error("Mira ID 或本地用户已变更，权限操作已取消");
     }
     if (!snapshot || snapshot.hostId !== context.hostId ||
         snapshot.accountId !== context.accountId || !snapshot.policyConfigured ||
         !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 ||
         !Array.isArray(snapshot.policyScopes)) {
-      throw new Error("Cloud Auth Host 权限快照无效");
+      throw new Error("Mira ID Host 权限快照无效");
     }
     return { revision: snapshot.revision, scopes: validateScopes(snapshot.policyScopes) };
   }
@@ -683,7 +683,7 @@ function createCloudAccountController(options) {
     const selected = validateScopes(selectedScopes);
     if (policyWriteInFlight) throw new Error("已有云端权限保存操作正在进行");
     if (!Number.isSafeInteger(expectedServerRevision) || expectedServerRevision < 0) {
-      throw new Error("需要先读取 Cloud Auth 最新 Host 权限版本");
+      throw new Error("需要先读取 Mira ID 最新 Host 权限版本");
     }
     const context = currentPolicyOwner(verifiedLocalOwnerUserId);
     policyWriteInFlight = true;
@@ -701,7 +701,7 @@ function createCloudAccountController(options) {
           throw new Error("已取消扩大 Host 权限");
         }
         if (!context.stillOwner()) {
-          throw new Error("云账号或本地用户已变更，权限操作已取消");
+          throw new Error("Mira ID 或本地用户已变更，权限操作已取消");
         }
       }
       if (snapshot.scopes.length !== selected.length ||
@@ -710,13 +710,13 @@ function createCloudAccountController(options) {
           encodeURIComponent(context.hostId) + "/grant-policy", "PUT",
           { expectedRevision: snapshot.revision, scopes: selected });
         if (!context.stillOwner()) {
-          throw new Error("云账号已变更，拒绝恢复旧用户状态");
+          throw new Error("Mira ID 已变更，拒绝恢复旧用户状态");
         }
         if (!result || result.hostId !== context.hostId ||
             !Number.isSafeInteger(result.revision) ||
             result.revision <= snapshot.revision ||
             !Array.isArray(result.scopes)) {
-          throw new Error("Cloud Auth 权限保存响应无效");
+          throw new Error("Mira ID 权限保存响应无效");
         }
         const actual = validateScopes(result.scopes);
         if (actual.length !== selected.length ||
@@ -725,12 +725,12 @@ function createCloudAccountController(options) {
         }
       }
       if (!context.stillOwner()) {
-        throw new Error("云账号或本地用户已变更，权限操作已取消");
+        throw new Error("Mira ID 或本地用户已变更，权限操作已取消");
       }
       record = { ...record, scopes: selected };
       persist(record);
       return publish({ scopes: selected, message:
-        "Host 授权上限已保存到 Cloud Auth；Desktop 将按快照刷新生效，单设备缩小或撤销继续有效。" });
+        "Host 授权上限已保存到 Mira ID；Desktop 将按快照刷新生效，单设备缩小或撤销继续有效。" });
     } catch (error) {
       if (error?.code === "reauth" && context.stillOwner()) resetRejectedSession();
       if (error?.code === "conflict") {
@@ -780,12 +780,12 @@ function createCloudAccountController(options) {
   function relayFailure(error, expectedRevision) {
     if (expectedRevision !== revision) {
       return relayTicketError(RELAY_TICKET_ERROR_CODES.ABORTED,
-        "云账号状态已变化，已丢弃过期的 Relay 票据请求。");
+        "Mira ID 状态已变化，已丢弃过期的 Relay 票据请求。");
     }
     if (error?.code === "reauth" || error?.status === 401) {
       resetRejectedSession();
       return relayTicketError(RELAY_TICKET_ERROR_CODES.REAUTH,
-        "云账号会话已失效，请重新登录；本地 Mira 不受影响。");
+        "Mira ID 会话已失效，请重新登录；本地 Mira 不受影响。");
     }
     if (error?.status === 403) {
       return relayTicketError(
@@ -826,7 +826,7 @@ function createCloudAccountController(options) {
         typeof record.account.id !== "string" || !record.account.id ||
         typeof record.hostId !== "string") {
       throw relayTicketError(RELAY_TICKET_ERROR_CODES.NOT_CONFIGURED,
-        "当前没有已完成 Host 配置的 Cloud Session，无法申请 Relay 票据。");
+        "当前没有已完成 Host 配置的 Mira ID 会话，无法申请 Relay 票据。");
     }
     const accountId = record.account.id;
     const expectedRevision = revision;
@@ -929,7 +929,7 @@ function createCloudAccountController(options) {
       return true;
     }
     // Do not keep displaying a cancel action that cannot cancel an exchanged bearer.
-    publish({ status: "checking", message: "正在完成云账号登录…" });
+    publish({ status: "checking", message: "正在完成 Mira ID 登录…" });
     let result;
     try {
       result = await sessions.exchange({
@@ -950,7 +950,7 @@ function createCloudAccountController(options) {
         try { persist(record); }
         catch { publish({ ...empty, status: "unavailable", message: "无法保存设备状态，请检查系统安全存储。" }); return true; }
       }
-      publish({ ...empty, message: revoked ? DEVICE_REVOKED_MESSAGE : "云登录失败，请重新验证。" });
+      publish({ ...empty, message: revoked ? DEVICE_REVOKED_MESSAGE : "Mira ID 登录失败，请重新验证。" });
       return true;
     } finally {
       if (result && result.sessionToken !== record?.sessionToken) void sessions.discard(result.sessionToken);
@@ -960,7 +960,7 @@ function createCloudAccountController(options) {
     return true;
   }
   async function signOut() {
-    if (!record || !localOwner || (record.sessionToken && !ownsSession())) throw new Error("请使用原本地账号退出云登录");
+    if (!record || !localOwner || (record.sessionToken && !ownsSession())) throw new Error("请使用原本地账号退出 Mira ID");
     invalidateSessionWork();
     const epoch = sessionEpoch;
     const token = record?.sessionToken;
@@ -978,7 +978,7 @@ function createCloudAccountController(options) {
       try { await sessions.logout(token); }
       catch {
         if (sessionEpoch === epoch && view.status === "signed_out") {
-          publish({ message: "本机已退出云账号，但云端撤销未确认。可前往 Cloud Portal 撤销该设备。" });
+          publish({ message: "本机已退出 Mira ID，但云端撤销未确认。可前往 Mira ID 管理页撤销该设备。" });
         }
       }
     }

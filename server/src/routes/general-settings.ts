@@ -288,7 +288,7 @@ const generalSettingsRoute: FastifyPluginAsync = async (app) => {
       // second Direct exposure from a cached UI or stale request must fail.
       if (!cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
         throw forbidden(
-          "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+          "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
         );
       }
       try {

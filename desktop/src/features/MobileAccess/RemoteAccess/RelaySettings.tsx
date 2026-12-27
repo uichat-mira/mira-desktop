@@ -50,7 +50,7 @@ export function RelaySettings() {
     if (!api || !session?.token || isCheckingSession ||
         view.status !== "signed_in" || view.localOwnerBound !== true ||
         policyRevision === null) {
-      setError("请先从 Cloud Auth 读取最新 Host 授权，再保存");
+      setError("请先从 Mira ID 读取最新 Host 授权，再保存");
       return;
     }
     setBusy(true);
@@ -75,13 +75,14 @@ export function RelaySettings() {
       <SectionCard title={english ? "Cloud relay" : "云中继"} icon={<Cloud size={18} />}>
         {!view.localOwnerBound ? (
           <p role="alert" className="px-4 pb-3 text-xs text-danger-text">
-            此云登录早于本地用户绑定，手机访问仍被拒绝。请退出云账号，再以当前 Mira 本地账户重新登录云账号。
+            {english ? "Mobile access is paused. Sign out of Mira ID and sign back in with the current local account."
+              : "Mira ID 尚未关联本地账号，手机暂时无法访问。请退出 Mira ID，再用当前本地账号重新登录。"}
           </p>
         ) : (
           <p role="status" className="px-4 pb-3 text-sm text-text-secondary">
             {view.status === "unavailable" ? (english ? "Cloud relay is paused." : "云中继已暂停。")
               : view.relayBusy ? (english ? "Setting up cloud relay…" : "正在配置云中继…")
-              : (english ? "Retry cloud relay in Cloud Account." : "请在「云账号」重试云中继。")}
+              : (english ? "Retry cloud relay in Mira ID." : "请在「Mira ID」重试云中继。")}
           </p>
         )}
       </SectionCard>
@@ -95,7 +96,8 @@ export function RelaySettings() {
         {!editingPolicy ? (
           <MobileAccessPermissions scopes={view.scopes} available={MOBILE_ACCESS_SCOPES} english={english} />
         ) : null}
-        <p className="text-xs text-text-secondary">本页修改 Host 的权限上限；单台手机的缩小或撤销仍在 Mira Cloud Account Portal 管理。</p>
+        <p className="text-xs text-text-secondary">{english ? "Manage permissions for individual phones in the Mira ID portal."
+          : "这里设置本机的权限上限。如需收紧或撤销单台手机的权限，请前往 Mira ID 管理页。"}</p>
         <div className="space-y-3 pt-2">
           {!editingPolicy ? (
             <Button variant="outline" disabled={disabled}
@@ -106,15 +108,15 @@ export function RelaySettings() {
             <>
               <p className="text-xs text-text-secondary">
                 {english
-                  ? "The editor loads the latest Cloud Auth policy. Widening requires a separate native confirmation, and current or future eligible devices may inherit the new ceiling."
-                  : "正在编辑 Cloud Auth 最新权限策略。扩大权限需要再次在系统确认框中授权，现有或未来符合条件的手机可能继承新的上限。"}
+                  ? "The editor loads the latest Mira ID policy. Widening requires a separate native confirmation, and current or future eligible devices may inherit the new ceiling."
+                  : "正在编辑 Mira ID 最新权限策略。扩大权限需要再次在系统确认框中授权，现有或未来符合条件的手机可能继承新的上限。"}
               </p>
               <MobileAccessPermissions scopes={policyScopes} available={MOBILE_ACCESS_SCOPES}
                 english={english} disabled={busy} onChange={setPolicyScopes} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="primary" disabled={disabled}
                   onClick={() => void updateHostPolicy()}>
-                  {english ? "Save Host policy to Cloud Auth" : "保存 Host 授权"}
+                  {english ? "Save Host policy to Mira ID" : "保存 Host 授权"}
                 </Button>
                 <Button variant="outline" disabled={busy}
                   onClick={() => { setEditingPolicy(false); setPolicyRevision(null); }}>

@@ -219,7 +219,7 @@ describe("RemoteAccessSettings", () => {
     expect(screen.getByText("继续使用 Mira 认证")).toBeInTheDocument();
   });
 
-  it("disables Direct actions while Mira Cloud owns remote access", async () => {
+  it("disables Direct actions while Mira ID owns remote access", async () => {
     apiMocks.get.mockResolvedValue({
       ...readySnapshot,
       cloudRemoteAccess: { mode: "signed_in", directAllowed: false },
@@ -237,9 +237,9 @@ describe("RemoteAccessSettings", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "配对新设备" }),
-    ).toHaveAttribute("title", "Mira Cloud 登录期间不能配对 Tailscale Direct 设备");
+    ).toHaveAttribute("title", "Mira ID 登录期间不能配对 Tailscale Direct 设备");
     expect(screen.queryByText("可访问")).not.toBeInTheDocument();
-    expect(screen.getByText("云账号已登录")).toBeInTheDocument();
+    expect(screen.getByText("Mira ID 已登录")).toBeInTheDocument();
   });
 
   it("fails closed while the Cloud session is restoring or unknown", async () => {
@@ -251,7 +251,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "正在确认 Mira Cloud 会话，Tailscale Direct 暂不可用。",
+        "正在确认 Mira ID 会话，Tailscale Direct 暂不可用。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -265,7 +265,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "无法确认 Mira Cloud 会话状态，Tailscale Direct 已暂停。",
+        "无法确认 Mira ID 会话状态，Tailscale Direct 已暂停。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -295,7 +295,7 @@ describe("RemoteAccessSettings", () => {
     expect(await screen.findByText("可访问")).toBeInTheDocument();
 
     act(() => listeners.forEach(listener => listener(session)));
-    expect(await screen.findByText("请在「云账号」重试云中继。")).toBeInTheDocument();
+    expect(await screen.findByText("请在「Mira ID」重试云中继。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /设置云中继|开启云中继|关闭云中继/ })).toBeNull();
 
     expect(

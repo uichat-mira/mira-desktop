@@ -5,7 +5,6 @@ import {
   PlugZap,
   CircleHelp,
   Clock3,
-  Cloud,
   ExternalLink,
   GitBranch,
   Info,
@@ -18,6 +17,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import miraIdIcon from "@/assets/brands/mira-id-app.svg";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
@@ -344,7 +344,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
         {
           id: "cloud-account",
           label: t("app.navigation.cloudAccount"),
-          leadingIcon: <Cloud className="h-4 w-4" />,
+          leadingIcon: <img src={miraIdIcon} alt="" className="size-4" />,
           selected: cloudActive,
         },
         {
