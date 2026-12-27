@@ -1,9 +1,9 @@
-import { AtlasError, createEmbeddingFromEnv, type EmbeddingProvider } from "@ui-chat-mira/atlas";
+import { AtlasError, buildEmbeddingFingerprint, type EmbeddingProvider } from "@ui-chat-mira/atlas";
 import { getSqlite } from "@/db/index.js";
+import { bindGrant, configuredProvider } from "../embeddings/provider.js";
+import { type ModelConfig, parseConfig, publicConfig } from "../embeddings/settings.js";
+import { seal, settingsKeyAvailable, unseal } from "../embeddings/sealed-settings.js";
 import type { AtlasHost } from "./host.js";
-
-import { builtInProvider } from "../embeddings/local/provider.js";
-import { type ModelConfig, parseConfig, publicConfig, seal, settingsKey, unseal } from "../embeddings/settings.js";
 
 type ConfigStatus = "unconfigured" | "authorization-required" | "configured" | "unavailable";
 const AAD = Buffer.from("mira.atlas.model-config/v1");
@@ -26,46 +26,17 @@ function persist(config: ModelConfig, verified = false): void {
   table().prepare("INSERT INTO atlas_model_settings(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed").run(encrypted);
 }
 
-function configuredProvider(config: ModelConfig): EmbeddingProvider {
-  if (config.provider === "builtin") return builtInProvider();
-  // Deliberately do not merge process.env; CLI credentials are independent.
-  return createEmbeddingFromEnv({
-    ATLAS_ALLOW_CLOUD_TEXT_EGRESS: config.allowCloudTextEgress ? "1" : "0",
-    ATLAS_EMBED_PROVIDER: config.provider,
-    ...(config.provider === "cloudflare" ? {
-      ATLAS_CF_ACCOUNT_ID: config.endpoint, ATLAS_CF_API_TOKEN: config.credential,
-      ATLAS_CF_EMBED_MODEL: config.model, ATLAS_CF_EMBED_DIM: String(config.dimensions),
-    } : {
-      ATLAS_OPENAI_BASE_URL: config.endpoint, ATLAS_OPENAI_API_KEY: config.credential,
-      ATLAS_OPENAI_EMBED_MODEL: config.model, ATLAS_OPENAI_EMBED_DIM: String(config.dimensions),
-    }),
-  });
-}
+type AuthorizedProvider = EmbeddingProvider & { revoke: () => void };
 
-/** The same gate covers indexing, search and connection tests; revocation
- * signals ongoing HTTP work and fences all later provider batches. */
-class AuthorizedProvider implements EmbeddingProvider {
-  private readonly revoked = new AbortController();
-  constructor(private readonly inner: EmbeddingProvider) {}
-  get descriptor() { return this.inner.descriptor; }
-  get stats() { return this.inner.stats; }
-  revoke() { this.revoked.abort(); }
-  async embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]> {
-    const gate = signal ? AbortSignal.any([signal, this.revoked.signal]) : this.revoked.signal;
-    gate.throwIfAborted();
-    try {
-      const result = await this.inner.embed(texts, gate);
-      gate.throwIfAborted();
-      return result;
-    } catch {
-      throw new AtlasError("EMBEDDING_FAILED", gate.aborted ? "Atlas embedding authorization or request ended" : "Atlas embedding provider failed");
-    }
-  }
-}
-
-function authorize(config: ModelConfig) {
-  return config.provider === "builtin" || config.allowCloudTextEgress
-    ? new AuthorizedProvider(configuredProvider(config)) : null;
+function authorize(config: ModelConfig): AuthorizedProvider | null {
+  const provider = configuredProvider(config, buildEmbeddingFingerprint);
+  if (!provider) return null;
+  const grant = new AbortController();
+  const guarded = bindGrant(provider, grant.signal, aborted => new AtlasError(
+    "EMBEDDING_FAILED",
+    aborted ? "Atlas embedding authorization or request ended" : "Atlas embedding provider failed",
+  ));
+  return { ...guarded, revoke: () => grant.abort() };
 }
 
 export class AtlasModelSettings {
@@ -87,10 +58,8 @@ export class AtlasModelSettings {
   constructor(private readonly host: AtlasHost) {}
 
   view() {
-    let storageAvailable = true;
-    try { settingsKey(); } catch { storageAvailable = false; }
     return {
-      status: this.status, storageAvailable,
+      status: this.status, storageAvailable: settingsKeyAvailable(),
       config: this.config ? publicConfig(this.config) : null,
       providerFingerprint: this.active?.descriptor.fingerprint ?? null,
       changing: this.changing,

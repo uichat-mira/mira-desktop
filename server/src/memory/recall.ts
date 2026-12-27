@@ -232,7 +232,7 @@ export async function recall(input: Query) {
         return sum >= 0.52 ? sum : 0;
       }
       // Validate live evidence before *each* outgoing HTTP request.
-      const batchSize = encoder.descriptor.id === "cloudflare" ? 10 : 16;
+      const batchSize = Math.min(encoder.maxBatchSize ?? 16, 16);
       const pending: typeof ranked = [];
       for (const row of ranked) {
         const vector = cache.get(row.key);

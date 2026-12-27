@@ -184,6 +184,7 @@ describe("Atlas dedicated model settings", () => {
     const { host, settings } = await setup();
     await seed(host);
     await settings.save(config(true));
+    expect(settings.view().providerFingerprint).toBe("atlas/cloudflare/@cf/baai/bge-m3/d4/v1/sentence-window-v1");
     await host.idle();
     expect(await host.access(r => r.store.getActiveGeneration()?.documentVersions.d)).toBe(1);
     expect(wire).toHaveBeenCalled();

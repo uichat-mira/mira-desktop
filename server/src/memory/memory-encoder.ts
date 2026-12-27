@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { EmbeddingProvider } from "@ui-chat-mira/vector";
-import { CloudflareEmbeddingProvider, OpenAiCompatibleEmbeddingProvider } from "@ui-chat-mira/vector/cloud";
 import { getSqlite } from "@/db";
-import { builtInProvider } from "../embeddings/local/provider";
-import { builtinConfig, type ModelConfig, parseConfig, publicConfig, seal, unseal } from "../embeddings/settings";
+import { bindGrant, configuredProvider } from "../embeddings/provider";
+import { builtinConfig, type ModelConfig, parseConfig, publicConfig } from "../embeddings/settings";
+import { seal, unseal } from "../embeddings/sealed-settings";
 import { discardVectors } from "./private-vectors";
 import { MemoryChangeError } from "./types";
 
@@ -32,17 +32,6 @@ export function memoryModelView(owner: number) {
   try { return publicConfig(load(owner)); } catch { return null; }
 }
 
-// Bind each grant to its owner and destination. Never consult Atlas settings,
-// environment providers or credentials belonging to a different consumer.
-function provider(config: ModelConfig) {
-  if (config.provider === "builtin") return builtInProvider();
-  if (!config.allowCloudTextEgress) throw new MemoryChangeError("invalid");
-  const { model, dimensions, endpoint, credential } = config;
-  return config.provider === "cloudflare"
-    ? new CloudflareEmbeddingProvider({ accountId: endpoint, apiToken: credential, model, dimensions })
-    : new OpenAiCompatibleEmbeddingProvider({ baseUrl: endpoint, apiKey: credential, model, dimensions });
-}
-
 function grantFor(owner: number) {
   const owners = sessions.get(storage())!;
   let grant = owners.get(owner);
@@ -64,7 +53,7 @@ export function saveMemoryModel(owner: number, input: unknown) {
   try {
     // Cloud activation is a new, explicit grant. No credential inheritance.
     config = parseConfig(input, null);
-    provider(config);
+    if (!configuredProvider(config)) throw new MemoryChangeError("invalid");
   } catch { throw new MemoryChangeError("invalid"); }
   try {
     if (config.provider === "builtin") {
@@ -85,18 +74,8 @@ export function saveMemoryModel(owner: number, input: unknown) {
 
 export function memoryEncoder(owner: number): EmbeddingProvider | undefined {
   try {
-    const inner = provider(load(owner));
-    const grant = grantFor(owner).controller.signal;
-    return {
-      descriptor: inner.descriptor, stats: inner.stats,
-      async embed(texts, signal) {
-        const gate = signal ? AbortSignal.any([signal, grant]) : grant;
-        gate.throwIfAborted();
-        const result = await inner.embed(texts, gate);
-        gate.throwIfAborted();
-        return result;
-      },
-    };
+    const inner = configuredProvider(load(owner));
+    return inner && bindGrant(inner, grantFor(owner).controller.signal);
   } catch {
     // Settings unavailable: retain literal recall, never try another service.
     return undefined;
