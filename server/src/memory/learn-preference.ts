@@ -1,4 +1,4 @@
-import { tokenize } from "@ui-chat-mira/atlas";
+import { tokenize } from "@ui-chat-mira/vector";
 import { getSqlite } from "@/db";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";

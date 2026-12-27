@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { tokenize } from "@ui-chat-mira/atlas";
+import { tokenize } from "@ui-chat-mira/vector";
 import { getSqlite } from "@/db";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { locate } from "./chat-action";

@@ -1,0 +1,26 @@
+{
+  "name": "@ui-chat-mira/vector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cloud": "./src/cloud.ts",
+    "./tokenizer": "./src/tokenizer.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "ai": "^7.0.16",
+    "@ai-sdk/openai-compatible": "^3.0.5",
+    "@earendil-works/pi-schema": "1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.6",
+    "typescript": "^5.6.3"
+  }
+}

@@ -15,6 +15,7 @@
     "bench:sandbox:direct": "tsx src/harness/sandbox/bench/runner.ts"
   },
   "dependencies": {
+    "@ui-chat-mira/vector": "workspace:^",
     "@ai-sdk/openai-compatible": "^3.0.5",
     "@earendil-works/chord": "1.8.0",
     "@earendil-works/pi-durable": "1.8.0",

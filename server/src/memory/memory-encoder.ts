@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import { buildEmbeddingFingerprint, type EmbeddingProvider } from "@ui-chat-mira/atlas";
+import { modelFingerprint, type EmbeddingProvider } from "@ui-chat-mira/vector";
 
 // Opt-in only. An Atlas cloud grant never authorizes personal history.
 // A fixed numeric host, no proxy/redirect handling and no inherited credentials.
@@ -18,7 +18,7 @@ export function localMemoryEncoder(): EmbeddingProvider | undefined {
   )
     return;
   const spec = { id: "memory-loopback", model, dimensions };
-  const fingerprint = buildEmbeddingFingerprint({ ...spec, endpointIdentity: String(port) });
+  const fingerprint = modelFingerprint({ ...spec, endpointIdentity: String(port) });
   const stats = { providerRequests: 0, textsSent: 0, cacheHits: 0 };
   return {
     descriptor: { ...spec, fingerprint },
