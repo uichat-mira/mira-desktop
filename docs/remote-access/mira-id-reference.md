@@ -28,8 +28,10 @@ Mac 使用独立应用标识和数据目录。Electron 45.1.0 本机签名包拉
 2. 仅选 `threads:read`。桌面自动登记 Host，未另开中继开关。从观察到 `signed_in` 到公网 Cloud Relay 返回握手确认约 5.6 秒，状态从 `connecting` 变为 `connected`。
 3. 真实授权目录返回 4 个应用。仅在隔离环境启用穿云、观澜、狐邮做发现，三者均完成 `server/discover` 和 `tools/list`，分别就绪 3、3、11 个工具。从启用到三者全部就绪约 5.6 秒。两处计时均按状态采样估算，包含轮询等待。
 4. 三个服务的 `allowAgent` 均为 `false`。未调用线上业务工具、读取邮件或向模型发送服务数据。
+5. 北京时间 16:05，Android 真机状态栏显示 5G 和 VPN，Mira Cloud 亮绿点，页面显示“暂无会话”。核对手机端 `dev` 的 `RuntimeRegistry.listSessions` 和 `CloudHostRuntime.listSessions`，云端列表请求成功且连接仍有效时才标记已连接。结果与空白测试库一致。截图未显示 Host 标识，桌面未记录单次请求，未独立比对设备 ID。
+6. 16:06:57，隔离实例退出 Mira ID，返回 `signed_out` 且无警告。约半秒后后端中继为 `stopped`，随后主进程和子进程均已退出，系统协议处理命令仍与测试前相同。
 
-手机移动数据经中继打开会话列表、退出后的断开及线上只读 `tools/call` 仍待验证。
+本轮未观察手机刷新后的离线提示。线上 MCP 验证止于工具发现，未执行 `tools/call`。
 
 ## 首轮双平台记录
 
