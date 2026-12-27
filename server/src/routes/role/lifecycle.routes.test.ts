@@ -44,6 +44,21 @@ const prompt = (roleId: string, id = "thread") => resolveRoleContext({
 })?.message?.content;
 const consent = { expectedGeneration: 1, expectedRevision: 1, confirmed: true };
 
+it("counts pending work by the Run persona, not the current thread selection", async () => {
+  const id = create();
+  const insert = getSqlite().prepare(`
+    INSERT INTO agent_runs(user_id, thread_id, goal_json, status, trace_id, runtime_input_json)
+    VALUES (?, 'thread', '{}', ?, 'trace', ?)
+  `);
+  for (const status of ["running", "waiting_approval", "completed"]) {
+    insert.run(fixture.owner, status, JSON.stringify({ roleBinding: { roleId: id } }));
+  }
+  const other = create();
+  bind(other);
+  expect((await send("GET", id + "/activation")).activeRuns).toBe(2);
+  expect((await send("GET", other + "/activation")).activeRuns).toBe(0);
+});
+
 it("keeps a thread on its revision, detaches on disable and never revives old authority", async () => {
   const { owner, user } = fixture;
   const id = create(), url = id + "/activation";
@@ -55,7 +70,7 @@ it("keeps a thread on its revision, detaches on disable and never revives old au
   initializeRoleDatabase();
   expect(prompt(id)).toContain("original");
   expect(prompt(id, "new")).toContain("published");
-  expect(await send("GET", url)).toEqual({ personaId: id, generation: 2, enabled: true });
+  expect(await send("GET", url)).toEqual({ personaId: id, generation: 2, enabled: true, activeRuns: 0 });
   const disable = { enabled: false, expectedGeneration: 2 };
   await send("PATCH", url, disable, 403, { ...user.headers, "x-test-device": "1" });
   await send("PATCH", url, disable, 404, account().headers);

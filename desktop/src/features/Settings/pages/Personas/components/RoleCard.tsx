@@ -1,3 +1,4 @@
+import { usePersonaAvatar } from "@/features/chat/components/PersonaAvatar";
 import Badge from "@/shared/ui/Badge";
 import { UChatOverflowTooltip } from "@/shared/uchat/ui/UChatOverflowTooltip";
 import type { RoleRecord } from "../types";
@@ -19,6 +20,7 @@ export default function RoleCard({
   onSelect,
 }: RoleCardProps) {
   const t = useRoleTranslation();
+  const packageAvatar = usePersonaAvatar(avatarSrc ? undefined : role.avatarId);
   const showDraftBadge = isDraftStatus(role.status);
 
   return (
@@ -35,7 +37,7 @@ export default function RoleCard({
       <div className="flex items-start gap-3">
         <div className="flex w-12 shrink-0 flex-col items-center gap-2">
           <RoleAvatar
-            src={avatarSrc}
+            src={avatarSrc ?? packageAvatar}
             name={role.name}
             sizeClassName="h-10 w-10 shrink-0"
           />
@@ -59,13 +61,13 @@ export default function RoleCard({
         </div>
       </div>
 
-      <div className="mt-3.5 flex flex-wrap gap-1.5">
+      {role.tags.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5 pl-15">
         {role.tags.slice(0, 3).map((tag) => (
           <Badge key={tag} variant="neutral">
             {tag}
           </Badge>
         ))}
-      </div>
+      </div>}
     </button>
   );
 }

@@ -1,121 +1,63 @@
-import { Bot } from "lucide-react";
-import { Button } from "@/shared/ui/Button";
-import CodeBlock from "@/shared/ui/CodeBlock";
+import { useState } from "react";
+import { MessagesSquare } from "lucide-react";
 import Drawer from "@/shared/ui/Drawer";
-import { TextInput } from "@/shared/ui/Input";
-import type { RolePreviewMode } from "../types";
+import SegmentedTabs from "@/shared/ui/SegmentedTabs";
+import { ROLE_FIELDS } from "../constants";
+import type { RoleDraft } from "../types";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import RolePreviewChat from "./RolePreviewChat";
 
 interface RolePreviewDrawerProps {
   open: boolean;
-  mode: RolePreviewMode;
-  testInput: string;
   roleName: string;
-  roleAvatarSrc: string | null;
-  previewChatReply: string;
-  assistantTypingLabel: string;
-  previewPrompt: string;
+  roleAvatarSrc?: string | null;
+  roleId?: string;
+  prompt: RoleDraft;
   onClose: () => void;
-  onModeChange: (mode: RolePreviewMode) => void;
-  onTestInputChange: (value: string) => void;
 }
 
-export default function RolePreviewDrawer({
-  open,
-  mode,
-  testInput,
-  roleName,
-  roleAvatarSrc,
-  previewChatReply,
-  assistantTypingLabel,
-  previewPrompt,
-  onClose,
-  onModeChange,
-  onTestInputChange,
-}: RolePreviewDrawerProps) {
+export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
+  const { open, roleName, prompt, roleId, onClose } = props;
   const t = useRoleTranslation();
-
-  const modeButtonClassName = (isActive: boolean) =>
-    `rounded-ui-control border px-3 py-2 text-left text-sm font-medium transition-colors ${
-      isActive
-        ? "border-primary/25 bg-primary/10 text-primary"
-        : "border-border bg-surface-secondary text-text-secondary hover:bg-surface-primary hover:text-text-primary"
-    }`;
+  const [mode, setMode] = useState<"chat" | "settings">("chat");
+  // Only the last question can be explicitly reused. The response, consent,
+  // request and draft live in the keyed panel for this one preview.
+  const [lastQuestion, setLastQuestion] = useState("");
+  const fields = ROLE_FIELDS.filter(key => prompt[key]?.trim());
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      width={720}
-      closeLabel={t("preview.close")}
-      closeMaskLabel={t("preview.closeMask")}
+    <Drawer open={open} width={560} onClose={onClose}
+      closeLabel={t("preview.close")} closeMaskLabel={t("preview.closeMask")}
       header={
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <Bot className="h-4 w-4 text-icon-secondary" />
-            {t("preview.title")}
-          </div>
-          <div className="text-xs leading-5 text-text-secondary">
-            {t("preview.hint")}
-          </div>
-        </div>
-      }
-      footer={
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => onModeChange("chat")}
-          >
-            {t("preview.chat")}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => onModeChange("rag")}
-          >
-            {t("preview.rag")}
-          </Button>
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+          <MessagesSquare className="size-4 shrink-0 text-icon-secondary" />
+          <span className="truncate">{roleName}</span>
         </div>
       }
     >
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onModeChange("chat")}
-            className={modeButtonClassName(mode === "chat")}
-          >
-            {t("preview.chat")}
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange("rag")}
-            className={modeButtonClassName(mode === "rag")}
-          >
-            {t("preview.rag")}
-          </button>
-        </div>
-
-        <TextInput
-          label={t("preview.testInput")}
-          value={testInput}
-          onChange={onTestInputChange}
-        />
-
-        {mode === "chat" ? (
-          <RolePreviewChat
-            roleName={roleName}
-            roleAvatarSrc={roleAvatarSrc}
-            testInput={testInput}
-            assistantReply={previewChatReply}
-            assistantTypingLabel={assistantTypingLabel}
-          />
-        ) : (
-          <CodeBlock tone="terminal" className="whitespace-pre-wrap">
-            {previewPrompt}
-          </CodeBlock>
+      <div className="space-y-5">
+        <SegmentedTabs<"chat" | "settings"> value={mode} onChange={setMode} items={[
+          { value: "chat", label: t("preview.chat") },
+          { value: "settings", label: t("preview.local") },
+        ]} />
+        {open && (
+          <div hidden={mode !== "chat"}>
+            <RolePreviewChat key={JSON.stringify([roleId, roleName, prompt])}
+              roleId={roleId} roleName={roleName} roleAvatarSrc={props.roleAvatarSrc ?? null}
+              prompt={prompt} lastQuestion={lastQuestion} rememberQuestion={setLastQuestion} />
+          </div>
+        )}
+        {mode === "settings" && (
+          <div className="space-y-5">
+            <p className="text-xs leading-5 text-text-secondary">{t("preview.localHint")}</p>
+            {fields.length === 0 && <p>{t("preview.empty")}</p>}
+            {fields.map(key => (
+              <section key={key}>
+                <h3 className="mb-1 text-sm font-semibold">{t("form." + key)}</h3>
+                <p className="whitespace-pre-wrap break-words text-sm leading-6">{prompt[key]}</p>
+              </section>
+            ))}
+          </div>
         )}
       </div>
     </Drawer>

@@ -6,11 +6,18 @@ import i18n from "@/shared/i18n";
 import "../i18n";
 import { Modal } from "@/shared/ui/Modal";
 import { useRoles } from "./useRoles";
+import { showRoleRemoval } from "../components/RoleRemovalDialog";
+const loadHistory = vi.hoisted(() => vi.fn());
+const loadActivation = vi.hoisted(() => vi.fn());
+const saveDraft = vi.hoisted(() => vi.fn());
+const publish = vi.hoisted(() => vi.fn());
+const restore = vi.hoisted(() => vi.fn());
+const clone = vi.hoisted(() => vi.fn());
 
 const loadPreferences = vi.hoisted(() => vi.fn());
 const removeRole = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/api/rolePreferences", () => ({ getRolePreferences: loadPreferences }));
-vi.mock("@/shared/api/roleLifecycle", () => ({ uninstallRole: removeRole }));
+vi.mock("@/shared/api/roleLifecycle", () => ({ uninstallRole: removeRole, getRoleActivation: loadActivation }));
 const listRolesMock = vi.fn();
 const updateRoleMock = vi.fn();
 const messageSuccessMock = vi.fn();
@@ -18,7 +25,7 @@ const messageErrorMock = vi.fn();
 
 vi.mock("@/shared/api/roles", () => ({
   createRole: vi.fn(),
-  deleteRole: vi.fn(),
+  getRoleVersions: loadHistory, saveRoleDraft: saveDraft, publishRoleDraft: publish, rollbackRole: restore, cloneRole: clone,
   listRoles: (...args: unknown[]) => listRolesMock(...args),
   updateRole: (...args: unknown[]) => updateRoleMock(...args),
 }));
@@ -33,7 +40,7 @@ vi.mock("@/shared/ui/Message", () => ({
 
 vi.mock("@/shared/ui/Modal", () => ({
   Modal: {
-    show: vi.fn(), close: vi.fn(),
+    show: vi.fn(), close: vi.fn(), confirm: vi.fn(),
   },
 }));
 
@@ -78,12 +85,18 @@ beforeEach(() => {
   messageSuccessMock.mockReset();
   messageErrorMock.mockReset();
   listRolesMock.mockResolvedValue([baseRole]);
+  loadHistory.mockReset().mockResolvedValue({ personaId: baseRole.id, generation: 4, currentRevisionId: "rev1", draft: null, versions: [] });
+  loadActivation.mockReset().mockResolvedValue({ enabled: true, generation: 4 });
+  saveDraft.mockReset();
+  publish.mockReset();
+  restore.mockReset();
+  clone.mockReset();
+  vi.mocked(Modal.confirm).mockReset();
 });
 
 test("deleting a role combines the role prompt with the global cancel label", async () => {
-  const { result } = renderHook(() => useRoles());
-  await waitFor(() => assert.ok(result.current.selectedRole));
-  result.current.handleDelete();
+  const removed = vi.fn();
+  showRoleRemoval(baseRole, removed, i18n.t("roles:deleteModal.title"));
   const dialog = vi.mocked(Modal.show).mock.calls.at(-1)?.[0];
   assert.equal(dialog?.title, "Delete Role");
   render(<>{dialog?.content}</>);
@@ -95,18 +108,17 @@ test("deleting a role combines the role prompt with the global cancel label", as
 test.each(["keep", "clear"])("deleting with %s requires an explicit choice and leaves a failed request editable", async choice => {
   loadPreferences.mockResolvedValue({ personaId: baseRole.id, revision: 3, address: { mode: "none" } });
   removeRole.mockRejectedValueOnce(new Error("conflict")).mockResolvedValueOnce({});
-  const { result } = renderHook(() => useRoles());
-  await waitFor(() => assert.ok(result.current.selectedRole));
-  result.current.handleDelete();
+  const removed = vi.fn();
+  showRoleRemoval(baseRole, removed, i18n.t("roles:deleteModal.title"));
   render(<>{vi.mocked(Modal.show).mock.calls.at(-1)?.[0].content}</>);
   const action = await screen.findByRole("button", { name: "Delete and " + choice + " preferences" });
   fireEvent.click(action);
   await screen.findByRole("alert");
-  assert.equal(result.current.roles.length, 1);
+  assert.equal(removed.mock.calls.length, 0);
   assert.equal(messageSuccessMock.mock.calls.length, 0);
   assert.deepEqual(removeRole.mock.calls[0], [baseRole.id, 4, 3, choice]);
   fireEvent.click(action);
-  await waitFor(() => assert.equal(result.current.roles.length, 0));
+  await waitFor(() => assert.equal(removed.mock.calls.length, 1));
 });
 
 test("useRoles persists llm profile from the drawer without sending unrelated form drafts", async () => {
@@ -121,7 +133,7 @@ test("useRoles persists llm profile from the drawer without sending unrelated fo
   const { result } = renderHook(() => useRoles());
 
   await waitFor(() => {
-    assert.equal(result.current.isLoading, false);
+    assert.ok(result.current.history);
   });
 
   act(() => {
@@ -163,14 +175,68 @@ test("useRoles persists llm profile from the drawer without sending unrelated fo
 });
 
 test("a stale save keeps user edits and never silently retries", async () => {
-  updateRoleMock.mockRejectedValue(new Error("Reload before saving"));
+  saveDraft.mockRejectedValue(new Error("Reload before saving"));
   const { result } = renderHook(() => useRoles());
-  await waitFor(() => assert.ok(result.current.selectedRole));
+  await waitFor(() => assert.ok(result.current.history));
   act(() => result.current.setDraftName("Unsaved name"));
   act(() => result.current.handleSave());
   await waitFor(() => assert.deepEqual(messageErrorMock.mock.calls[0], ["Reload before saving"]));
-  assert.equal(updateRoleMock.mock.calls.length, 1);
-  assert.equal(updateRoleMock.mock.calls[0][1].expectedGeneration, 4);
+  assert.equal(saveDraft.mock.calls.length, 1);
+  assert.equal(publish.mock.calls.length, 0);
+  assert.equal(saveDraft.mock.calls[0][1], 4);
   assert.equal(result.current.draftName, "Unsaved name");
   assert.equal(result.current.selectedRole?.name, baseRole.name);
+});
+
+test("publishes only the chosen edit with the generation returned by saving a draft", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  saveDraft.mockResolvedValue({ ...baseRole, generation: 5 });
+  publish.mockResolvedValue({ ...baseRole, generation: 6, revisionId: "rev2", name: "Second" });
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, currentRevisionId: "rev2", generation: 6, versions: [] });
+  loadActivation.mockResolvedValue({ enabled: true, generation: 6 });
+  act(() => result.current.setDraftName("Second"));
+  act(() => result.current.handleSave());
+  await waitFor(() => assert.equal(result.current.history?.currentRevisionId, "rev2"));
+  assert.deepEqual(saveDraft.mock.calls[0], ["role-1", 4, {
+    name: "Second", summary: baseRole.summary, tags: baseRole.tags, avatarId: null, prompt: baseRole.prompt,
+  }]);
+  assert.deepEqual(publish.mock.calls, [["role-1", 5]]);
+  assert.equal(result.current.isEdited, false);
+  assert.equal(updateRoleMock.mock.calls.length, 0);
+});
+
+test("an imported draft remains unpublished until explicitly confirmed", async () => {
+  listRolesMock.mockResolvedValue([{ ...baseRole, status: "draft" }]);
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, currentRevisionId: null, generation: 4, versions: [], draft: {
+    name: "SOUL", prompt: baseRole.prompt, tags: [], summary: "", avatarId: null,
+  } });
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.equal(result.current.draftName, "SOUL"));
+  act(() => result.current.handleSave());
+  const dialog = vi.mocked(Modal.confirm).mock.calls.at(-1)?.[0];
+  assert.match(dialog!.description, /memory and tools/);
+  assert.equal(saveDraft.mock.calls.length, 0);
+  assert.equal(publish.mock.calls.length, 0);
+  publish.mockResolvedValue(baseRole);
+  await act(async () => { await dialog!.onConfirm(); });
+  assert.deepEqual(publish.mock.calls, [["role-1", 4]]);
+});
+
+test("keeps a draft when publishing fails and reloads the saved generation", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  saveDraft.mockResolvedValue({ ...baseRole, generation: 5 });
+  publish.mockRejectedValue(new Error("conflict"));
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, currentRevisionId: "rev1", generation: 5, versions: [], draft: {
+    name: "My edits", prompt: baseRole.prompt, tags: baseRole.tags, summary: baseRole.summary, avatarId: null,
+  } });
+  loadActivation.mockResolvedValue({ enabled: true, generation: 5 });
+  act(() => result.current.setDraftName("My edits"));
+  act(() => result.current.handleSave());
+  await waitFor(() => assert.equal(result.current.history?.generation, 5));
+  assert.equal(result.current.draftName, "My edits");
+  assert.equal(result.current.selectedRole?.revisionId, "rev1");
+  assert.equal(result.current.failure, "save");
+  assert.equal(publish.mock.calls.length, 1);
 });

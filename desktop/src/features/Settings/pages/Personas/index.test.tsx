@@ -31,6 +31,8 @@ vi.mock("./hooks/useRoles", () => ({
     selectedRole: { id: "role-1", name: "Reviewer", avatarId: "avatar-1" },
     selectedRoleId: "role-1",
     setSelectedRoleId: actions.setSelectedRoleId,
+    draft: { name: "Reviewer", prompt: { description: "", persona: "", scenario: "" }, avatarId: "avatar-1" },
+    history: { personaId: "role-1", generation: 1, versions: [], currentRevisionId: null, draft: {} },
     draftAvatarId: "avatar-1",
     draftName: "Reviewer",
     draftSummary: "Summary",
@@ -46,12 +48,6 @@ vi.mock("./hooks/useRoles", () => ({
     setDraftTags: vi.fn(),
     previewOpen: false,
     setPreviewOpen: actions.setPreviewOpen,
-    previewMode: "prompt",
-    setPreviewMode: vi.fn(),
-    testInput: "",
-    setTestInput: vi.fn(),
-    previewPrompt: "Prompt",
-    previewChatReply: "Reply",
     activeField: null,
     closeFieldDrawer: vi.fn(),
     openFieldDrawer: actions.openFieldDrawer,
@@ -93,12 +89,18 @@ vi.mock("./components/RoleEditor", () => ({
   }) => (
     <div>
       <button onClick={onSave}>save role</button>
-      <button onClick={() => onOpenFieldDrawer("systemPrompt")}>open field</button>
+      <button onClick={() => onOpenFieldDrawer("description")}>open field</button>
       <button onClick={onOpenLlmProfileDrawer}>open model</button>
       <button onClick={onPreviewOpen}>open preview</button>
     </div>
   ),
 }));
+vi.mock("@/features/chat/components/PersonaAvatar", () => ({
+  PersonaAvatarScope: ({ children }: { children: React.ReactNode }) => children,
+  usePersonaAvatar: () => null,
+}));
+vi.mock("./components/RolePlacement", () => ({ default: () => null }));
+vi.mock("./components/RoleTransfer", () => ({ default: () => null }));
 vi.mock("./components/RolePreviewDrawer", () => ({ default: () => <div>preview drawer</div> }));
 vi.mock("./components/RoleFieldDrawer", () => ({ default: () => <div>field drawer</div> }));
 vi.mock("./components/RoleLlmProfileDrawer", () => ({ default: () => <div>model drawer</div> }));
@@ -121,7 +123,7 @@ describe("RoleSettings", () => {
     expect(actions.handleNewRole).toHaveBeenCalled();
     expect(actions.setSelectedRoleId).toHaveBeenCalledWith("role-2");
     expect(actions.handleSave).toHaveBeenCalled();
-    expect(actions.openFieldDrawer).toHaveBeenCalledWith("systemPrompt");
+    expect(actions.openFieldDrawer).toHaveBeenCalledWith("description");
     expect(actions.openLlmProfileDrawer).toHaveBeenCalled();
     expect(actions.setPreviewOpen).toHaveBeenCalledWith(true);
   });

@@ -12,15 +12,6 @@ export interface RoleFormDraft {
   prompt: RoleDraft;
 }
 
-export interface RolePreviewChatReplyInput {
-  roleSummary: string;
-  persona: string;
-  scenario: string;
-  style: string;
-  constraints: string;
-  testInput: string;
-}
-
 const LLM_PROFILE_KEYS = [
   "temperature",
   "topP",
@@ -99,54 +90,6 @@ export function summarizeLlmProfile(
   }
 
   return summaryParts.slice(0, 3).join(" · ");
-}
-
-export function buildRolePreviewChatReply(
-  t: TFunction,
-  input: RolePreviewChatReplyInput,
-) {
-  const trimmedSummary = summarizeField(input.roleSummary, "");
-  const trimmedPersona = summarizeField(input.persona, "");
-  const trimmedScenario = summarizeField(input.scenario, "");
-  const trimmedStyle = summarizeField(input.style, "");
-  const trimmedConstraints = summarizeField(input.constraints, "");
-  const trimmedInput = input.testInput.trim();
-
-  const lines = [t("preview.chatView.replyIntro")];
-
-  if (trimmedSummary) {
-    lines.push(t("preview.chatView.replySummary", { summary: trimmedSummary }));
-  }
-
-  if (trimmedScenario) {
-    lines.push(
-      t("preview.chatView.replyScenario", { scenario: trimmedScenario }),
-    );
-  }
-
-  if (trimmedInput) {
-    lines.push(t("preview.chatView.replyTask", { input: trimmedInput }));
-  }
-
-  if (trimmedPersona) {
-    lines.push(t("preview.chatView.replyPersona", { persona: trimmedPersona }));
-  }
-
-  if (trimmedStyle) {
-    lines.push(t("preview.chatView.replyStyle", { style: trimmedStyle }));
-  }
-
-  if (trimmedConstraints) {
-    lines.push(
-      t("preview.chatView.replyConstraint", {
-        constraints: trimmedConstraints,
-      }),
-    );
-  }
-
-  lines.push(t("preview.chatView.replyClosing"));
-
-  return lines.join("\n\n");
 }
 
 export function statusTone(status: RoleStatus) {

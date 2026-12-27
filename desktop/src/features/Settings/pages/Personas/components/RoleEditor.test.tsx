@@ -31,7 +31,7 @@ vi.mock("./RoleLlmProfileCard", () => ({
 }));
 
 const draftValues = Object.fromEntries(
-  ROLE_FIELDS.map((field) => [field, field === "systemPrompt" ? "System truth" : ""]),
+  ROLE_FIELDS.map((field) => [field, field === "description" ? "System truth" : ""]),
 ) as Record<(typeof ROLE_FIELDS)[number], string>;
 
 function renderEditor(overrides: Record<string, unknown> = {}) {
@@ -61,7 +61,7 @@ function renderEditor(overrides: Record<string, unknown> = {}) {
     onPreviewOpen: vi.fn(),
     onSave: vi.fn(),
     onReset: vi.fn(),
-    onDelete: vi.fn(),
+    onManage: vi.fn(), onSaveDraft: vi.fn(),
     ...overrides,
   };
   render(<RoleEditor {...(props as never)} />);
@@ -76,16 +76,16 @@ describe("RoleEditor", () => {
     fireEvent.change(screen.getByLabelText("form.name"), {
       target: { value: "New reviewer" },
     });
-    await user.click(screen.getByRole("button", { name: "common.actions.save" }));
+    await user.click(screen.getByRole("button", { name: "versions.publish" }));
     await user.click(screen.getByRole("button", { name: "common.actions.reset" }));
     await user.click(screen.getByRole("button", { name: "actions.preview" }));
-    await user.click(screen.getByRole("button", { name: "actions.delete" }));
+    await user.click(screen.getByRole("button", { name: "versions.draft" }));
 
     expect(props.onNameChange).toHaveBeenLastCalledWith("New reviewer");
     expect(props.onSave).toHaveBeenCalled();
     expect(props.onReset).toHaveBeenCalled();
     expect(props.onPreviewOpen).toHaveBeenCalled();
-    expect(props.onDelete).toHaveBeenCalled();
+    expect(props.onSaveDraft).toHaveBeenCalled();
   });
 
   it("opens field and model drawers and forwards avatar and tags", async () => {
@@ -103,6 +103,15 @@ describe("RoleEditor", () => {
     expect(props.onTagsChange).toHaveBeenCalledWith(["updated"]);
   });
 
+  it("can publish a stored draft and manage it without retyping a change", async () => {
+    const props = renderEditor({ hasDraft: true, isEdited: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "versions.publish" }));
+    await user.click(screen.getByRole("button", { name: "versions.manage" }));
+    expect(props.onSave).toHaveBeenCalled();
+    expect(props.onManage).toHaveBeenCalled();
+  });
+
   it("shows validation state and disables save for a clean draft", () => {
     renderEditor({
       isEdited: false,
@@ -112,7 +121,7 @@ describe("RoleEditor", () => {
 
     expect(screen.getByText("form.coreContentEmpty")).toBeInTheDocument();
     expect(screen.getByText("Name required")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "common.actions.save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "versions.publish" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "common.actions.reset" })).toBeDisabled();
   });
 });

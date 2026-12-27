@@ -21,6 +21,12 @@ function inspect(userId: number, id: string) {
     personaId: id,
     generation: role.generation,
     enabled: !!readRoleGrant(userId, id) && role.status === "active",
+    // In-flight work keeps its original binding even after the thread switches.
+    activeRuns: getSqlite().prepare<[number, string], { count: number }>(`
+      SELECT COUNT(*) AS count FROM agent_runs
+      WHERE user_id = ? AND status IN ('queued', 'running', 'waiting_approval', 'waiting_user')
+        AND runtime_input_json ->> '$.roleBinding.roleId' = ?
+    `).get(userId, id)!.count,
   };
 }
 

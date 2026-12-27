@@ -88,6 +88,54 @@ async function add() {
 const update = (personaId: string, expectedGeneration = 1) => ({ kind: "update", personaId, expectedGeneration });
 const version = (id: string, revision: string) => "/roles/" + id + "/versions/" + revision + "/package";
 
+it("validates standalone drafts locally without activating them or accepting extra data", async () => {
+  const url = "/roles/packages/soul";
+  const soul = "热心地回答问题。\n";
+  const body = { soulBase64: Buffer.from(soul).toString("base64") };
+  const before = roleService.listRoles({ userId: owner });
+  expect(await send(url, body)).toMatchObject({ kind: "draft", soul, bytes: Buffer.byteLength(soul) });
+  await send(url, { ...body, filePath: "/path" }, 400);
+  await send(url, { soulBase64: "!" }, 400);
+  await send(url, { soulBase64: Buffer.from("<img>").toString("base64") }, 400);
+  expect(roleService.listRoles({ userId: owner })).toEqual(before);
+});
+
+it("round-trips an exact owned version with only public package files", async () => {
+  const role = roleService.createRole({
+    userId: owner, name: "鹭", status: "active", summary: "private metadata",
+    prompt: { description: "助手", persona: "认真", style: "简洁", scenario: "写周报",
+      exampleDialogues: "示例", worldview: "重证据", constraints: "不编造" },
+    llmProfile: { temperature: 0.42 },
+  });
+  rolePreferencesService.update(role.id, owner, 0, { tone: "local-setting-sentinel" });
+  roleService.updateRole(role.id, owner, { expectedGeneration: 1, name: "新版" });
+  const url = "/roles/" + role.id + "/versions/" + role.revisionId + "/export";
+  const label = { packageId: "mira.sample", version: "1.0.0" };
+  await send(url, label, 404, other);
+  await send(url, { ...label, preference: "x" }, 400);
+  await send(url, {}, 400);
+  const result = await send(url, label);
+  const { data } = await preview(result.archiveBase64);
+  expect(data.package).toEqual(result.package);
+  expect(data.package.manifest.name).toBe("鹭");
+  expect(data.package.entries.map((e: { path: string }) => e.path))
+    .toEqual(["manifest.json", "SOUL.md", "IDENTITY.md", "STYLE.md", "examples/dialogue.md"]);
+  for (const text of ["认真", "重证据", "写周报", "不编造"]) expect(data.package.soul).toContain(text);
+  expect(JSON.stringify(data.package)).not.toMatch(/private metadata|local-setting-sentinel|temperature/);
+});
+
+it("re-exports installed content with original provenance, avatar and named examples", async () => {
+  const role = await add();
+  const url = "/roles/" + role.personaId + "/versions/" + role.revisionId + "/export";
+  await send(url, { packageId: "other", version: "2.0.0" }, 400);
+  const result = await send(url, {});
+  const { data } = await preview(result.archiveBase64);
+  expect(data.package).toEqual(result.package);
+  expect(data.package.manifest).toEqual(manifest);
+  expect(data.package.avatarBase64).toBeTruthy();
+  expect(data.package.examples).toEqual([{ path: "examples/test.md", text: "示例原文" }]);
+});
+
 it("does not activate previews and binds the exact bytes, session and owner to single-use consent", async () => {
   const count = () => roleService.listRoles({ userId: owner }).length;
   const before = count();

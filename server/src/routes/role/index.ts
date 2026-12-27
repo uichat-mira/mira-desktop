@@ -6,6 +6,7 @@ import { registerRoleLifecycleRoutes } from "./lifecycle.routes.js";
 import { registerRolePreferences } from "./preferences.routes.js";
 import { registerRolePreviewRoutes } from "./preview.routes.js";
 import { registerRoleSelectionRoutes } from "./selection.routes.js";
+import { registerRoleTransferRoutes } from "./transfer.routes.js";
 import { registerRoleRoutes } from "./roles.routes.js";
 
 const roleRoute: FastifyPluginAsync = async (app) => {
@@ -22,6 +23,7 @@ const roleRoute: FastifyPluginAsync = async (app) => {
     registerRoleLifecycleRoutes(local);
     registerRoleSelectionRoutes(local);
     registerRolePreviewRoutes(local);
+    registerRoleTransferRoutes(local);
   });
 };
 

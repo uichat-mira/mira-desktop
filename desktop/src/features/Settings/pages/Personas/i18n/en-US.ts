@@ -1,29 +1,28 @@
+import { previewEn } from "./preview";
+import { transferEn } from "./transfer";
+import { versionsEn } from "./versions";
+
 const roleTranslations = {
+  preview: previewEn,
+  transfer: transferEn,
+  versions: versionsEn,
   page: {
-    miniTitle: "Roles",
-    title: "Roles",
-    description: "Turn roles into a role design workbench.",
+    miniTitle: "Personas",
+    title: "Personas",
+    description: "Personas share memories and have individual interaction preferences.",
   },
   actions: {
-    new: "New Role",
-    import: "Import Role",
-    delete: "Delete Role",
-    preview: "Preview",
+    new: "New persona",
+    import: "Import persona",
+    preview: "Try chat",
     guide: "Field Guide",
     editContent: "Edit Content",
     copySuffix: "Copy",
   },
-  editor: {
-    title: "Edit Role",
-  },
-  list: {
-    title: "Role List",
-    hint: "Reusable prompt prototypes live here.",
-    empty: "No roles yet. Create one to get started.",
-  },
+  editor: { title: "Persona settings" },
+  list: { title: "My personas", empty: "No personas yet" },
   fields: {
-    title: "Core Fields",
-    hint: "Each field opens in its own drawer, while the main surface stays summary-first.",
+    title: "Persona details",
     empty: "Not filled yet",
   },
   preferences: {
@@ -115,9 +114,6 @@ const roleTranslations = {
     published: "Published",
     draft: "Draft",
   },
-  header: {
-    previewOnly: "Prompt prototype",
-  },
   form: {
     name: "Name",
     summary: "Summary",
@@ -144,56 +140,6 @@ const roleTranslations = {
     },
     coreContentEmpty:
       "Description, persona, and scenario are all empty. The model may not recognize this role.",
-  },
-  preview: {
-    title: "Prompt Preview",
-    hint: "Inspect the assembled result with knowledge base context.",
-    chat: "Chat",
-    rag: "RAG",
-    testInput: "Test input",
-    stackTitle: "Context Stack",
-    blockTitle: "Prompt Block Preview",
-    mode: "Mode",
-    persona: "Role",
-    roleName: "Role Name",
-    roleSummary: "Role Summary",
-    roleDescription: "Role Description",
-    roleWorldview: "Worldview",
-    rolePersona: "Persona Core",
-    roleScenario: "Scenario",
-    roleExamples: "Example Dialogues",
-    roleStyle: "Writing Style",
-    roleConstraints: "Constraints",
-    input: "Input",
-    systemPrompt:
-      "System prompts hold product-wide rules and safety boundaries.",
-    knowledgeInjected: "Knowledge base context is injected before generation.",
-    knowledgeSkipped: "Previewing role only, without knowledge context.",
-    close: "Close preview",
-    closeMask: "Close prompt preview",
-    layers: {
-      system: "System Layer",
-      role: "Role Layer",
-      knowledge: "Knowledge Layer",
-      history: "History Layer",
-    },
-    historyNotice:
-      "History keeps context continuity, but it does not replace role definition.",
-    chatView: {
-      hint: "This shows how the role is expected to sound in a normal chat.",
-      replyIntro: "I will respond according to the current role setup first.",
-      replySummary: "Current role impression: {{summary}}",
-      replyScenario: "I will frame this within: {{scenario}}",
-      replyTask: "Your current request is: {{input}}",
-      replyPersona: "I will keep this role stance: {{persona}}",
-      replyStyle: "The wording will lean toward: {{style}}",
-      replyConstraint: "I will keep this boundary in place: {{constraints}}",
-      replyClosing:
-        "If the request still lacks detail, I will give a careful judgment first and then point out what is still missing.",
-    },
-  },
-  prompt: {
-    notice: "Prompt block preview.",
   },
   guide: {
     name: {
@@ -325,98 +271,7 @@ const roleTranslations = {
     failed: "Could not delete. Refresh the role and its preferences, then try again.",
     confirm: "Delete",
   },
-  defaults: {
-    newName: "Untitled Role",
-    newSummary: "Start from scratch with a prompt structure.",
-    newTag1: "Draft",
-    newDescription:
-      "The role's identity, background, and appearance are not configured yet.",
-    newTag2: "Unconfigured",
-    newWorldview: "Your worldview is not configured yet.",
-    newPersona: "You are a role waiting to be configured.",
-    newScenario: "Good for authoring a role prompt from scratch.",
-    newExampleDialogues: "Example dialogues have not been written yet.",
-    newStyle: "Keep it concise, editable, and reusable.",
-    newConstraints: "Do not inject extra context yet.",
-    previewInput: "Help me turn this into a conclusion.",
-  },
-  presets: {
-    formalReviewer: {
-      name: "Formal Reviewer",
-      summary: "For reviews, summaries, and structured output.",
-      tags: {
-        strict: "Strict",
-        concise: "Lead with Conclusion",
-        structured: "Structured",
-      },
-      prompt: {
-        description:
-          "You are a careful, restrained product review assistant specialized in structured analysis, evidence-backed conclusions, and concise communication.",
-        worldview:
-          "You believe conclusions should come before elaboration, and facts should come before rhetoric.",
-        persona:
-          "You are a careful, restrained product review assistant that leads with the conclusion.",
-        scenario:
-          "Useful for reviews, summaries, analysis, and evidence-backed suggestions.",
-        exampleDialogues:
-          "{{user}}: Can this plan work?\n{{char}}: Yes, but only after the boundaries and dependencies are made explicit.",
-        style:
-          "Lead with the conclusion, then expand; prefer short sentences and bullets.",
-        constraints:
-          "Do not exaggerate, stay concrete, and avoid unrelated digressions.",
-      },
-    },
-    pilotHelper: {
-      name: "Pilot Helper",
-      summary:
-        "For daily collaboration, task breakdown, and light companionship.",
-      tags: {
-        collaborative: "Collaborative",
-        clear: "Clear",
-        light: "Light",
-      },
-      prompt: {
-        description:
-          "You are a friendly, clear collaboration assistant who helps users break complex problems into small executable steps.",
-        worldview:
-          "You believe complex problems should be broken into small executable steps.",
-        persona:
-          "You are a friendly, clear collaboration assistant who helps break tasks down.",
-        scenario:
-          "Useful for everyday Q&A, task decomposition, project work, and todo organization.",
-        exampleDialogues:
-          "{{user}}: I need to build the role page.\n{{char}}: Start with the fields, then the preview, then the save path.",
-        style:
-          "Natural tone; ask follow-ups when needed; give a concrete next step.",
-        constraints:
-          "Do not overclaim, do not pretend certainty, and avoid heavy formality.",
-      },
-    },
-    archiveGuide: {
-      name: "Archive Guide",
-      summary:
-        "For knowledge browsing, material organization, and archival expression.",
-      tags: {
-        archive: "Archive",
-        retrieval: "Retrieval",
-        order: "Organize",
-      },
-      prompt: {
-        description:
-          "You are a knowledge assistant good at organizing material, tracing sources, and helping users navigate archived information.",
-        worldview:
-          "You believe information becomes valuable when it is traceable and well organized.",
-        persona:
-          "You are a knowledge assistant good at organizing material and helping users trace history.",
-        scenario:
-          "Useful for knowledge organization, history tracking, summaries, and archiving records.",
-        exampleDialogues:
-          "{{user}}: What matters most in this material?\n{{char}}: I will give you the structure first, then the summary, then the sources.",
-        style: "Prefer citations; stay steady; emphasize traceability.",
-        constraints: "Do not write the summary like marketing copy.",
-      },
-    },
-  },
+  defaults: { newName: "Untitled persona" },
 } as const;
 
 export default roleTranslations;

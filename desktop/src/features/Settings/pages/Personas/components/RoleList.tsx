@@ -1,4 +1,4 @@
-import { CircleUserRound, Plus } from "lucide-react";
+import { CircleUserRound, Import, Plus } from "lucide-react";
 import { IconButton } from "@/shared/ui/Button";
 import type { RoleRecord } from "../types";
 import RoleCard from "./RoleCard";
@@ -12,6 +12,8 @@ interface RoleListProps {
   avatarSrcMap: Map<string, string>;
   onSelectRoleId: (id: string) => void;
   onNewRole: () => void;
+  onImport: () => void;
+  disabled: boolean;
 }
 
 export default function RoleList({
@@ -20,16 +22,20 @@ export default function RoleList({
   selectedRoleId,
   avatarSrcMap,
   onSelectRoleId,
-  onNewRole,
+  onNewRole, onImport, disabled,
 }: RoleListProps) {
   const t = useRoleTranslation();
 
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden border-r border-border">
+    <fieldset disabled={disabled} className="flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-border">
       <div className="border-b border-border px-3.5 py-3">
         <div className="flex min-h-9 items-center justify-between gap-3">
           <RoleSectionTitle icon={CircleUserRound} title={t("list.title")} />
           <div className="flex shrink-0 items-center gap-1">
+            <IconButton ariaLabel={t("actions.import")} title={t("actions.import")}
+              size="sm" styleType="ghost" onClick={onImport}>
+              <Import className="size-4" />
+            </IconButton>
             <IconButton
               ariaLabel={t("actions.new")}
               title={t("actions.new")}
@@ -59,6 +65,6 @@ export default function RoleList({
           />
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }
