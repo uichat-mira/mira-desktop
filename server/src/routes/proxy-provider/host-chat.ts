@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { getHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import { channelAccessCurrent, currentConversationRoot, ensureConversationRoot, privateMemoryAudience, type Binding } from "@/integrations/pi-channel/bindings.js";
 import { privateMemoryScope, type MemoryScope } from "@/memory/memory-access.js";
-import { preferenceCandidate } from "@/memory/preference-candidate";
+import { issuePreferenceGrant } from "@/memory/preference-candidate";
 import { memoryService } from "@/memory/runtime.js";
 import { threadService } from "@/services/thread.service.js";
 import {
@@ -228,8 +228,13 @@ export async function submitHostChat({
   const assistantMessageId=body.clientRequestId&&!appendRequest
     ?"durable-"+createHash("sha256").update(JSON.stringify([userId,threadId,body.clientRequestId])).digest("hex")
     :crypto.randomUUID();
-  const preferenceGrant = learningEpoch && memoryScope.access && preferenceCandidate(latest.content)
-    ? learningEpoch : undefined;
+  // Regenerating an answer is not a new preference, even if auto-learning
+  // was enabled since the original turn. A real user edit has new evidence.
+  const preferenceGrant =
+    learningEpoch && memoryScope.access && latest.parts?.every(p => p.type === "text") &&
+    !before.some(m => m.id === parentId && (m.role !== "user" || m.content === latest.content))
+      ? issuePreferenceGrant(learningEpoch, parentId, latest.content)?.grant
+      : undefined;
   return startDurableChat({preferenceGrant,localReader:!isRemoteCaller,onAdmitted,threadId,userId,assistantMessageId,parentId,
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,

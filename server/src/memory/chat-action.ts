@@ -9,6 +9,7 @@ import { memoryToolInput, relatedSignature, resolveMemoryIntent } from "./chat-i
 import { privateMemoryScope } from "./memory-access.js";
 import { effectiveMemories } from "./memory-selection.js";
 import { memoryService } from "./runtime.js";
+import { bindPreferenceScope } from "./preference-scope.js";
 import {
   MemoryChangeError,
   type MemoryRecord,
@@ -75,7 +76,7 @@ function origin(userId: number, t: MemoryChatTarget, tool: boolean) {
     scope.audience !== privateMemoryAudience(userId, t.threadId, input.channelAccess) ||
     last?.role !== "user" ||
     (last.id && last.id !== row.assistant_parent_id) ||
-    last.content.trim() !== row.content.trim()
+    last.content !== row.content
   )
     throw unavailable();
 
@@ -103,6 +104,7 @@ function origin(userId: number, t: MemoryChatTarget, tool: boolean) {
     userId,
     source,
     original: row.content,
+    evidence: bindPreferenceScope(source.userMessageId, row.content),
     recent,
     binding: hash([source, row.content, scope.access, scope.audience, input.channelAccess]),
     grant: { scope, channelAccess: input.channelAccess, action: "write" as const },
@@ -194,7 +196,7 @@ function interact(
     if (command !== "invoke") throw unavailable();
     const args = memoryToolInput.safeParse(raw);
     if (!args.success) throw badRequest("Invalid memory command");
-    const plan = resolveMemoryIntent(args.data, o.original, store.current, o.recent);
+    const plan = resolveMemoryIntent(args.data, o.original, store.current, o.recent, o.evidence);
     if (!plan) {
       const noChange: Interaction = {
         binding: o.binding,
@@ -305,7 +307,15 @@ function interact(
       row.state === "scope" ||
       row.state === "source" ||
       (row.state === "failed" && !undoable);
-    if (undoable && row.receipt && store.revision(row.receipt.id) !== row.receipt.version) {
+    // A pre-upgrade scope/choice/retry is not permission to promote a
+    // personal instruction. Preserve completed receipts and their undo.
+    if (
+      (choosing || pending) &&
+      (row.action === "remember" || row.action === "correct") &&
+      o.evidence.scope !== "shared"
+    ) {
+      move("expired");
+    } else if (undoable && row.receipt && store.revision(row.receipt.id) !== row.receipt.version) {
       move("expired");
     } else if (choosing && row.choices.some((c) => find(c)?.version !== c.version)) {
       move("expired");
@@ -354,7 +364,10 @@ function handle(
     userId,
     key,
     () => (owner = origin(userId, target, command === "invoke")),
-    (store) => interact(store, owner, command, token, choice, raw),
+    (store) => ({
+      view: interact(store, owner, command, token, choice, raw),
+      scope: owner.evidence.scope,
+    }),
   );
 }
 
@@ -371,7 +384,7 @@ export async function handleMemoryAction(
   )
     throw badRequest("Invalid memory interaction");
   const { target, token, choice } = parsed.data;
-  return handle(userId, target, command, token, choice);
+  return (await handle(userId, target, command, token, choice)).view;
 }
 
 export async function executeMemoryAction(
@@ -379,7 +392,7 @@ export async function executeMemoryAction(
   args: unknown,
 ): Promise<string> {
   const { userId, ...target } = call;
-  const result = await handle(
+  const { view: result, scope } = await handle(
     userId,
     address.parse(target),
     "invoke",
@@ -387,6 +400,11 @@ export async function executeMemoryAction(
     undefined,
     args,
   );
+  if (result.state === "none" && (result.action === "remember" || result.action === "correct")) {
+    if (scope === "persona") return "这是人格相处设置，需本人确认目标人格。尚未保存。";
+    if (scope === "choose") return "请询问本人仅当前人格、所有人格还是仅这次。尚未保存。";
+    if (scope === "mixed") return "请分开核对相处设置和通用要求。尚未保存。";
+  }
   switch (result.state) {
     case "done":
       return result.action === "remember" ? "已记住。" : "已更新。";

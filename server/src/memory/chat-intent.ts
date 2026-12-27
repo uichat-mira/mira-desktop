@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decidePreferenceScope } from "./preference-scope.js";
 import type { MemoryRecord } from "./types.js";
 
 const phrase = z.string().trim().min(1).max(500);
@@ -75,6 +76,7 @@ export function resolveMemoryIntent(
   original: string,
   current: MemoryRecord[],
   recent: string[],
+  decision = decidePreferenceScope(original),
 ) {
   const text = original.trim();
   if (
@@ -96,14 +98,16 @@ export function resolveMemoryIntent(
     return;
   if ((action === "forget") !== forget.test(text)) return;
   const correcting = correction.test(text);
+  const writing = action === "remember" || action === "correct";
+  if (writing && decision.scope !== "shared") return;
   const explicit =
+    (decision.scope === "shared" && decision.globalDirective) ||
     remember.test(text) ||
     ongoing.test(text) ||
     (correcting &&
       (limit.test(text) ||
         signature.test(text) ||
         /长期|记忆|偏好|习惯|默认|更正|纠正|preference/iu.test(text)));
-  const writing = action === "remember" || action === "correct";
   const body = text
     .replace(remember, "")
     .replace(/[。！!]+$/u, "")

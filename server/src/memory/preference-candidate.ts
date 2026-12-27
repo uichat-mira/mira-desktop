@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
+import { bindPreferenceScope, decidePreferenceScope } from "./preference-scope";
 import { isValidContent } from "./memory-policy";
 
 // Conservative opt-in. A single self-contained user statement may become
 // a preference verbatim. Never fish a clause out of a quote, tool or example.
-export function preferenceCandidate(raw: string) {
-  const text = raw.trim();
+export function preferenceCandidate(raw: string, decision = decidePreferenceScope(raw)) {
+  if (decision.scope !== "shared") return false;
+  const text = raw.slice(decision.fragment.start, decision.fragment.end);
   if (
     !isValidContent(text) ||
     text.length > 180 ||
@@ -15,4 +18,14 @@ export function preferenceCandidate(raw: string) {
   return /^(?:我(?:个人)?(?:一直|通常|平时|一贯|更|比较|习惯性地)?(?:喜欢|偏好|习惯|倾向于|希望以后|不喜欢)|我的(?:习惯|偏好)是|以后(?:请|都)?|今后(?:请|都)?|I (?:usually |always )?(?:prefer|like|dislike)\b|from now on\b)/iu.test(
     text,
   );
+}
+
+// Persist only the binding, never a second copy of the text. An old
+// epoch-only ticket cannot authorize a send after upgrade or restart.
+export function issuePreferenceGrant(epoch: string, userMessageId: string, raw: string) {
+  const evidence = bindPreferenceScope(userMessageId, raw);
+  if (evidence.scope !== "shared" || !preferenceCandidate(raw, evidence)) return;
+  const { start, end } = evidence.fragment;
+  const grant = createHash("sha256").update(JSON.stringify([epoch, evidence])).digest("hex");
+  return { grant, text: raw.slice(start, end) };
 }

@@ -16,6 +16,8 @@ import {
   privateMemoryAudience,
 } from "@/integrations/pi-channel/bindings";
 import { handleMemoryAction, locate } from "@/memory/chat-action";
+import { issuePreferenceGrant } from "@/memory/preference-candidate";
+import { assertModelSend } from "@/language-models/request-guard";
 import { FileMemoryRepository } from "@/memory/file-memory.repository";
 import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
 import { withMemoryDatabase } from "@/memory/memory-versions";
@@ -156,13 +158,16 @@ async function send(
     temporary?: boolean;
     stop?: typeof termination;
     duringCall?: () => Promise<unknown>;
+    onAdmitted?: (runId: string) => void;
+    resend?: { threadId: string; messageId: string };
   } = {},
 ) {
   calls.length = 0;
   action = args;
   termination = options.stop;
   beforeCall = options.duringCall;
-  const threadId = threadService.createThread({ userId, title: "Memory fixture" }).id;
+  const threadId = options.resend?.threadId ??
+    threadService.createThread({ userId, title: "Memory fixture" }).id;
   const channelBinding =
     options.audience &&
     bindThread(userId, {
@@ -177,7 +182,7 @@ async function send(
   const body = {
     id: threadId,
     clientRequestId: randomUUID(),
-    messages: [{ role: "user" as const, parts: [{ type: "text" as const, text }] }],
+    messages: [{ id: options.resend?.messageId, role: "user" as const, parts: [{ type: "text" as const, text }] }],
   };
   const { run, stream, settled } = await submitHostChat({
     userId,
@@ -186,6 +191,7 @@ async function send(
     body,
     channelBinding,
     temporary: options.temporary,
+    onAdmitted: options.onAdmitted,
   });
   stream.destroy();
   if (termination === "cancelled") await cancelDurableChat(run,userId);
@@ -202,6 +208,157 @@ async function send(
 }
 
 const waitForLearning = (id: string) => finishPreference(id, durableChatStorageRoot());
+function grantFor(runId: string) {
+  return getSqlite().prepare<[string], { grant: string | null }>(
+    "SELECT preference_grant AS grant FROM agent_runs WHERE id=?",
+  ).get(runId)!.grant;
+}
+
+it("keeps personal and mixed requests out of both memory paths at host admission", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    await service.setAutoRemember(userId, true);
+    for (const text of [
+      "以后只有希尔薇叫我小船",
+      "以后只在希尔薇这里叫我小船",
+      "以后叫我小船",
+      "这次叫我小船",
+      "以后叫我小船，周报先给结论",
+    ]) {
+      let grant: string | null | undefined;
+      const { run, activity } = await send(text, { action: "remember", content: text }, {
+        onAdmitted(id) { grant = grantFor(id); },
+      });
+      await waitForLearning(run.id);
+      expect(grant, text).toBeNull();
+      expect(activity?.status).toBe("completed");
+      expect(calls[2].body).not.toContain("已记住。");
+      expect(service.projectionState(userId).current).toEqual([]);
+    }
+    expect(generate).not.toHaveBeenCalled();
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("does not issue new permission for a regenerated answer but admits an owner edit", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    const original = await send(preference);
+    const resend = { threadId: original.run.threadId, messageId: original.run.assistantParentId! };
+    await service.setAutoRemember(userId, true);
+    let grant: string | null | undefined;
+    const options = { resend, onAdmitted(id: string) { grant = grantFor(id); } };
+    const replay = await send(preference, undefined, options);
+    await waitForLearning(replay.run.id);
+    expect(grant).toBeNull();
+    expect(generate).not.toHaveBeenCalled();
+    const text = "以后文档使用衬线字体";
+    const edited = await send(text, undefined, options);
+    await waitForLearning(edited.run.id);
+    expect(grant).toBeTruthy();
+    expect(generate).toHaveBeenCalledOnce();
+    expect(service.projectionState(userId).current.map(r => r.content)).toEqual([text]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("keeps personal instructions out of writes with learning off and subsequent recall", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    const text = "以后只有希尔薇叫我小船";
+    const { run } = await send(text, { action: "remember", content: text });
+    expect(calls[2].body).toContain("尚未保存");
+    await service.setAutoRemember(userId, true);
+    const query = await send("我提过什么称呼？", { query: "希尔薇" });
+    expect(calls[2].body).toContain(run.assistantParentId);
+    expect(calls[2].body).toContain(text);
+    expect(grantFor(query.run.id)).toBeNull();
+    await send("继续刚才的讨论", { action: "remember", content: text });
+    expect(calls[2].body).toContain("未更改长期记忆");
+    expect(generate).not.toHaveBeenCalled();
+    expect(service.projectionState(userId).current).toEqual([]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("delivers a shared preference once, via either explicit memory or the auxiliary model", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    await service.setAutoRemember(userId, true);
+    const { run } = await send(preference, remember);
+    await waitForLearning(run.id);
+    expect(calls[2].body).toContain("已记住");
+    expect(generate).not.toHaveBeenCalled();
+    expect(service.projectionState(userId).current).toHaveLength(1);
+    const other = "以后文档使用衬线字体";
+    let grant: string | null | undefined;
+    const learned = await send(other, undefined, {
+      onAdmitted(id) { grant = grantFor(id); },
+    });
+    await waitForLearning(learned.run.id);
+    expect(grant).toBeTruthy();
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][1].at(-1)).toEqual({
+      role: "user", content: JSON.stringify({ statement: other }),
+    });
+    expect(service.projectionState(userId).current.map(r => r.content).sort()).toEqual(
+      [preference, other].sort(),
+    );
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("rechecks pre-upgrade and mismatched grants at Pi recovery before a single model send", async () => {
+  const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
+  try {
+    // Simulate a shutdown after completion but before creating the Pi task.
+    const original = await send(preference);
+    const mixed = await send("以后叫我小船，周报先给结论");
+    const edited = await send("以后文档使用衬线字体");
+    await service.setAutoRemember(userId, true);
+    const epoch = service.accessState(userId).learningEpoch!;
+    const pending = getSqlite().prepare("UPDATE agent_runs SET preference_grant=? WHERE id=?");
+    pending.run(epoch, original.run.id);
+    pending.run(issuePreferenceGrant(epoch, mixed.run.assistantParentId!, preference)!.grant, mixed.run.id);
+    pending.run(issuePreferenceGrant(epoch, edited.run.assistantParentId!, preference)!.grant, edited.run.id);
+    agentRunStore.clear();
+    reopen();
+    await recoverPreferences(durableChatStorageRoot());
+    for (const { run } of [original, mixed, edited]) expect(grantFor(run.id)).toBeNull();
+    expect(generate).not.toHaveBeenCalled();
+    expect(service.projectionState(userId).current).toEqual([]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
+it("rejects edits just before transport and does not resend the original text on retry", async () => {
+  await service.setAutoRemember(userId, true);
+  let id: string;
+  let sends = 0;
+  const generate = vi.spyOn(utilityModel, "generateText").mockImplementation(async (_, _messages, options) => {
+    getSqlite().prepare(
+      "UPDATE messages SET content=? WHERE id=(SELECT assistant_parent_id FROM agent_runs WHERE id=?)",
+    ).run("以后叫我小船，周报先给结论", id);
+    assertModelSend(options);
+    sends++;
+    return "SAVE";
+  });
+  try {
+    const { run } = await send(preference, undefined, { onAdmitted(runId) { id = runId; } });
+    await waitForLearning(run.id);
+    expect(generate).toHaveBeenCalledOnce();
+    expect(sends).toBe(0);
+    expect(service.projectionState(userId).current).toEqual([]);
+  } finally {
+    generate.mockRestore();
+  }
+}, 30000);
+
 it("learns a preference only after Pi delivered the answer and only once across restart", async () => {
   const generate = vi.spyOn(utilityModel, "generateText").mockResolvedValue("SAVE");
   try {

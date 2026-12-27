@@ -434,6 +434,46 @@ it("selects a target, previews indirect effects and keeps cancellation terminal"
   expect((await drop.view("confirm", preview.token)).state).toBe("cancelled");
   expect(states()).toHaveLength(4);
 });
+it("keeps the original shared instruction on a persona correction or a mixed proposal", async () => {
+  const weekly = turn("记住，周报先给结论");
+  expect(await weekly.invoke({ action: "remember", content: "周报先给结论" })).toContain("已记住");
+  const shared = turn("记住，所有人格都叫我小船");
+  expect(await shared.invoke({ action: "remember", content: "所有人格都叫我小船" })).toContain("已记住");
+  const before = topics();
+  expect(before).toHaveLength(2);
+  const edit = turn("以后只有知薇叫我小船");
+  expect(await edit.invoke({ action: "correct", query: "小船" })).toContain("需本人确认目标人格");
+  const unknown = turn("以后叫我小船");
+  expect(await unknown.invoke({ action: "remember" })).toContain("仅当前人格、所有人格还是仅这次");
+  const mixed = turn("以后叫我小船，周报先给结论");
+  expect(await mixed.invoke({ action: "correct", query: "周报" })).toContain("分开核对");
+  restart();
+  for (const t of [edit, unknown, mixed]) expect((await t.view()).state).toBe("none");
+  expect(topics()).toEqual(before);
+});
+
+it.each(["remember", "correct"] as const)(
+  "expires a pre-upgrade %s retry with a now-personal source on restart",
+  async (action) => {
+    const text = "以后只有希尔薇叫我小船";
+    const t = turn(text);
+    await t.invoke({ action });
+    // Retain the real host binding and simulate a failure saved by an older
+    // version that accepted the personal wording as a shared write.
+    const token = randomUUID();
+    withMemoryDatabase(root, owner, (db) => {
+      db.prepare(
+        "UPDATE chat_actions SET state=json_set(state,'$.state','failed','$.retry','commit'," +
+        "'$.kind','preference','$.token',?,'$.content',?,'$.barrier',(SELECT barrier FROM settings))",
+      ).run(token, text);
+    });
+    restart();
+    expect((await t.view("retry", token)).state).toBe("expired");
+    expect((await t.view("retry", token)).state).toBe("expired");
+    expect(topics()).toEqual([]);
+  },
+);
+
 it("rolls back a failed publication, retries with no duplicate and rejects a revoked grant", async () => {
   const t = turn("记住，以后周报先给结论");
   withMemoryDatabase(root, owner, (db) =>
