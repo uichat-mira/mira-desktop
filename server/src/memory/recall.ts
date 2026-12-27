@@ -3,6 +3,7 @@ import { tokenize } from "@ui-chat-mira/atlas";
 import { getSqlite } from "@/db";
 import { privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { locate } from "./chat-action";
+import { privateVectors, discardVectors } from "./private-vectors";
 import { localMemoryEncoder } from "./memory-encoder";
 import { memoryAllowed, type MemoryScope } from "./memory-access";
 import { asksAboutPast, obsoleteEvidence, projectionVersion } from "./memory-evidence";
@@ -135,10 +136,11 @@ function corpus(input: Query, view: MemoryProjectionState) {
 
 // A disposable, bounded document index. Neither queries nor result lists enter
 // the Atlas cache. Identical wording across accounts/epochs has different keys.
-type Indexed = { terms: Set<string>; vector?: Float32Array };
+type Indexed = { terms: Set<string> };
 const documents = new Map<string, Indexed>();
 export function discardMemoryIndex() {
   documents.clear();
+  discardVectors();
 }
 
 export function verifyEvidence(
@@ -206,7 +208,7 @@ export async function recall(input: Query) {
     const exact =
       (overview && evidence.period === "current") || evidence.text.toLowerCase().includes(query);
     const lexical = exact ? 2 : overlap / Math.max(1, terms.length);
-    return { evidence, index, lexical, semantic: 0 };
+    return { evidence, key, lexical, semantic: 0 };
   });
   const validate = (items: Evidence[]) => verifyEvidence(input, revision, items);
   let usedVector = false;
@@ -215,30 +217,40 @@ export async function recall(input: Query) {
     const signal = input.signal ? AbortSignal.any([deadline, input.signal]) : deadline;
     try {
       const [needle] = await encoder.embed([query], signal);
-      const pending = ranked.filter((r) => !r.index.vector).slice(0, 128);
-      // Subsequent lookups advance the warm index, with a per-request ceiling.
+      validate([]);
+      const cache = privateVectors(input.scope.userId, namespace);
+      cache.prune(new Set(ranked.map((row) => row.key)));
+      function similarity(vector: Float32Array) {
+        let sum = 0;
+        for (let j = 0; j < needle.length; j++) sum += needle[j] * vector[j];
+        return sum >= 0.52 ? sum : 0;
+      }
+      const pending: typeof ranked = [];
+      for (const row of ranked) {
+        const vector = cache.get(row.key);
+        if (vector) row.semantic = similarity(vector);
+        else if (pending.length < 128) pending.push(row);
+      }
       for (let i = 0; i < pending.length; i += 16) {
         const batch = pending.slice(i, i + 16);
-        validate(batch.map((r) => r.evidence));
-        const vectors = await encoder.embed(
-          batch.map((r) => r.evidence.text),
-          signal,
-        );
-        batch.forEach((r, j) => {
-          r.index.vector = vectors[j];
+        const evidence = batch.map((r) => r.evidence);
+        validate(evidence);
+        const vectors = await encoder.embed(batch.map((r) => r.evidence.text), signal);
+        signal.throwIfAborted();
+        validate(evidence);
+        batch.forEach((row, j) => {
+          cache.set(row.key, vectors[j]);
+          row.semantic = similarity(vectors[j]);
         });
       }
-      for (const row of ranked) {
-        const score = row.index.vector?.reduce((s, v, i) => s + v * needle[i], 0) ?? 0;
-        if (score >= 0.52) row.semantic = score;
-      }
       usedVector = true;
-    } catch {
+    } catch (error) {
       input.signal?.throwIfAborted();
-      // Encoder absence or failure never disables literal matches.
+      if (error instanceof MemoryChangeError) throw error;
+      // An unavailable encoder must not disable literal matches.
     }
   }
-  const score = (r: (typeof ranked)[number]) => r.lexical + r.semantic;
+  const score = (r: (typeof ranked)[number]) => r.lexical + (usedVector ? r.semantic : 0);
   const seen = new Set<string>();
   const matches: Evidence[] = [];
   for (const row of ranked.filter((r) => score(r) > 0).sort((a, b) => score(b) - score(a))) {

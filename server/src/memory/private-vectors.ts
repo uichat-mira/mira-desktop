@@ -1,0 +1,67 @@
+import { DatabaseSync } from "node:sqlite";
+
+// An unnamed private SQLite database is discarded on close. SQLite may spill
+// its pages to temporary storage. Only revision-bound digests and floats go in.
+class PrivateVectors {
+  private readonly db = new DatabaseSync("");
+  private readonly find;
+  private readonly put;
+  private readonly remove;
+  private readonly keys;
+  private scans = 0;
+  constructor(readonly namespace: string) {
+    this.db.exec(`
+      PRAGMA cache_size=-4096;
+      PRAGMA secure_delete=ON;
+      CREATE TABLE vectors (id TEXT PRIMARY KEY, vector BLOB NOT NULL) WITHOUT ROWID;
+    `);
+    this.find = this.db.prepare("SELECT vector FROM vectors WHERE id=?");
+    this.put = this.db.prepare("INSERT OR REPLACE INTO vectors VALUES (?,?)");
+    this.remove = this.db.prepare("DELETE FROM vectors WHERE id=?");
+    this.keys = this.db.prepare("SELECT id FROM vectors");
+  }
+
+  get(key: string) {
+    const bytes = this.find.get(key)?.vector as Uint8Array | undefined;
+    return bytes && new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  }
+
+  set(key: string, value: Float32Array) {
+    this.put.run(key, new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+
+  // Eligibility is always decided from live sources. Pruning is only for space.
+  prune(live: Set<string>) {
+    if (++this.scans % 32) return;
+    const expired: string[] = [];
+    for (const row of this.keys.iterate()) {
+      if (!live.has(String(row.id))) expired.push(String(row.id));
+    }
+    for (const key of expired) this.remove.run(key);
+  }
+
+  close() {
+    this.db.close();
+  }
+}
+
+const indexes = new Map<number, PrivateVectors>();
+
+export function privateVectors(owner: number, namespace: string) {
+  const old = indexes.get(owner);
+  if (old?.namespace === namespace) return old;
+  discardVectors(owner);
+  const index = new PrivateVectors(namespace);
+  indexes.set(owner, index);
+  return index;
+}
+
+export function discardVectors(owner?: number) {
+  if (owner === undefined) {
+    for (const key of indexes.keys()) discardVectors(key);
+  } else {
+    indexes.get(owner)?.close();
+    indexes.delete(owner);
+  }
+}
+

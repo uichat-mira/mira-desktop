@@ -187,6 +187,44 @@ it("finds an early user message once, rejects changes and never searches tempora
   expect((await service.getOverview(owner)).records).toEqual([]);
 });
 
+it("keeps semantic coverage past 2048 fragments and only embeds an appended row", async () => {
+  const db = getSqlite();
+  const insert = db.prepare("INSERT INTO messages(id,thread_id,role,content) VALUES(?,'thread','user',?)");
+  const target = "对外演示首选深色投影主题";
+  const query = "客户现场展示应该用亮底还是暗底";
+  const seed = db.transaction((start: number, end: number) => {
+    for (let i = start; i <= end; i++) insert.run(randomUUID(), i === 1920 ? target : "归档编号" + i);
+  });
+  let sent = 0;
+  const encoder = vi.spyOn(encoding, "localMemoryEncoder").mockReturnValue({
+    descriptor: { id: "local", model: "scale", dimensions: 2, fingerprint: "scale" },
+    stats: { cacheHits: 0, providerRequests: 0, textsSent: 0 },
+    async embed(texts) {
+      sent += texts.filter((t) => t !== query).length;
+      return texts.map((t) => t === target || t === query ? Float32Array.of(1,0) : Float32Array.of(0,1));
+    },
+  });
+  try {
+    discardMemoryIndex();
+    seed(1, 2048);
+    for (let i = 0; i < 16; i++) await search(query);
+    expect(sent).toBe(2048);
+    seed(2049, 2049);
+    expect((await search(query)).matches[0]?.text).toBe(target);
+    await search(query);
+    expect(sent).toBe(2049);
+    seed(2050, 4096);
+    discardMemoryIndex();
+    sent = 0;
+    for (let i = 0; i < 33; i++) await search(query);
+    expect(sent).toBe(4096);
+    expect((await search(query)).matches[0]?.text).toBe(target);
+  } finally {
+    encoder.mockRestore();
+    discardMemoryIndex();
+  }
+}, 30000);
+
 it("checks canonical rows again after slow local encoding and falls back on encoder failure", async () => {
   const row=turn("琥珀项目暂停上线");
   const encoder=vi.spyOn(encoding,"localMemoryEncoder");
