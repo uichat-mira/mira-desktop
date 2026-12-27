@@ -1,5 +1,6 @@
 import {
   Bot,
+  MessagesSquare,
   ChevronRight,
   ClipboardList,
   Trash2,
@@ -44,6 +45,7 @@ interface RoleEditorProps {
   onTagsChange: (tags: string[]) => void;
   onOpenFieldDrawer: (field: RoleField) => void;
   onOpenLlmProfileDrawer: () => void;
+  onOpenPreferences: () => void;
   onPreviewOpen: () => void;
   onSave: () => void;
   onReset: () => void;
@@ -113,6 +115,7 @@ export default function RoleEditor({
   onTagsChange,
   onOpenFieldDrawer,
   onOpenLlmProfileDrawer,
+  onOpenPreferences,
   onPreviewOpen,
   onSave,
   onReset,
@@ -193,6 +196,21 @@ export default function RoleEditor({
                 error={formErrors.summary}
               />
             </div>
+
+            {selectedRole && (
+              <button
+                type="button"
+                onClick={onOpenPreferences}
+                className="flex w-full items-center gap-3 rounded-ui-control bg-surface-secondary px-3 py-2.5 text-left transition-colors hover:bg-surface-tertiary"
+              >
+                <MessagesSquare className="h-4 w-4 shrink-0 text-icon-secondary" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-text-primary">{t("preferences.title")}</span>
+                  <span className="block text-xs leading-5 text-text-secondary">{t("preferences.scope")}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-icon-secondary" />
+              </button>
+            )}
 
             {isCoreContentEmpty ? (
               <div className="rounded-ui-control border border-warning/30 bg-warning/5 px-3 py-2 text-xs leading-5 text-warning-text">

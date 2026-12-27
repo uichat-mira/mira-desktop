@@ -7,6 +7,7 @@ import RoleEditor from "./components/RoleEditor";
 import RoleFieldDrawer from "./components/RoleFieldDrawer";
 import RoleList from "./components/RoleList";
 import RoleLlmProfileDrawer from "./components/RoleLlmProfileDrawer";
+import RolePreferencesDrawer from "./components/RolePreferencesDrawer";
 import RolePreviewDrawer from "./components/RolePreviewDrawer";
 import { useRoles } from "./hooks/useRoles";
 import { useRoleTranslation } from "./i18n/useRoleTranslation";
@@ -26,6 +27,9 @@ export default function RoleSettings() {
     isLoading,
     selectedRole,
     selectedRoleId,
+    editingPreferences,
+    openPreferences,
+    closePreferences,
     setSelectedRoleId,
     draftAvatarId,
     draftName,
@@ -115,6 +119,7 @@ export default function RoleSettings() {
             onSummaryChange={setDraftSummary}
             onTagsChange={setDraftTags}
             onOpenFieldDrawer={openFieldDrawer}
+            onOpenPreferences={openPreferences}
             onOpenLlmProfileDrawer={openLlmProfileDrawer}
             onPreviewOpen={() => setPreviewOpen(true)}
             onSave={handleSave}
@@ -123,6 +128,10 @@ export default function RoleSettings() {
           />
         </Card>
       </SettingsPageLayout>
+
+      {editingPreferences && selectedRole && (
+        <RolePreferencesDrawer key={selectedRole.id} role={selectedRole} onClose={closePreferences} />
+      )}
 
       <RolePreviewDrawer
         open={previewOpen}

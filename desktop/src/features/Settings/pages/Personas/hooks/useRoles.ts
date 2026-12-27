@@ -30,6 +30,7 @@ export function useRoles() {
   const skipSelectedRoleHydrationRef = useRef(false);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [preferencesId, setPreferencesId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -479,6 +480,9 @@ ${t("preview.input")}: ${testInput}`;
     selectedRole,
     selectedRoleId,
     setSelectedRoleId,
+    editingPreferences: preferencesId === selectedRole?.id,
+    openPreferences: () => setPreferencesId(selectedRole?.id ?? null),
+    closePreferences: () => setPreferencesId(null),
     draftAvatarId,
     draftName,
     draftSummary,
