@@ -1,6 +1,7 @@
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 import { catalog, catalogEntryMatchesUrl, describeEntry, type CatalogEntry } from "./catalog";
-import CloudServices from "./CloudServices";
+import { useCloudCatalog } from "@/features/mira-id/useCloudCatalog";
+import { cloudEntries, CloudConnectorCard, CloudMcpDetails } from "./CloudConnectors";
 import { useBuiltin } from "./useBuiltin";
 import { getWenshuAgent } from "@/shared/api/wenshu";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -27,13 +28,15 @@ import {
 } from "@/shared/api/tools";
 import McpConfigModalContent from "./components/McpConfigModalContent";
 import { enableConnector, isConnectorEnabled } from "./externalActivation";
-import McpDetailsPage from "./components/McpDetailsPage";
+import ExternalMcpDetails from "./components/ExternalMcpDetails";
 import CustomMcpConfigModalContent from "./components/CustomMcpConfigModalContent";
 
 export default function ConnectorsPage() {
   const { t, i18n } = useTranslation();
   const [params, setParams] = useSearchParams();
   const selectedServerId = params.get("server");
+  const selectedCloudKey = params.get("cloud");
+  const cloud = useCloudCatalog();
   const [installedServers, setInstalledServers] = useState<ExternalMcpServerRecord[]>([]);
   const [isInstalledLoading, setIsInstalledLoading] = useState(false);
   const [installedError, setInstalledError] = useState<string | null>(null);
@@ -251,9 +254,13 @@ export default function ConnectorsPage() {
       .some(value => value.toLowerCase().includes(keyword))
   ) : [];
 
+  if (selectedCloudKey) {
+    const entry = cloudEntries(cloud.apps).find(({ service }) => service.key === selectedCloudKey);
+    return <CloudMcpDetails entry={entry} cloud={cloud} />;
+  }
   if (selectedServerId) {
     return (
-      <McpDetailsPage
+      <ExternalMcpDetails
         pendingServerId={pendingServerId}
         server={selectedServer}
         loading={(!hasInstalledSnapshot && !installedError) || pendingServerId === selectedServerId}
@@ -269,8 +276,9 @@ export default function ConnectorsPage() {
     );
   }
 
-  const empty = !showAtlas && !showWenshu && !servers.length && !entries.length &&
-    (!showMine || (hasInstalledSnapshot && !installedError)) && (
+  const cloudCards = showMine ? cloudEntries(cloud.apps, keyword) : [];
+  const empty = !showAtlas && !showWenshu && !servers.length && !entries.length && !cloudCards.length &&
+    (!showMine || (hasInstalledSnapshot && !installedError && !cloud.loading && !cloud.warning)) && (
       <p className="py-10 text-center text-sm text-text-secondary">
         {t(keyword ? "app.connectors.noMatches" : "app.connectors.custom.emptyTitle")}
       </p>
@@ -299,8 +307,14 @@ export default function ConnectorsPage() {
           <Button size="xs" variant="secondary" onClick={() => addServer()}>
             <Plus size={14} />{t("app.connectors.custom.title")}
           </Button>
-          <IconButton size="sm" ariaLabel={t("app.connectors.refresh")} disabled={busy || isInstalledLoading}
-            onClick={() => { void readAtlas(getAtlasAgent); void ws.refresh(getWenshuAgent); void loadInstalledServers(); }}>
+          <IconButton size="sm" ariaLabel={t("app.connectors.refresh")}
+            disabled={busy || isInstalledLoading || (showMine && (cloud.loading || cloud.busy))}
+            onClick={() => {
+              void readAtlas(getAtlasAgent);
+              void ws.refresh(getWenshuAgent);
+              void loadInstalledServers();
+              if (showMine && cloud.visible) void cloud.refresh();
+            }}>
             <RefreshCw size={16} />
           </IconButton>
           {searchOpen || query ? (
@@ -318,7 +332,8 @@ export default function ConnectorsPage() {
         <div className={`${EXTENSION_CATALOG_SCROLL_CLASS} space-y-4`}>
           {showMine && installedError && <Alert variant="warning" title={installedError} />}
           {showMine && !hasInstalledSnapshot && isInstalledLoading && <p>{t("settings.mcp.config.loading")}</p>}
-          {showMine ? <CloudServices keyword={keyword} empty={empty} /> : empty}
+          {showMine && cloud.warning && <Alert variant="warning" title={cloud.warning} />}
+          {empty}
           <div className={EXTENSION_CATALOG_GRID_CLASS}>
             {showAtlas && (
               <ExtensionCard name={atlasName} source={builtin + " · " + t("app.connectors.local")}
@@ -332,13 +347,17 @@ export default function ConnectorsPage() {
                 status={wsStatus} statusClass={wsState === "ready" ? "text-success-text" : "text-text-tertiary"}
                 description={t("app.connectors.wenshuSummary")} onOpen={() => navigate("/extensions/connectors/wenshu")} />
             )}
+            {cloudCards.map(entry => (
+              <CloudConnectorCard key={"cloud:" + entry.service.key} entry={entry} cloud={cloud}
+                onOpen={() => setParams({ cloud: entry.service.key })} />
+            ))}
             {servers.map(server => {
               const enabled = isConnectorEnabled(server);
               const transport = server.transport;
               const local = transport.kind === "stdio";
               const preset = !local && catalog.find(entry => catalogEntryMatchesUrl(entry.url, transport.url));
               return (
-                <ExtensionCard key={server.id} name={server.displayName}
+                <ExtensionCard key={"server:" + server.id} name={server.displayName}
                   source={mine + " · " + t(local ? "app.connectors.local" : "app.connectors.remote") + " · " + server.transport.kind}
                   icon={preset ? preset.logo : local ? Terminal : PlugZap}
                   className={preset ? "bg-white" : local ? "bg-violet-50 text-violet-500" : "bg-blue-50 text-blue-500"}

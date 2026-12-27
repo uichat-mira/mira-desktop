@@ -1,6 +1,20 @@
 const app = {
   app: {
     connectors: {
+      cloud: {
+        source: "Mira ID · Cloud",
+        apps: "Authorized apps",
+        checking: "Checking authorizations…",
+        empty: "No authorized services available on this computer.",
+        failed: "Unable to load or update authorizations. Refresh and try again.",
+        stale: "Authorization could not be refreshed. Connections paused.",
+        conflict: "Conflicting service declarations were excluded.",
+        paused: "Paused",
+        discovering: "Discovering tools…",
+        retry: "Retry discovery",
+        allow: "Allow Mira to use",
+        scopes: "Granted scopes",
+      },
       catalog: {
         edited: "Configuration edited. Check the service URL and authentication method.",
         discover: "Discover",

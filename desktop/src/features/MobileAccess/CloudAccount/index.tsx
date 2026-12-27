@@ -5,7 +5,7 @@ import miraIdIcon from "@/assets/brands/mira-id-app.svg";
 import { Button } from "@/shared/ui/Button";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
-import CloudServices from "@/features/Extensions/Connectors/CloudServices";
+import AuthorizedApps from "./AuthorizedApps";
 import { useAuth } from "@/app/providers/AuthProvider";
 
 import MobileAccessPermissions from "../shared/MobileAccessPermissions";
@@ -152,7 +152,7 @@ export default function CloudAccountPage() {
           ) : null}
           {error ? <p role="alert" className="px-4 pb-3 text-sm text-danger-text">{error}</p> : null}
         </SectionCard>
-        {view.status === "signed_in" && <CloudServices accountPage />}
+        {view.status === "signed_in" && <AuthorizedApps />}
       </div>
     </AppPageLayout>
   );

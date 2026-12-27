@@ -64,9 +64,12 @@ describe("DSK-005 Mira ID page", () => {
     fireEvent.click(await screen.findByText("Office"));
     expect(screen.getByText("1 / 2 已启用")).toBeVisible();
     expect(screen.getByText("Calendar")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /启用|停用/ })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     expect(await screen.findByText(/暂时无法刷新授权/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "在本机启用" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /启用|停用/ })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     expect(await screen.findByText(/暂无可在本机使用/)).toBeVisible();
     expect(screen.queryByText("Office")).toBeNull();

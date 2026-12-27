@@ -1,6 +1,20 @@
 const app = {
   app: {
     connectors: {
+      cloud: {
+        source: "Mira ID · 云端",
+        apps: "已授权应用",
+        checking: "正在检查授权…",
+        empty: "暂无可在本机使用的已授权服务。",
+        failed: "未能读取或更新授权，请刷新后重试。",
+        stale: "暂时无法刷新授权，云连接器已暂停。",
+        conflict: "部分服务声明冲突，已暂停显示。",
+        paused: "已暂停",
+        discovering: "正在发现工具…",
+        retry: "重新发现工具",
+        allow: "允许 Mira 使用",
+        scopes: "授权范围",
+      },
       catalog: {
         edited: "配置已修改，请核对实际服务地址和认证方式。",
         discover: "发现",

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WenshuPage from "./components/wenshu/WenshuPage";
@@ -39,8 +39,9 @@ const actionLabels: Record<string, string> = { "app.connectors.agentAccess": "�
 const enabledMock = vi.fn();
 const tMock = (key: string) => actionLabels[key] ?? key;
 
+const auth = vi.hoisted(() => ({ token: "local-test", user: { id: 7 } }));
 vi.mock("@/app/providers/AuthProvider", () => ({
-  useAuth: () => ({ session: { token: "local-test", user: { id: 7 } }, isCheckingSession: false }),
+  useAuth: () => ({ session: auth, isCheckingSession: false }),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -142,7 +143,11 @@ describe("Connectors", () => {
     getExternalMcpServersMock.mockResolvedValue([]);
   });
 
-  afterEach(() => { delete window.cloudServices; });
+  afterEach(() => {
+    delete window.cloudServices;
+    auth.token = "local-test";
+    auth.user.id = 7;
+  });
 
   it("replaces a broken cloud icon with a placeholder and retries on catalog reload", async () => {
     const user = userEvent.setup();
@@ -161,27 +166,27 @@ describe("Connectors", () => {
       change: vi.fn(), brand,
     };
     renderPage();
-    const row = (await screen.findByText("https://docs.example")).closest("summary")!;
+    const row = await screen.findByRole("button", { name: /Cloud Docs/ });
     await waitFor(() => expect(row.querySelector("img")).not.toBeNull());
     fireEvent.error(row.querySelector("img")!);
     expect(row.querySelector("img")).toBeNull();
-    await user.click(within(row.closest("section")!).getByRole("button", { name: "刷新" }));
+    await user.click(screen.getByRole("button", { name: "app.connectors.refresh" }));
     await waitFor(() => expect(row.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,b2s="));
     expect(brand).toHaveBeenCalledTimes(2);
     expect(window.cloudServices.change).not.toHaveBeenCalled();
   });
 
-  it("keeps Mira ID distinct from a manual server with the same name and origin", async () => {
+  it("shares the grid and detail shell but isolates same-name manual and Mira ID services", async () => {
     const user = userEvent.setup();
-    getExternalMcpServersMock.mockResolvedValue([installedServer]);
+    getExternalMcpServersMock.mockResolvedValue([{ ...installedServer, agentEnabled: true }]);
     let notify = () => {};
-    const service = { key: "opaque", serviceId: "docs", name: "Cloud search", enabled: false,
+    const service = { key: installedServer.id, serviceId: "docs", name: "Remote Docs", enabled: false,
       allowAgent: false, state: "idle", scopes: ["docs.read"], tools: [] as string[] };
     const change = vi.fn(async (_token, _key, action) => {
       service.enabled = action !== "disable";
       service.allowAgent = action === "allow";
       service.state = service.enabled ? "ready" : "idle";
-      service.tools = service.enabled ? ["search_docs"] : [];
+      service.tools = service.enabled ? ["search_docs", "open_file"] : [];
       notify();
     });
     window.cloudServices = {
@@ -191,22 +196,114 @@ describe("Connectors", () => {
       change, refresh: vi.fn(), brand: vi.fn(),
     };
     renderPage();
-    await user.click(await screen.findByText("https://remote.example"));
-    expect(screen.getAllByText("Remote Docs").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("docs.read")).toBeVisible();
+    const mine = await screen.findByRole("button", { name: "settings.mcp.installed.title" });
+    await user.click(mine);
+    const cloud = await screen.findByRole("button", { name: /app.connectors.cloud.source/ });
+    const manual = screen.getByRole("button", { name: /Third-party docs MCP/ });
+    expect(cloud.closest(".grid")).toContainElement(manual);
+    expect(screen.getAllByRole("heading", { name: "Remote Docs" })).toHaveLength(2);
+    await user.click(cloud);
+    expect(screen.getByText(/docs.read/)).toBeVisible();
+    expect(screen.getByText("app.connectors.detail.connection")).toBeVisible();
+    expect(screen.queryByText("settings.mcp.installed.remove")).toBeNull();
+    expect(screen.queryByText("settings.mcp.installed.configure")).toBeNull();
     expect(change).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "在本机启用" }));
-    expect(change).toHaveBeenCalledWith("local-test", "opaque", "enable");
+    await user.click(screen.getByRole("button", { name: "app.connectors.enable" }));
+    expect(change).toHaveBeenCalledWith("local-test", installedServer.id, "enable");
     expect(await screen.findByText("search_docs")).toBeInTheDocument();
-    const agent = screen.getByRole("switch", { name: "允许 Mira 使用Cloud search" });
+    const search = screen.getByRole("searchbox");
+    await user.type(search, "open");
+    expect(screen.queryByText("search_docs")).toBeNull();
+    expect(screen.getByText("open_file")).toBeVisible();
+    await user.clear(search);
+    const agent = screen.getByRole("switch", { name: /Remote Docs/ });
     expect(agent).not.toBeChecked();
     await user.click(agent);
-    expect(change).toHaveBeenCalledWith("local-test", "opaque", "allow");
-    await user.click(screen.getByRole("button", { name: "停用" }));
+    expect(change).toHaveBeenCalledWith("local-test", installedServer.id, "allow");
+    await user.click(screen.getByRole("button", { name: "app.connectors.disable" }));
     expect(screen.queryByText("search_docs")).toBeNull();
     expect(enabledMock).not.toHaveBeenCalled();
     expect(discoverExternalMcpServerMock).not.toHaveBeenCalled();
     expect(startOAuth).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("link", { name: "app.connectors.detail.back" }));
+    expect(screen.getByText("settings.mcp.installed.title")).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: /Third-party docs MCP/ }));
+    expect(screen.getByText("app.connectors.detail.connection")).toBeVisible();
+    expect(screen.getByText("settings.mcp.installed.remove")).toBeVisible();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(change).toHaveBeenCalledTimes(3);
+  });
+
+  it("splits a grant into individual service cards and drops a revoked detail without selecting a sibling", async () => {
+    const user = userEvent.setup();
+    let notify = () => {};
+    let phase: "ready" | "unavailable" = "ready";
+    const base = { enabled: true, allowAgent: false, scopes: [], state: "ready" as const };
+    const services = [
+      { ...base, key: "one", name: "Cloud Mail", serviceId: "mail", tools: ["list_mail"] },
+      { ...base, key: "two", name: "Cloud Agenda", serviceId: "agenda", tools: ["read_agenda"] },
+    ];
+    window.cloudServices = {
+      status: async () => ({ phase, conflicts: 0, apps: [{
+        appId: "app-office", name: "Office", origin: "https://office.example", iconKey: null, services: [...services],
+      }] }),
+      subscribe(listener) { notify = listener; return () => {}; },
+      refresh: vi.fn(), change: vi.fn(), brand: vi.fn(),
+    };
+    renderPage();
+    await user.click(screen.getByText("settings.mcp.installed.title"));
+    expect(await screen.findByRole("heading", { name: "Cloud Mail" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Cloud Agenda" })).toBeVisible();
+    await user.click(screen.getByText("app.connectors.catalog.discover"));
+    expect(screen.queryByText("Cloud Agenda")).toBeNull();
+    await user.click(screen.getByText("settings.mcp.installed.title"));
+    await user.click(screen.getByRole("button", { name: "app.connectors.search" }));
+    await user.type(screen.getByPlaceholderText("app.connectors.search"), "agenda");
+    expect(screen.queryByText("Cloud Mail")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Cloud Agenda/ }));
+    expect(screen.getByText("read_agenda")).toBeVisible();
+    expect(screen.queryByText("list_mail")).toBeNull();
+    phase = "unavailable";
+    await act(async () => notify());
+    expect(screen.queryByText("read_agenda")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    phase = "ready";
+    services.pop();
+    await act(async () => notify());
+    expect(screen.getByText("app.connectors.detail.missing")).toBeVisible();
+    expect(screen.queryByText("list_mail")).toBeNull();
+    expect(screen.queryByText("app.connectors.disable")).toBeNull();
+    expect(window.cloudServices.change).not.toHaveBeenCalled();
+  });
+
+  it("ignores late catalog updates and failed action after switching owners", async () => {
+    let notify = () => {};
+    let finishStatus!: (value: unknown) => void;
+    let failRefresh!: () => void;
+    const previous = { phase: "ready", conflicts: 0, apps: [{ name: "Private", origin: "https://example.test",
+      appId: "app-one", iconKey: null, services: [{ key: "a", serviceId: "mail", name: "Earlier mail",
+        state: "idle", enabled: false, allowAgent: false, scopes: [], tools: [] }] }] };
+    window.cloudServices = {
+      status: vi.fn().mockResolvedValueOnce(previous)
+        .mockImplementationOnce(() => new Promise(resolve => { finishStatus = resolve; }))
+        .mockResolvedValue({ phase: "ready", apps: [], conflicts: 0 }),
+      subscribe(listener) { notify = listener; return () => {}; },
+      refresh: () => new Promise((_, reject) => { failRefresh = () => reject(new Error("old session")); }),
+      brand: vi.fn(), change: vi.fn(),
+    };
+    const page = <MemoryRouter initialEntries={["/extensions/connectors"]}><McpSettings /></MemoryRouter>;
+    const { rerender } = render(page);
+    await screen.findByText("Earlier mail");
+    fireEvent.click(screen.getByRole("button", { name: "app.connectors.refresh" }));
+    notify();
+    auth.token = "another-local-test";
+    auth.user.id = 8;
+    rerender(<MemoryRouter initialEntries={["/extensions/connectors"]}><McpSettings /></MemoryRouter>);
+    expect(screen.queryByText("Earlier mail")).toBeNull();
+    await act(async () => { finishStatus(previous); failRefresh(); });
+    expect(screen.queryByText("Earlier mail")).toBeNull();
+    expect(screen.queryByText("app.connectors.cloud.failed")).toBeNull();
+    expect(window.cloudServices.status).toHaveBeenLastCalledWith("another-local-test");
   });
 
   it("keeps discovery offline and imports only confirmed, edited MCP JSON", async () => {
