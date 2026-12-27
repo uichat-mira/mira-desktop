@@ -1,4 +1,5 @@
-import { getBoundRole, readRoleGrant } from "@/db/role-lifecycle";
+import { captureRole } from "@/services/role-admission";
+import type { PersonaSource } from "@/agent/persona-expression";
 import { threadModel } from "@/language-models/thread-model";
 import type { ScheduleSource } from "@/schedules/authority";
 import type { ConfiguredContextInput } from "@/agent/configured-context-window";
@@ -70,14 +71,6 @@ const collectThreadRequestContext = (
   ).messages;
 };
 
-function bindRole(userId: number, threadId: string, roleId: string) {
-  const grant = readRoleGrant(userId, roleId);
-  const role = getBoundRole(userId, threadId, roleId);
-  if (!grant || !role) throw badRequest("当前人格已不可用，请重新选择后再发起对话。");
-  const { revisionId, name, avatarId } = role;
-  return { roleId, grant, revisionId, name, avatarId };
-}
-
 const resolveThreadRoleLlmParams = (
   roleId: string | null,
   userId: number,
@@ -127,13 +120,16 @@ const hostHistoryForProvider = (
   }),
 );
 
-async function preflightHostChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown> }) {
+async function preflightHostChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown>; personaSource?: PersonaSource }) {
   // Preflight the same resolver and context projection used by the
   // native execution path. A failure must precede message persistence.
   const { preflightConfiguredDurableChat } = await import("@/agent/durable-runtime/configured-model");
   try {
     return await preflightConfiguredDurableChat(input);
   } catch (error) {
+    if (error instanceof Error && error.message === "Persona settings exceed the model window.") {
+      throw badRequest("当前模型窗口无法容纳人格核心设定和本次问题，请缩短输入或切换模型。");
+    }
     const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
     throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
   }
@@ -206,25 +202,31 @@ export async function submitHostChat({
   if (!root) throw badRequest("Agent workspace is unavailable");
   const audience = privateMemoryAudience(userId, threadId, channelAccess);
   const privateContext = audience === "desktop" || audience === "owner";
-  const roleId = privateContext ? thread.roleId : null;
-  const roleBinding = roleId ? bindRole(userId, threadId, roleId) : undefined;
   const suppressMemory = "memoryContext" in body && body.memoryContext !== undefined;
   const scope: MemoryScope = {
     userId, audience, knowledgeBaseId: thread.knowledgeBaseId,
     temporary: thread.temporary === true || temporary === true || ("temporary" in body && body.temporary === true),
     disabled: suppressMemory,
   };
+  const desktopPersona = audience === "desktop" && !channelBinding && !isRemoteCaller && !appendRequest;
+  const roleId = privateContext && !scope.temporary ? thread.roleId : null;
+  const role = roleId ? captureRole(userId, threadId, roleId, desktopPersona) : undefined;
   const { learningEpoch, ...admitted } = admitMemory(scope);
   let memoryScope: MemoryScope = admitted;
+  // The desktop expression belongs to the immutable Run, never to a
+  // second legacy role message in the shared summary/memory preface.
+  const contextThread = role?.source || !roleId ? { ...thread, roleId: null } : thread;
   const latest = messages.at(-1);
   if (latest?.role !== "user") throw badRequest("Durable chat requires a final user turn");
   let requestContextMessages = collectThreadRequestContext(
-    thread, userId, root, privateContext, memoryScope, getNormalizedMessageText(latest) || latest.content,
+    contextThread, userId, root, privateContext, memoryScope, getNormalizedMessageText(latest) || latest.content,
   );
-  const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
+  const roleParams = resolveThreadRoleLlmParams(roleId, userId);
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
-  const prepared = await preflightHostChat({userId,messages,requestContextMessages,params:roleLlmParams});
+  const prepared = await preflightHostChat({
+    userId, messages, requestContextMessages, params: roleLlmParams, personaSource: role?.source,
+  });
   // The lazy module load yields. Recheck ownership immediately before
   // the synchronous persistence/admission boundary.
   if(hasActiveDurableChat(threadId,userId))
@@ -235,8 +237,7 @@ export async function submitHostChat({
   if (!workspaceRoot || workspaceRoot !== root) throw tailConflict();
   if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
   if (privateMemoryAudience(userId, threadId, channelAccess) !== audience) throw tailConflict();
-  if (roleBinding && readRoleGrant(userId, roleBinding.roleId) !== roleBinding.grant)
-    throw badRequest("当前人格已不可用，请重新选择后再发起对话。");
+  role?.assertCurrent();
   if (memoryScope.access && admitMemory(scope).access !== memoryScope.access) {
     memoryScope = { ...scope, disabled: true };
     requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");
@@ -256,7 +257,8 @@ export async function submitHostChat({
     goalText:getNormalizedMessageText(latest).trim()||"回答用户当前问题",
     effortModels:prepared.effortModels,
     runtimeInput:{...(!appendRequest && !channelBinding && !isRemoteCaller && localBrowserToken ? {desktopOrigin:true as const} : {}),
-      ...(roleBinding && { roleBinding }),
+      ...(role && { roleBinding: role.binding }),
+      ...(prepared.persona && { persona: { ...prepared.persona, ...role?.snapshot } }),
       memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
       workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
     persistParent:()=>{

@@ -3,7 +3,8 @@ import type { ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { resolveMainModel } from "@/language-models/main-model";
 import { agentLanguageModelBindings } from "@/language-models/repository";
 import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
-import type { ConfiguredContextInput } from "../configured-context-window";
+import { personaBudget, type ConfiguredContextInput } from "../configured-context-window";
+import { compilePersona, type PersonaSource } from "../persona-expression";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
 export function resolveDurableMainModel(userId: number, includeChild = true, mainOverrides?: Record<string, unknown>) {
@@ -12,12 +13,15 @@ export function resolveDurableMainModel(userId: number, includeChild = true, mai
 }
 
 /** Validate the same account-owned model and context before committing a turn. */
-export async function preflightConfiguredDurableChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown> }) {
+export async function preflightConfiguredDurableChat(input: ConfiguredContextInput & { userId: number; params?: Record<string, unknown>; personaSource?: PersonaSource }) {
   if (hasRetiredSkillDirective(input.requestContextMessages)) throw Error("This skill flow has been retired.");
   const binding = resolveDurableMainModel(input.userId, true, input.params);
   const messages = await prepareDurableImageMessages(input.messages, binding.sourceModel);
-  projectDurableContext({...input, messages}, binding.sourceModel);
-  return { messages, durableChildEnabled: true, nativeModelProvider: binding.model.provider, effortModels: {main: binding.effort, child: binding.childEffort} };
+  const persona = input.personaSource
+    ? compilePersona(input.personaSource, personaBudget({ ...input, messages }, binding.sourceModel))
+    : input.persona;
+  projectDurableContext({ ...input, messages, persona }, binding.sourceModel);
+  return { messages, persona, durableChildEnabled: true, nativeModelProvider: binding.model.provider, effortModels: {main: binding.effort, child: binding.childEffort} };
 }
 
 export function configuredMainEffort(userId: number): ModelEffort {

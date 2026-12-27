@@ -250,7 +250,7 @@ export const roleService = {
 
   getThreadRole(userId: number, threadId: string, roleId: string) {
     const bound = getBoundRole(userId, threadId, roleId);
-    return bound && { name: bound.name, prompt: parsePrompt(bound.promptJson) };
+    return bound && { name: bound.name, revisionId: bound.revisionId, avatarId: bound.avatarId, prompt: parsePrompt(bound.promptJson) };
   },
 
   getRoleById(id: string, userId: number): RoleResponse | null {

@@ -5,6 +5,11 @@ import { createModels, type Model } from "pi-ai-durable";
 import { fauxProvider, fauxAssistantMessage, fauxText } from "pi-ai-durable/providers/faux";
 import { resetDatabaseClients } from "@/db";
 import { threadService } from "@/services/thread.service";
+import { assertModelSend } from "@/language-models/request-guard";
+import { captureRole } from "@/services/role-admission";
+import { rolePreferencesService } from "@/services/role-preferences.service";
+import { roleService } from "@/services/role.service";
+import { compilePersona } from "../persona-expression";
 import { createThreadContextSummaryPrompt } from "@/services/shared-nodes/thread-context-summary.node";
 import { createThreadMemoryContextPrompt } from "@/services/shared-nodes/thread-request-context-memory.resolver";
 import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
@@ -135,7 +140,24 @@ async function setup() {
 }
 
 type Scene = Awaited<ReturnType<typeof setup>>;
-type SessionOptions = { window?: number; disabled?: boolean };
+const address = "PRIVATE-ADDRESS-781";
+const style = "FROZEN-STYLE-781";
+
+function bindPersona(scene: Scene) {
+  const role = roleService.createRole({ userId, status: "active", name: "船长", prompt: { style } });
+  rolePreferencesService.update(role.id, userId, 0, {
+    address: { mode: "custom", text: address }, selfName: "我", tone: "自然",
+  });
+  threadService.updateThread(scene.threadId, userId, { roleId: role.id });
+  const { binding, snapshot, source } = captureRole(userId, scene.threadId, role.id, true);
+  return { roleBinding: binding, persona: { ...compilePersona(source!, 1600), ...snapshot } };
+}
+type SessionOptions = {
+  window?: number;
+  disabled?: boolean;
+  child?: boolean;
+  role?: ReturnType<typeof bindPersona>;
+};
 function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const { threadId, requestContextMessages } = scene;
   const messages = threadService.getMessages(threadId, userId).map(({ role, content, id }) => ({
@@ -149,7 +171,7 @@ function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
     audience: "desktop" as const,
     ...(options.disabled ? { disabled: true } : { access: service.accessState(userId).access }),
   };
-  const runtimeInput = { messages, requestContextMessages, workspaceRoot: root, memoryScope };
+  const runtimeInput = { messages, requestContextMessages, workspaceRoot: root, memoryScope, ...options.role };
   const goal = createAgentGoal(messages.at(-1)!.content);
   const owner = agentRunStore.create({ userId, threadId, goal, runtimeInput });
   agentRunStore.update(owner.id, { status: "running" });
@@ -207,6 +229,7 @@ function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const binding = {
     models,
     model: { provider: "faux", modelId: "faux-1" },
+    childModel: { provider: "faux", modelId: "faux-1" },
     sourceModel: {
       ...provider.getModel(),
       api: "openai-completions",
@@ -219,7 +242,7 @@ function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const open = (approval: "start" | "resume" = "start") =>
     openPreparedDurableMain(
       input,
-      { storageRoot: path.join(root, "durable"), maxTurns: 8, approval },
+      { storageRoot: path.join(root, "durable"), maxTurns: 8, approval, child: options.child },
       binding,
       prepare,
     );
@@ -393,6 +416,123 @@ test("approval reopens the exact native call after forgetting, but its next requ
   }
 }, 30000);
 
+test.each(["correct", "reset", "tamper"])(
+  "the native approval reopens the original persona and current authority after SQLite restart (%s)",
+  async action => {
+    const scene = await setup();
+    const role = bindPersona(scene);
+    const edit = { path: "note.txt", edits: [{ oldText: marker, newText: "ONCE" }] };
+    const fixture = run(scene, [
+      turn(call("apply", "edit", edit)), fauxAssistantMessage("Settled."),
+    ], { role });
+    let handle = await fixture.open();
+    try {
+      const [pending] = await vi.waitFor(async () => {
+        const approvals = await handle.pending();
+        expect(approvals).toHaveLength(1);
+        return approvals;
+      }, { timeout: 4000 });
+      const submission = handle.submissionId;
+      await handle.close();
+      expect(fixture.sent[0]).toContain(rule);
+      expect(fixture.sent[0]).toContain(address);
+      await scene.correct();
+      const roleId = role.roleBinding.roleId;
+      threadService.updateThread(scene.threadId, userId, { roleId: null });
+      if (action === "tamper") {
+        const original = agentRunStore.get(fixture.owner.id)!.runtimeInput!;
+        agentRunStore.update(fixture.owner.id, {
+          runtimeInput: { ...original, persona: { ...role.persona, text: "REPLACEMENT" } },
+        });
+      } else if (action === "reset") {
+        rolePreferencesService.update(roleId, userId, 1, { address: { mode: "none" } });
+      } else {
+        rolePreferencesService.update(roleId, userId, 1, { tone: "UPDATED-TONE-781" });
+      }
+      agentRunStore.evictCachedRun(fixture.owner.id);
+      resetDatabaseClients();
+      reopenStore();
+      if (action === "tamper") {
+        await expect(fixture.open("resume")).rejects.toThrow("binding mismatch");
+        expect(fixture.sent).toHaveLength(1);
+        expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
+        return;
+      }
+      handle = await fixture.open("resume");
+      expect(handle.submissionId).toBe(submission);
+      if (action === "reset") {
+        expect(await handle.decide(userId, pending.identity, true)).not.toBe("delivered");
+        expect(await handle.wait()).toMatchObject({ status: "blocked", blockedReason: expect.stringContaining("相处设置") });
+        expect(fixture.sent).toHaveLength(1);
+        expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
+        return;
+      }
+      expect(await handle.decide(userId, pending.identity, true)).toBe("delivered");
+      const result = await handle.wait();
+      expect(result.status).toBe("answered");
+      expect(fixture.sent).toHaveLength(2);
+      assertCurrent(fixture.sent[1]);
+      expect(fixture.sent[1]).toContain(correction);
+      expect(fixture.sent[1]).toContain(address);
+      expect(fixture.sent[1]).not.toContain("UPDATED-TONE-781");
+      expect(JSON.stringify(result.entries)).not.toContain(address);
+      expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe("ONCE");
+    } finally {
+      await handle.close();
+      fixture.finish();
+    }
+  }, 20000,
+);
+
+test("a cleared setting is checked again at provider dispatch", async () => {
+  const scene = await setup();
+  const role = bindPersona(scene);
+  let sends = 0;
+  const fixture = run(scene, [
+    (_context, options) => {
+      rolePreferencesService.reset(role.roleBinding.roleId, userId, 1);
+      assertModelSend(options);
+      sends++;
+      return fauxAssistantMessage("Unexpected.");
+    },
+  ], { role });
+  const handle = await fixture.open();
+  try {
+    expect(await handle.wait()).toMatchObject({ status: "blocked" });
+    expect(fixture.sent).toHaveLength(1);
+    expect(sends).toBe(0);
+  } finally {
+    await handle.close();
+    fixture.finish();
+  }
+}, 15000);
+
+test("Main keeps its expression across delegation while Child receives neither the section nor copied settings", async () => {
+  const scene = await setup();
+  const task = { goal: "替我自然地核对 note.txt", acceptanceCriteria: ["Return the text."] };
+  const { sent, result } = await execute(scene, [
+    turn(call("private", "delegate_task", { ...task, acceptanceCriteria: ["Use " + address] })),
+    turn(call("real", "delegate_task", task)),
+    turn(call("read-child", "read", { path: "note.txt" })),
+    fauxAssistantMessage("Read it."),
+    fauxAssistantMessage("Done."),
+  ], { role: bindPersona(scene), child: true });
+  expect(sent).toHaveLength(5);
+  expect(sent[1]).toContain("Omit private interaction settings");
+  for (const request of [sent[0], sent[1], sent[4]]) {
+    expect(request).toContain(style);
+    expect(request).toContain(address);
+  }
+  for (const request of [sent[2], sent[3]]) {
+    expect(request).toContain(task.goal);
+    for (const value of [address, style, "<persona>", "[[mira:persona:", signature]) {
+      expect(request).not.toContain(value);
+    }
+  }
+  expect(sent[3]).toContain(marker);
+  expect(result.accounting.perConversation).toHaveLength(2);
+}, 15000);
+
 test("native compaction cannot republish a summary made stale while the summarizer was running", async () => {
   const scene = await setup();
   let rounds = 0;
@@ -417,7 +557,7 @@ test("native compaction cannot republish a summary made stale while the summariz
     if (rounds <= 5)
       return fauxAssistantMessage(
         [
-          fauxText(("Synthetic local reasoning " + rounds + " ").repeat(1450)),
+          fauxText(address + ("Synthetic local reasoning " + rounds + " ").repeat(1450)),
           call("read-" + rounds, "read", { path: "note.txt" }),
         ],
         { stopReason: "toolUse" },
@@ -427,8 +567,16 @@ test("native compaction cannot republish a summary made stale while the summariz
   const { result, sent } = await execute(
     scene,
     Array.from({ length: 22 }, () => step),
-    { window: 64000 },
+    { window: 64000, role: bindPersona(scene) },
   );
+  for (const request of sent) {
+    if (request.includes("context summarization assistant")) {
+      expect(request).not.toContain(address);
+      expect(request).not.toContain(style);
+    } else {
+      expect(request.split(style)).toHaveLength(2);
+    }
+  }
   expect(summaries).toBeGreaterThan(0);
   expect(result.accounting.perConversation[0].compactionEntries).toBeGreaterThan(0);
   expect(switchAt).toBeGreaterThan(0);

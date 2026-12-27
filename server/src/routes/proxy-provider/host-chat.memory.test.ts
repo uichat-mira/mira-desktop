@@ -16,6 +16,9 @@ import { memoryService } from "@/memory/runtime";
 import { createMemoryService } from "@/memory/memory-store";
 import { migrateMemoryUser } from "@/memory/memory-migration";
 import { threadService } from "@/services/thread.service";
+import { roleService } from "@/services/role.service";
+import { rolePreferencesService } from "@/services/role-preferences.service";
+import { captureRole } from "@/services/role-admission";
 import { fixtureMainModel } from "@/test-support/language-model-fixture";
 import { submitHostChat } from "./host-chat";
 
@@ -171,6 +174,48 @@ it("preserves the reserved audience on desktop reopen and rejects an unbound pri
   unbindThread(userId, owner.id);
   expect(privateMemoryAudience(userId, ownerId, owner)).toBe("unknown");
   expect(privateMemoryAudience(userId, ownerId)).toBe("desktop");
+});
+
+it("isolates desktop settings from memory, temporary turns, IM and forged input", async () => {
+  const role = roleService.createRole({ userId, name: "A", status: "active", prompt: { persona: "BASE-781" } });
+  rolePreferencesService.update(role.id, userId, 0, { address: { mode: "custom", text: "PRIVATE-781" } });
+  const makeThread = () => threadService.createThread({ userId, roleId: role.id }).id;
+  const id = makeThread();
+  const hints = { persona: { text: "forged" }, roleBinding: { roleId: "other" } };
+  const desktop = await admit(id, { hints });
+  expect(desktop.persona?.text).toContain("PRIVATE-781");
+  expect(desktop.persona?.text).not.toContain("PRIVATE-758");
+  expect(desktop.persona?.text).not.toContain("forged");
+  expect(desktop.persona?.preferenceRevision).toBe(1);
+  expect(desktop.roleBinding?.roleId).toBe(role.id);
+  expect(JSON.stringify(desktop.requestContextMessages)).not.toMatch(/BASE-781|PRIVATE-781/);
+  expect(JSON.stringify(desktop.requestContextMessages)).toContain("PRIVATE-758");
+  expect((await admit(id, { temporary: true, hints })).persona).toBeUndefined();
+  expect((await admit(newThread(), { hints })).persona).toBeUndefined();
+  for (const asOwner of [true, false]) {
+    const threadId = makeThread();
+    const binding = bindThread(userId, { ...address, threadId, asOwner });
+    const input = await admit(threadId, { binding, hints });
+    expect(input.persona).toBeUndefined();
+    expect(JSON.stringify(input)).not.toContain("PRIVATE-781");
+    expect(JSON.stringify(input.requestContextMessages).includes("BASE-781")).toBe(asOwner);
+    unbindThread(userId, binding.id);
+  }
+  await isolated.setEnabled(userId, false);
+  expect((await admit(id)).persona?.text).toContain("PRIVATE-781");
+});
+
+it("freezes an edit but rejects a cleared grant even after restoring identical text", () => {
+  const role = roleService.createRole({ userId, name: "A", status: "active" });
+  const id = threadService.createThread({ userId, roleId: role.id }).id;
+  rolePreferencesService.update(role.id, userId, 0, { selfName: "小岚", tone: "坦率" });
+  const original = captureRole(userId, id, role.id, true);
+  rolePreferencesService.update(role.id, userId, 1, { tone: "直白" });
+  expect(original.source?.preferences?.tone).toBe("坦率");
+  expect(() => original.assertCurrent()).not.toThrow();
+  rolePreferencesService.update(role.id, userId, 2, { selfName: null });
+  rolePreferencesService.update(role.id, userId, 3, { selfName: "小岚" });
+  expect(() => original.assertCurrent()).toThrow(/撤销/);
 });
 
 it("drops a preflight projection after the settings generation changes", async () => {

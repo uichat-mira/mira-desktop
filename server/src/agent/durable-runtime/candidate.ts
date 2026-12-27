@@ -1,4 +1,5 @@
 import { readRoleGrant } from "@/db/role-lifecycle";
+import { readPreferenceGrant } from "@/db/repositories/role-preferences";
 import { badRequest } from "@/utils/route-errors";
 import { prepareCloudTurn } from "./cloud-turn";
 import { cloudModels } from "./cloud-models";
@@ -7,7 +8,7 @@ import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
 import { scheduledModels, type CurrentModel } from "./schedule-models";
 import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
-import { isSharedAudience } from "@/integrations/pi-channel/bindings";
+import { isSharedAudience, privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
@@ -31,7 +32,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import { createTerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import type { JsonValue } from "@earendil-works/chord/json";
 
-const revokedRoleMessage = "原任务使用的人格已停用或移除。请先核对已执行的操作，再选择可用人格继续未完成的任务。";
+const revokedRoleMessage = "原任务的人格或相处设置已不可用。请先核对已执行的操作，再选择可用人格继续未完成的任务。";
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
@@ -109,13 +110,27 @@ export async function openPreparedDurableMain(
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
   const state: DurableHostContext = createDurableHostContext({
     ...input, memoryScope: source ? undefined : run.runtimeInput.memoryScope,
+    persona: source ? undefined : run.runtimeInput.persona,
   });
   // The original grant survives a rename, update or thread switch. Never
   // look up a replacement from the current thread when resuming a Run.
   const role = source ? undefined : run.runtimeInput.roleBinding;
-  const hasRoleGrant = () => !role || (!!role.grant && readRoleGrant(run.userId, role.roleId) === role.grant);
+  const { persona, memoryScope: scope } = state;
+  const hasRoleGrant = () => {
+    if (!role) return !persona;
+    if (!role.grant || readRoleGrant(run.userId, role.roleId) !== role.grant) return false;
+    if (!persona) return true; // Legacy Runs and owner IM retain their original context.
+    // A personal expression is independent of memory being switched on.
+    // Check both the original audience and current ownership at dispatch.
+    if (scope?.userId !== run.userId || scope.audience !== "desktop" ||
+        scope.temporary || scope.child || scope.scheduled || scope.knowledgeBaseId ||
+        run.runtimeInput?.knowledgeBaseId || run.runtimeInput?.channelAccess ||
+        privateMemoryAudience(run.userId, run.threadId) !== "desktop") return false;
+    return persona.preferenceGrant === undefined ||
+      readPreferenceGrant(role.roleId, run.userId) === persona.preferenceGrant;
+  };
   let roleRevoked = false;
-  if (role) state.roleCurrent = hasRoleGrant;
+  if (role || persona) state.roleCurrent = hasRoleGrant;
   // One run owns one Terminal environment fact source: Main and its delegated
   // Child share a single probe, and a new run probes again so installation,
   // workspace or PATH changes are visible without a separate cache service.
@@ -164,7 +179,7 @@ export async function openPreparedDurableMain(
     abortOperation??=conversation.abort(ctx);
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
   };
-  if (role) state.roleCurrent = () => {
+  if (role || persona) state.roleCurrent = () => {
     if (!roleRevoked && hasRoleGrant()) return true;
     roleRevoked = true;
     // Let Pi settle the original submission and preserve its tool receipts.

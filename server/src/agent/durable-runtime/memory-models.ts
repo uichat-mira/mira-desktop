@@ -12,6 +12,7 @@ import { messageText } from "../configured-context-window";
 import type { DurableHostContext } from "./host-context";
 import { currentMemoryScope, isMemoryTool } from "./memory-authority";
 import { projectDurableContext } from "./configured-context";
+import { projectPersona, redactSettings } from "./persona-projection";
 
 function kind(m: NormalizedChatMessage) {
   if (m.role !== "system") return;
@@ -156,7 +157,7 @@ export function projectMemoryContext(
       i === state.messages.length - 1 ||
       (!revoked && !evidence.omit({ ...m, content: messageText(m) })),
   );
-  const result = projectDurableContext({ messages, requestContextMessages }, model, skills);
+  const result = projectDurableContext({ messages, requestContextMessages, persona: state.persona }, model, skills);
   for (const slot of slots)
     if (slot.content) {
       result.systemPrompt = result.systemPrompt.replace(slot.content, () => slot.marker);
@@ -217,7 +218,9 @@ function projectRequest(
         Object.fromEntries(
           Object.entries(m.sections).map(([k, v]) => [
             k,
-            typeof v === "string" ? system(v) : v,
+            k === "persona" && typeof v === "string"
+              ? projectPersona(state.runId, summary ? undefined : state.persona, v)
+              : typeof v === "string" ? system(v) : v,
           ]),
         );
       messages.push({
@@ -239,6 +242,10 @@ function projectRequest(
         (revoked || evidence.contains(text) || (affected && text.includes("<summary>")))
       ) {
         messages.push({ ...m, content: "<conversation>\n</conversation>" });
+        continue;
+      }
+      if (summary && state.persona) {
+        messages.push({ ...m, content: redactSettings(state.persona, text) });
         continue;
       }
       if (

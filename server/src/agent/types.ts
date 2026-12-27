@@ -407,7 +407,9 @@ export interface AgentWorkspaceOutputDeclaration {
 export interface AgentRunRuntimeInput {
   /** Host admission, never accepted from model or HTTP request fields. */
   memoryScope?: import("@/memory/memory-access").MemoryScope & { access?: string };
-  /** Frozen local identity and revocable grant. Prompt text stays in the existing request context. */
+  /** Only host-admitted desktop tasks have an expression snapshot. */
+  persona?: import("./persona-expression").PersonaSnapshot;
+  /** Frozen local identity and revocable grant, independent of the current selection. */
   roleBinding?: {
     roleId: string;
     grant: string;

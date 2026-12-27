@@ -14,12 +14,12 @@ import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { messageRepository } from "@/db/repositories/thread.repository";
 import { utilityModel } from "@/language-models/utility-model";
-import { memoryService } from "@/memory/runtime";
+import { createMemoryService } from "@/memory/memory-store";
 import { createLocalLoginAccessToken, verifyScheduleLogin } from "@/db/auth.db";
 import { userRepository } from "@/db/repositories";
 import { initializeScheduleDatabase } from "@/db/schedule.db";
 import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime";
-import { initializeChannelTables } from "@/integrations/pi-channel/bindings";
+import { initializeChannelTables, privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { submitHostChat } from "@/routes/proxy-provider/host-chat";
 import { threadService } from "@/services/thread.service";
 import { fixtureMainModel } from "@/test-support/language-model-fixture";
@@ -31,6 +31,13 @@ import { join } from "node:path";
 import { cloudToolsFor, attachCloudServices } from "@/mcp/cloud-services";
 import { externalMcpModelName } from "@/mcp/external-tool-adapter";
 import { attachDurableChat, decideDurableChat, readDurableChatRun, cancelDurableChat } from "./chat-transport";
+
+// Use the real versioned store in the fixture directory, independent of
+// module import order and the application's configured data directory.
+let memoryService: ReturnType<typeof createMemoryService>;
+vi.mock("@/memory/runtime.js", () => ({
+  get memoryService() { return memoryService; },
+}));
 
 const marker = "PRIVATE-DATA-776";
 const answer = "Local answer PRIVATE-ANSWER-776";
@@ -96,6 +103,9 @@ afterAll(async () => {
 });
 registerDurableFixture(root => {
   directory = root;
+  memoryService = createMemoryService(join(root, "memory"), {
+    async propose() { throw Error("Unexpected background model"); },
+  }, privateMemoryAudience);
   vi.stubEnv("UI_CHAT_DATABASE_DIR", root);
   vi.stubEnv("UI_CHAT_WORKSPACE_ROOT", root);
   vi.stubEnv("LANGUAGE_MODEL_SETTINGS_SECRET", randomUUID());
@@ -198,11 +208,24 @@ function checkDisk(dir: string) {
   }
 }
 
-it.each(["waiting", "uninstall", "before call", "after call", "update"])(
+it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset before", "reset after", "update"])(
   "uses the original persona grant across cloud approval at %s",
   async phase => {
-    const role = roleService.createRole({
+    const created = roleService.createRole({
       userId, name: "船长", avatarId: "captain", status: "active", prompt: { style: "ORIGINAL-STYLE" },
+    });
+    // Initial grants use the public role ID. Rotate once so a leaked grant
+    // is distinguishable from the local identity in the binding chunk.
+    setRoleEnabled(userId, created.id, created.generation, false);
+    setRoleEnabled(userId, created.id, created.generation + 1, true);
+    const role = roleService.getRoleById(created.id, userId)!;
+    expect(readRoleGrant(userId, role.id)).not.toBe(role.id);
+    const originalAddress = { mode: "custom" as const, text: "PRIVATE-ADDRESS-781" };
+    rolePreferencesService.update(role.id, userId, 0, { address: originalAddress });
+    const oldFact = "My mailbox is at PORT-ORIGINAL-781.";
+    const newFact = "My mailbox is at PORT-CORRECTED-781.";
+    const record = phase === "update" && await memoryService.change(userId, {
+      action: "create", kind: "fact", content: oldFact, operationId: "mailbox",
     });
     const thread = threadService.createThread({ userId, title: "Role fixture", roleId: role.id });
     const { run, settled, pending, events } = await waiting(thread.id);
@@ -212,14 +235,27 @@ it.each(["waiting", "uninstall", "before call", "after call", "update"])(
     };
     try {
       expect(agentRunRepository.get(run.id)?.runtimeInput?.roleBinding).toEqual(binding);
-      expect(calls[0].body).toContain("ORIGINAL-STYLE");
-      expect(calls[0].body).not.toContain(binding.grant!);
+      const snapshot = agentRunRepository.get(run.id)?.runtimeInput?.persona;
+      expect(snapshot).toMatchObject({ preferenceRevision: 1, preferenceGrant: expect.any(String) });
+      for (const { body } of calls) {
+        expect(body.split("<persona>")).toHaveLength(2);
+        expect(body.split("ORIGINAL-STYLE")).toHaveLength(2);
+        expect(body.split(originalAddress.text)).toHaveLength(2);
+        expect(body).not.toContain(binding.grant!);
+        expect(body).not.toContain("[[mira:persona:");
+      }
+      const reset = () => {
+        rolePreferencesService.reset(role.id, userId, 1);
+        rolePreferencesService.update(role.id, userId, 2, { address: originalAddress });
+      };
       const disable = () => {
         setRoleEnabled(userId, role.id, role.generation, false);
         setRoleEnabled(userId, role.id, role.generation + 1, true);
       };
-      if (phase === "waiting" || phase === "uninstall") {
-        if (phase === "uninstall") {
+      if (phase === "waiting" || phase === "uninstall" || phase === "reset") {
+        if (phase === "reset") {
+          reset();
+        } else if (phase === "uninstall") {
           roleLifecycle.uninstall(userId, role.id, {
             expectedGeneration: role.generation,
             expectedRevision: rolePreferencesService.get(role.id, userId)!.revision,
@@ -233,14 +269,25 @@ it.each(["waiting", "uninstall", "before call", "after call", "update"])(
         }
         await expect(decideDurableChat(run,userId,pending.id,true,token)).rejects.toThrow("人格");
       } else {
-        if (phase === "update") {
+        if (record) {
+          expect(calls[0].body).toContain(oldFact);
+          await memoryService.change(userId, {
+            action: "replace", kind: "fact", content: newFact, operationId: "move",
+            id: record.id, expectedVersion: record.version,
+          });
           roleService.updateRole(role.id, userId, {
             expectedGeneration: role.generation, name: "新名字", prompt: { style: "NEW-STYLE" },
           });
-          threadService.updateThread(thread.id, userId, { roleId: null });
+          rolePreferencesService.update(role.id, userId, 1, { address: { mode: "custom", text: "EDITED-781" } });
+          const other = roleService.createRole({ userId, name: "新角色", status: "active", prompt: { style: "OTHER-STYLE" } });
+          rolePreferencesService.update(other.id, userId, 0, { address: { mode: "custom", text: "OTHER-781" } });
+          threadService.updateThread(thread.id, userId, { roleId: other.id });
         } else {
           onConnectorCheck = index => {
-            if (index === (phase === "before call" ? 1 : 2)) disable();
+            if (index === (phase.includes("before") ? 1 : 2)) {
+              if (phase.startsWith("reset")) reset();
+              else disable();
+            }
           };
         }
         await decideDurableChat(run,userId,pending.id,true,token);
@@ -250,12 +297,45 @@ it.each(["waiting", "uninstall", "before call", "after call", "update"])(
       const stored = agentRunRepository.get(run.id)!;
       expect(stored.status).toBe(status);
       expect(stored.runtimeInput?.roleBinding).toEqual(binding);
+      expect(events()).toContain(role.id);
       expect(events()).not.toContain(binding.grant!);
-      expect(effects).toBe(phase === "update" || phase === "after call" ? 1 : 0);
+      expect(events()).not.toMatch(/"preferenceGrant"|"privateTerms"|"privateAddress"/);
+      expect(stored.runtimeInput?.persona).toEqual(snapshot);
+      expect(events()).not.toContain(originalAddress.text);
+      expect(effects).toBe(phase === "update" || phase.includes("after") ? 1 : 0);
       expect(calls).toHaveLength(phase === "update" ? 3 : 2);
       if (phase === "update") {
         expect(calls[2].body).toContain("ORIGINAL-STYLE");
-        expect(calls[2].body).not.toContain("NEW-STYLE");
+        expect(calls[2].body).toContain(originalAddress.text);
+        expect(calls[2].body).toContain(newFact);
+        expect(calls[2].body).not.toContain(oldFact);
+        expect(calls[2].body).not.toMatch(/NEW-STYLE|EDITED-781|OTHER-781/);
+        expect(messageRepository.findLocalAnswer(userId, run.id)?.text).toBe(answer);
+        const message = threadService.getMessageById(run.assistantMessageId!, userId)!;
+        expect(message.metadata?.agent).toMatchObject({
+          persona: { name: role.name, avatarId: role.avatarId, revisionId: role.revisionId, roleId: role.id },
+        });
+        expect(JSON.stringify(message.metadata)).not.toContain(originalAddress.text);
+        for (const local of [false, true]) {
+          let replay = "";
+          for await (const part of attachDurableChat(stored, userId, local)) replay += String(part);
+          expect(replay.includes(role.id)).toBe(local);
+          expect(replay).not.toContain(originalAddress.text);
+          expect(replay).not.toContain(binding.grant!);
+          expect(replay).not.toContain(answer);
+        }
+        scenario = "passive";
+        await (await send("desktop", thread.id)).settled;
+        expect(calls[3].names).toEqual(calls[0].names);
+        expect(calls[3].body).toContain("OTHER-781");
+        expect(calls[3].body).toContain(newFact);
+        expect(calls[3].body).not.toMatch(/ORIGINAL-STYLE|PRIVATE-ADDRESS-781|EDITED-781|PRIVATE-ANSWER-776/);
+        threadService.updateThread(thread.id, userId, { roleId: role.id });
+        await (await send("desktop", thread.id)).settled;
+        expect(calls[4].body).toContain("NEW-STYLE");
+        expect(calls[4].body).toContain("EDITED-781");
+        expect(calls[4].body).not.toMatch(/OTHER-781|PRIVATE-ADDRESS-781/);
+        expect(effects).toBe(1);
       } else {
         const message = threadService.getMessageById(run.assistantMessageId!, userId)!;
         expect(stored.blockedReason).toContain("人格");
@@ -263,7 +343,7 @@ it.each(["waiting", "uninstall", "before call", "after call", "update"])(
         expect(messageRepository.findLocalAnswer(userId, run.id)).toBeUndefined();
         expect(calls.some(call => call.body.includes(marker))).toBe(false);
         await expect(decideDurableChat(run,userId,pending.id,true,token)).rejects.toThrow();
-        expect(effects).toBe(phase === "after call" ? 1 : 0);
+        expect(effects).toBe(phase.includes("after") ? 1 : 0);
       }
     } finally {
       if (agentRunRepository.get(run.id)?.status === "running") await cancelDurableChat(run, userId);
@@ -429,7 +509,14 @@ it("does not send an authorized payload twice or journal a model error body", as
 
 it.each(["remote","unknown","append"])("does not disclose the same user's service on %s",async mode=>{
   scenario = "passive";
-  await (await send(mode)).settled;
+  const role = roleService.createRole({ userId, name: "Local", status: "active" });
+  rolePreferencesService.update(role.id, userId, 0, { tone: "DESKTOP-ONLY-781" });
+  const thread = threadService.createThread({ userId, title: "Local", roleId: role.id });
+  const { run, settled } = await send(mode, thread.id);
+  await settled;
+  const input = agentRunRepository.get(run.id)?.runtimeInput;
+  expect(input?.desktopOrigin).toBeUndefined();
+  expect(calls[0].body.includes("DESKTOP-ONLY-781")).toBe(mode === "unknown");
   expect(calls[0].body).not.toContain("Fixture Mail");
   expect(effects).toBe(0);
 },15000);

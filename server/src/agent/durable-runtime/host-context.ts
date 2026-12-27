@@ -27,6 +27,7 @@ export interface DurableHostContext extends DurableHostRequest {
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {
   return {
     memoryScope:input.memoryScope,
+    persona:input.persona,
     channelAccess:input.channelAccess,
     scheduleSource:input.scheduleSource,
     runId:input.runId, runControlLeaseId:input.runControlLeaseId,
