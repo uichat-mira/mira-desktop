@@ -7,6 +7,7 @@ export type RequestContextThread = {
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
   memoryScope?: MemoryScope;
+  memoryQuestion?: string;
   memoryContext?: string | null;
   memoryContextUpdatedAt?: string | null;
   executionEnvironment?: {

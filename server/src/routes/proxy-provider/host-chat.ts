@@ -47,6 +47,7 @@ const collectThreadRequestContext = (
   workspaceRoot: string,
   privateContext: boolean,
   memoryScope: MemoryScope,
+  memoryQuestion: string,
 ) => {
   const { terminal } = getHarnessEnvironmentSnapshot();
   return threadRequestContextNode.createRequestContext(
@@ -54,6 +55,7 @@ const collectThreadRequestContext = (
       ...thread,
       ...(privateContext ? {} : { roleId: null, contextSummary: null }),
       memoryScope,
+      memoryQuestion,
       memoryContext: memoryScope.disabled ? null : undefined,
       executionEnvironment: {
         platform: process.platform,
@@ -214,7 +216,11 @@ export async function submitHostChat({
   };
   const { learningEpoch, ...admitted } = admitMemory(scope);
   let memoryScope: MemoryScope = admitted;
-  let requestContextMessages = collectThreadRequestContext(thread, userId, root, privateContext, memoryScope);
+  const latest = messages.at(-1);
+  if (latest?.role !== "user") throw badRequest("Durable chat requires a final user turn");
+  let requestContextMessages = collectThreadRequestContext(
+    thread, userId, root, privateContext, memoryScope, getNormalizedMessageText(latest) || latest.content,
+  );
   const roleParams = privateContext ? resolveThreadRoleLlmParams(thread.roleId, userId) : undefined;
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
@@ -235,8 +241,6 @@ export async function submitHostChat({
     memoryScope = { ...scope, disabled: true };
     requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");
   }
-  const latest=messages.at(-1);
-  if(latest?.role!=="user")throw badRequest("Durable chat requires a final user turn");
   const parentId=appendRequest?body.messageId!:(latest.id?.trim()?latest.id:body.messageId?.trim()?body.messageId:crypto.randomUUID());
   const assistantMessageId=body.clientRequestId&&!appendRequest
     ?"durable-"+createHash("sha256").update(JSON.stringify([userId,threadId,body.clientRequestId])).digest("hex")

@@ -57,6 +57,30 @@ function currentRecords(db: Db) {
   };
 }
 
+// Chat commands and automatic learning both cite conversation messages.
+// Only the host's original learning receipt identifies the latter. Match
+// the source as well so a correction supersedes it and undo restores it.
+function markLearned(db: Db, heads: MemoryRecord[]) {
+  const preferences = new Map(heads
+    .filter(r => r.kind === "preference" && r.sources[0]?.type === "conversation")
+    .map(r => [r.id, r]));
+  if (!preferences.size) return;
+  const rows = db.prepare<[], { id: string; thread: string; message: string }>(`
+    SELECT r.id, json_extract(r.record, '$.sources[0].threadId') AS thread,
+           json_extract(r.record, '$.sources[0].userMessageId') AS message
+    FROM operations o JOIN revisions r
+      ON r.id=json_extract(o.receipt,'$.id') AND r.version=1
+    WHERE o.operationId GLOB 'preference:*'
+      AND json_extract(o.receipt,'$.action')='create'
+  `);
+  for (const { id, thread, message } of rows.iterate()) {
+    const record = preferences.get(id);
+    const source = record?.sources[0];
+    if (record && source?.type === "conversation" && source.threadId === thread && source.userMessageId === message)
+      record.learned = true;
+  }
+}
+
 function requireTarget(db: Db, target: MemoryTarget) {
   const head = currentRevision(db, target.id);
   if (!head) throw new MemoryChangeError("missing");
@@ -310,6 +334,7 @@ export class VersionedMemoryRepository {
       const state = accessState(db);
       if (!state.enabled) return projectMemory(state, [], []);
       const { heads } = currentRecords(db);
+      markLearned(db, heads);
       const previous = db
         .prepare<[], { record: string }>(
           "SELECT record FROM revisions WHERE current=0 AND record IS NOT NULL ORDER BY changedAt DESC,id,version DESC",
@@ -327,6 +352,7 @@ export class VersionedMemoryRepository {
         return { enabled, autoRemember, updatedAt: null, records: [] };
       }
       const { heads, updatedAt } = currentRecords(db);
+      if (forContext) markLearned(db, heads);
       return { enabled, autoRemember, updatedAt, records: effectiveMemories(heads) };
     });
   }

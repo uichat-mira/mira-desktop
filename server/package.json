@@ -10,7 +10,7 @@
     "build": "node build.js",
     "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "test:memory": "vitest run src/memory/ src/routes/memory.test.ts src/routes/memory.versioned.test.ts src/routes/memory.chat.test.ts src/routes/memory.retrieval.test.ts src/agent/durable-runtime/memory-tool.integration.test.ts src/routes/proxy-provider/host-chat.memory.test.ts src/services/shared-nodes/thread-request-context-memory.resolver.test.ts src/services/shared-nodes/thread-request-context.node.test.ts src/services/shared-nodes/thread-request-context-summary.resolver.test.ts src/services/shared-nodes/thread-context-summary.node.test.ts src/agent/durable-runtime/memory-revocation.integration.test.ts src/language-models/request-guard.test.ts",
+    "test:memory": "vitest run src/memory/ src/routes/memory.test.ts src/routes/memory.versioned.test.ts src/routes/memory.chat.test.ts src/routes/memory.retrieval.test.ts src/agent/durable-runtime/memory-tool.integration.test.ts src/agent/durable-runtime/memory-phase2-replay.test.ts src/routes/proxy-provider/host-chat.memory.test.ts src/services/shared-nodes/thread-request-context-memory.resolver.test.ts src/services/shared-nodes/thread-request-context.node.test.ts src/services/shared-nodes/thread-request-context-summary.resolver.test.ts src/services/shared-nodes/thread-context-summary.node.test.ts src/agent/durable-runtime/memory-revocation.integration.test.ts src/language-models/request-guard.test.ts",
     "test:coverage": "vitest run --coverage",
     "bench:sandbox:direct": "tsx src/harness/sandbox/bench/runner.ts"
   },

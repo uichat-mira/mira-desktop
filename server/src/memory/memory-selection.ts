@@ -1,3 +1,4 @@
+import { selectApplicableMemories } from "./memory-applicability.js";
 import type {
   MemoryAccessState,
   MemoryContextSnapshot,
@@ -95,11 +96,19 @@ export function selectMemoryContext(
   records: MemoryRecord[],
   updatedAt: string | null,
   historical: MemoryRecord[] = [],
+  question?: string,
 ): MemoryContextSnapshot {
-  const ordered = [...records].sort(
+  const recent = [...records].sort(
     (a, b) =>
       b.updatedAt.localeCompare(a.updatedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
+  // "As before" can refer to an ordinary task. Historical lookup is
+  // independent of selecting the rules that still apply to this turn.
+  const applicable = question ? selectApplicableMemories(recent, question) : recent;
+  // A conclusion may depend solely on a rule from a different audience.
+  const ordered = applicable.length !== recent.length && applicable.some(r => r.support)
+    ? effectiveMemories(applicable)
+    : applicable;
   const selected = new Set<string>();
   const lines: string[] = [];
   let length = 0;
@@ -108,7 +117,9 @@ export function selectMemoryContext(
     for (const record of candidates) {
       if (lines.length >= budget.count) break;
       if (selected.has(record.id)) continue;
-      const label = record.support ? "推算" : kindLabels[record.kind];
+      const label = record.support ? "推算"
+        : question && record.learned ? "自动学习偏好，明确约定优先"
+        : kindLabels[record.kind];
       const line = `- [${label}] ${record.content}`;
       const next = length + line.length + (lines.length ? 1 : 0);
       if (next > budget.chars) continue;
@@ -139,7 +150,7 @@ export function selectMemoryContext(
       lines.push(line);
     }
   }
-  // Unused space returns to the general pool. Overflow competes by recency.
+  // Use the same eligible set. Filling spare space must not restore excluded rules.
   fill(ordered, TOTAL);
   return { content: lines.join("\n"), updatedAt, recordCount: lines.length };
 }

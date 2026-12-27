@@ -18,6 +18,8 @@ export type MemorySource = ConversationMemorySource | ManualMemorySource;
 export type MemoryReference = { id: string; version: number };
 
 export interface MemoryRecord {
+  // Read projection only. The original learning receipt stays in the version store.
+  learned?: true;
   // Each group is independently sufficient. Every member of a group is required.
   support?: MemoryReference[][];
   expiresAt?: string;

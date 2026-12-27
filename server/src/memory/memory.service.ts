@@ -237,17 +237,17 @@ export class MemoryService {
     );
   }
 
-  buildContextSync(userId: number): MemoryContextSnapshot {
+  buildContextSync(userId: number, question?: string): MemoryContextSnapshot {
     const repository = this.repositoryFor(userId);
     if (repository instanceof VersionedMemoryRepository) {
       const { enabled, records, updatedAt } = repository.snapshot(userId, true);
-      return enabled ? selectMemoryContext(records, updatedAt) : { ...EMPTY_CONTEXT };
+      return enabled ? selectMemoryContext(records, updatedAt, [], question) : { ...EMPTY_CONTEXT };
     }
     const state = this.projectionState(userId);
     if (!state.enabled) {
       return { ...EMPTY_CONTEXT };
     }
-    return selectMemoryContext(state.current, repository.updatedAtSync(userId));
+    return selectMemoryContext(state.current, repository.updatedAtSync(userId), [], question);
   }
 
   async buildContext(userId: number): Promise<MemoryContextSnapshot> {

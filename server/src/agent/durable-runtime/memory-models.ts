@@ -76,7 +76,7 @@ function memoryText(view: MemoryProjectionState, question: string) {
       );
     requested = ranked.slice(0, 3).map(({ record }) => record);
   }
-  const { content: text } = selectMemoryContext(view.current, null, requested);
+  const { content: text } = selectMemoryContext(view.current, null, requested, question);
   return text ? createThreadMemoryContextPrompt(text) : "";
 }
 

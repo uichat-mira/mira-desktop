@@ -405,6 +405,68 @@ describe("Memory selection at the durable version boundary", () => {
     assert.deepEqual(automatic, []);
   });
 
+  it("distinguishes learned preferences from explicit instructions across correction and undo", async () => {
+    const s = open();
+    const [explicit] = await record(s, "explicit", [
+      { action: "create", kind: "preference", operationId: "memory-chat-weekly", content: "周报先给结论" },
+    ]);
+    const [learned] = await record(s, "learned", [
+      { action: "create", kind: "preference", operationId: "preference:weekly", content: "周报附上链接" },
+    ]);
+    const get = (id: string) => open().projectionState(1).current.find(r => r.id === id)!;
+    assert.equal(get(explicit.id).learned, undefined);
+    assert.equal(get(learned.id).learned, true);
+    const initial = open().buildContextSync(1, "写周报");
+    assert.deepEqual(initial, selectMemoryContext(open().projectionState(1).current, initial.updatedAt, [], "写周报"));
+    assert.ok(initial.content.startsWith("- [偏好] 周报先给结论\n"));
+    assert.match(initial.content, /自动学习.*周报附上链接/);
+    assert.equal(new VersionedMemoryRepository(root).snapshot(1).records.some(r => "learned" in r), false);
+    const [change] = await record(s, "correction", [{
+      action: "replace", operationId: "memory-chat-correct", id: learned.id,
+      expectedVersion: 1, kind: "preference", content: "周报附上原始资料",
+    }]);
+    assert.equal(get(learned.id).learned, undefined);
+    await s.change(1, { action: "undo", operationId: "restore", receiptId: change.receiptId });
+    assert.equal(get(learned.id).learned, true);
+    const manual = await s.change(1, {
+      action: "create", kind: "preference", operationId: "preference:manual", content: "周报附上风险清单",
+    });
+    assert.equal(get(manual.id).learned, undefined);
+  });
+
+  it("keeps scope exclusions through the inference graph without changing the stored facts", async () => {
+    const s = open();
+    const [staff, client] = await record(s, "audience", [
+      { action: "create", kind: "preference", operationId: "staff", content: "内部演示用深色背景" },
+      { action: "create", kind: "preference", operationId: "client", content: "客户演示用浅色背景" },
+    ]);
+    await record(s, "derived", [
+      create("dark", "幻灯片使用白色文字", [[ref(staff)]]),
+      create("both", "幻灯片使用对比色", [[ref(staff)], [ref(client)]]),
+    ]);
+    const clientOnly = s.buildContextSync(1, "做客户演示").content;
+    assert.match(clientOnly, /浅色背景/);
+    assert.match(clientOnly, /对比色/);
+    assert.doesNotMatch(clientOnly, /深色背景|白色文字/);
+    assert.equal(s.buildContextSync(1, "做演示").recordCount, 0);
+    assert.equal(s.buildContextSync(1).recordCount, 4);
+  });
+
+  it("does not demote current rules when a task refers to a previous habit", () => {
+    const rules = ["周报先给结论", "周报附上链接"];
+    const noise = Array.from({ length: 48 }, (_, i) => "展位 " + i + " 采用蓝色标签");
+    const rows = [...rules, ...noise].map((content, i): MemoryRecord => ({
+      id: String(i), kind: "preference", content, sources: [turn(String(i))],
+      createdAt: new Date(i).toISOString(), updatedAt: new Date(i).toISOString(),
+    }));
+    for (const question of ["写周报", "像之前那样写周报", "照上次的格式写周报"]) {
+      const result = selectMemoryContext(rows, null, [], question);
+      assert.equal(result.recordCount, 40);
+      for (const rule of rules) assert.ok(result.content.includes(rule));
+      assert.doesNotMatch(result.content, /展位 0 /);
+    }
+  });
+
   it("C10 reserves a bounded seat for older explicit requirements and keeps selection stable on restart", async () => {
     const s = open();
     await record(s, "long", [

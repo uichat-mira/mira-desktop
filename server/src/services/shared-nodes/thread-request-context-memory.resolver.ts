@@ -24,7 +24,7 @@ export const resolveMemoryContext: RequestContextResolver = ({ thread, userId })
   try {
     if (!memoryAllowed(scope, "read", memoryService.accessState(userId))) return null;
     if (thread.memoryContext === undefined) {
-      const snapshot = memoryService.buildContextSync(userId);
+      const snapshot = memoryService.buildContextSync(userId, thread.memoryQuestion);
       normalized = snapshot.content.trim();
       updatedAt = snapshot.updatedAt;
       recordCount = snapshot.recordCount;
