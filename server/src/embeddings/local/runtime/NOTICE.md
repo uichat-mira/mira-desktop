@@ -2,7 +2,7 @@
 
 - Original model: BAAI, https://huggingface.co/BAAI/bge-small-zh-v1.5 (MIT).
 - ONNX quantization and tokenizer: https://huggingface.co/Xenova/bge-small-zh-v1.5
-  (onnx/model_quantized.onnx and tokenizer.json). SHA-256 pins are in worker.mjs.
+  (onnx/model_quantized.onnx and tokenizer.json). SHA-256 pins are in resources.json.
 - ONNX Runtime Web 1.31.1, Microsoft Corporation, MIT.
 - Hugging Face tokenizers 0.3.0, Apache-2.0. The package license is included
   in node_modules/@huggingface/tokenizers/LICENSE in the server distribution.

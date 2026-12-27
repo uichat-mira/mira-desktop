@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { setTimeout as wait } from "node:timers/promises";
-import { builtInProvider, LocalInference } from "./local";
+import { builtInProvider } from "./provider";
+import { LocalInference } from "./inference";
 
 it("loads the real CPU model once on demand, shares work, then exits and restarts", async () => {
   const runtime = new LocalInference(100);
   const memory = builtInProvider(runtime);
   const atlas = builtInProvider(runtime);
   expect(runtime.running).toBe(false);
+  expect(memory.descriptor.fingerprint).toBe(
+    "embedding/builtin/bge-small-zh-v1.5/d512/v1/endpoint-" +
+      createHash("sha256").update("onnx-int8-15b717c3/cls-512-v1").digest("hex"),
+  );
   const original = "演示首选深色投影主题";
   const a = atlas.embed(Array(9).fill(original));
   const b = memory.embed([original]);

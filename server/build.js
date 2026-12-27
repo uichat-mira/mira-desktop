@@ -1,4 +1,4 @@
-import { stageEmbeddings } from "./stage-embeddings.mjs";
+import { stageEmbeddings } from "./scripts/stage-embeddings.mjs";
 import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-packages.ts";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
@@ -241,7 +241,7 @@ build({
     "wenshu-mcp": path.join(wenshu, "src/bin.js"),
     "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
   },
-  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true", __FEISHU_OFFICE_BUNDLED__: "true" },
+  define: { __SERVER_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true", __FEISHU_OFFICE_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",

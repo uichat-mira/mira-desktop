@@ -1,21 +1,9 @@
-import { trimTrailingSlash } from "@ui-chat-mira/core";
+import { BUILTIN_EMBEDDING, type EmbeddingSettings, trimTrailingSlash } from "@ui-chat-mira/core";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { localModel } from "./local.js";
 
-type Provider = "builtin" | "cloudflare" | "openai-compatible";
-export type ModelConfig = {
-  provider: Provider;
-  model: string;
-  dimensions: number;
-  endpoint: string;
-  credential: string;
-  allowCloudTextEgress: boolean;
-};
-type PublicConfig = Omit<ModelConfig, "credential"> & { hasCredential: boolean };
-export const builtinConfig: ModelConfig = {
-  provider: "builtin", model: localModel.model, dimensions: localModel.dimensions,
-  endpoint: "", credential: "", allowCloudTextEgress: false,
-};
+export type ModelConfig = EmbeddingSettings & { credential: string };
+type PublicConfig = EmbeddingSettings & { hasCredential: boolean };
+export const builtinConfig: ModelConfig = { ...BUILTIN_EMBEDDING, credential: "" };
 const invalid = () => new Error("Invalid embedding configuration");
 const unavailable = () => new Error("Embedding settings are unavailable");
 

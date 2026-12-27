@@ -2,7 +2,7 @@ import { AtlasError, createEmbeddingFromEnv, type EmbeddingProvider } from "@ui-
 import { getSqlite } from "@/db/index.js";
 import type { AtlasHost } from "./host.js";
 
-import { builtInProvider } from "../embeddings/local.js";
+import { builtInProvider } from "../embeddings/local/provider.js";
 import { type ModelConfig, parseConfig, publicConfig, seal, settingsKey, unseal } from "../embeddings/settings.js";
 
 type ConfigStatus = "unconfigured" | "authorization-required" | "configured" | "unavailable";

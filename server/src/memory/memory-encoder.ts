@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { EmbeddingProvider } from "@ui-chat-mira/vector";
 import { CloudflareEmbeddingProvider, OpenAiCompatibleEmbeddingProvider } from "@ui-chat-mira/vector/cloud";
 import { getSqlite } from "@/db";
-import { builtInProvider } from "../embeddings/local";
+import { builtInProvider } from "../embeddings/local/provider";
 import { builtinConfig, type ModelConfig, parseConfig, publicConfig, seal, unseal } from "../embeddings/settings";
 import { discardVectors } from "./private-vectors";
 import { MemoryChangeError } from "./types";

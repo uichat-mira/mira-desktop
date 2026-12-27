@@ -4,8 +4,9 @@ import path from "node:path";
 // The server bundle is CommonJS. Keep the ESM inference worker together with
 // the one CPU WASM variant it needs; omit GPU, JSPI and browser distributions.
 export function stageEmbeddings(output) {
-  const base = import.meta.dirname;
-  fs.cpSync(path.join(base, "embedding-runtime"), path.join(output, "embedding-runtime"), { recursive: true });
+  const base = path.resolve(import.meta.dirname, "..");
+  const runtime = path.join(base, "src", "embeddings", "local", "runtime");
+  fs.cpSync(runtime, path.join(output, "embedding-runtime"), { recursive: true });
   const modules = {
     "onnxruntime-web": ["dist/ort.wasm.bundle.min.mjs", "dist/ort-wasm-simd-threaded.mjs", "dist/ort-wasm-simd-threaded.wasm"],
     "@huggingface/tokenizers": ["dist/tokenizers.mjs", "LICENSE"],
