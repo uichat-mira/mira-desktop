@@ -153,6 +153,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
   const loadingThread = useRef<string | null>(null);
   const fade = useRef(false);
   const follow = useRef(true);
+  const tailTop = useRef<number | null>(null);
   const frame = useRef<number | null>(null);
   const [handled, setHandled] = useState<UChatMessageFocus>();
   const pending = !loading && focus?.threadId === activeThreadId &&
@@ -165,12 +166,16 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     frame.current = window.requestAnimationFrame(() => {
       frame.current = null;
       const viewport = viewportRef.current;
-      if (follow.current && viewport) viewport.scrollTop = viewport.scrollHeight;
+      if (follow.current && viewport) {
+        viewport.scrollTop = viewport.scrollHeight;
+        tailTop.current = viewport.scrollTop;
+      }
     });
   }, []);
   useImperativeHandle(ref, () => ({
     followTail() {
       follow.current = true;
+      tailTop.current = viewportRef.current?.scrollTop ?? null;
       if (activeThreadId) reading.current.delete(activeThreadId);
       scheduleTail();
     },
@@ -179,7 +184,13 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
   const onScroll = (event: UIEvent<HTMLElement>) => {
     if (loading) return;
     const viewport = event.currentTarget;
-    follow.current = !pending && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
+    // Chromium can anchor down while a new reply or its receipt grows
+    // faster than the viewport moves. A larger gap alone is not a scroll up.
+    const advancing = follow.current && tailTop.current !== null && viewport.scrollTop >= tailTop.current;
+    const gap = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    follow.current = !pending && (advancing || gap <= 48);
+    tailTop.current = follow.current ? viewport.scrollTop : null;
+    if (advancing && gap > 0) scheduleTail();
     if (!activeThreadId) return;
     if (follow.current) reading.current.delete(activeThreadId);
     else reading.current.set(activeThreadId, readingPosition(viewport));
@@ -202,6 +213,7 @@ export const UChatMessageList = forwardRef<UChatMessageListHandle, Props>(functi
     awayFromTop.current = false;
     if (loading) return;
     follow.current = !start.saved;
+    tailTop.current = null;
     if (!virtual && viewport) viewport.scrollTop = start.saved?.top ?? viewport.scrollHeight;
     if (loaded) fade.current = true;
     // Short histories use native scroll anchoring. Virtuoso reports height

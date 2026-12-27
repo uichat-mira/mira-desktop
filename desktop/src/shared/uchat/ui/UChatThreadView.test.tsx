@@ -346,6 +346,47 @@ test("welcome submission slides only the composer from its measured position", (
   }
 });
 
+test("late scroll events from following a reply do not hide its new receipt or pull a reader back", () => {
+  vi.useFakeTimers();
+  try {
+    const { container, rerender } = render(threadView("a"));
+    const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
+    let height = 1200, top = 0;
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => height },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, height - 400); } },
+    });
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 800);
+    // The receipt is measured after the previous frame scrolled to the old
+    // bottom, before the browser reports that programmatic scroll.
+    height += 100;
+    rerender(threadView("a"));
+    fireEvent.scroll(viewport);
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 900);
+
+    // Chromium can anchor down by 50px when the next turn adds 148px,
+    // dispatching scroll before the first scheduled tail frame.
+    height += 148;
+    rerender(threadView("a"));
+    viewport.scrollTop = 950;
+    fireEvent.scroll(viewport);
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 1048);
+
+    viewport.scrollTop = 620;
+    fireEvent.scroll(viewport);
+    height += 100;
+    rerender(threadView("a"));
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 620);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("switching threads restores a reader and follows a growing tail independently", () => {
   const { container, rerender } = render(threadView("a"));
   const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
