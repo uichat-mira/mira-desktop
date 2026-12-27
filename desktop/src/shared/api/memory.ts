@@ -1,4 +1,6 @@
-import type { EmbeddingSettings } from "@ui-chat-mira/core";
+import type {
+  ConsolidationChange, ConsolidationSettings, ConsolidationTargets, ConsolidationView, EmbeddingSettings,
+} from "@ui-chat-mira/core";
 import { del, get, patch, post, put } from "@/shared/lib/request";
 
 export type MemoryCloudModel = EmbeddingSettings & {
@@ -10,6 +12,12 @@ export type MemoryEmbedding = Pick<EmbeddingSettings, "provider" | "model" | "di
 export const getMemoryEmbedding = () => get<MemoryEmbedding | null>("/memory/embedding");
 export const saveMemoryEmbedding = (config: MemoryCloudModel | { provider: "builtin" }) =>
   put<MemoryEmbedding>("/memory/embedding", config);
+
+export const getConsolidationSettings = () => get<ConsolidationView>("/memory/consolidation");
+export const previewConsolidationTargets = (model: ConsolidationSettings["model"]) =>
+  post<ConsolidationTargets>("/memory/consolidation/preview", { model });
+export const saveConsolidationSettings = (change: ConsolidationChange) =>
+  put<ConsolidationView>("/memory/consolidation", change);
 
 export type MemoryKind = "preference" | "fact" | "decision" | "constraint";
 

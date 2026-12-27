@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type Database from "better-sqlite3";
+import { changeConsolidation, readConsolidation, type ConsolidationState, type StoredSettings } from "./consolidation/storage.js";
 import { isMemoryKind } from "./file-memory.repository.js";
 import { effectiveMemories, projectMemory } from "./memory-selection.js";
 import { isValidContent } from "./memory-policy.js";
@@ -35,7 +36,7 @@ function accessState(db: Db): MemoryAccessState {
     .prepare<
       [],
       { enabled: number; autoRemember: number; access: string; learningEpoch?: string; barrier: string }
-    >("SELECT * FROM settings")
+    >("SELECT enabled, autoRemember, access, learningEpoch, barrier FROM settings")
     .get()!;
   return {
     enabled: Boolean(state.enabled),
@@ -357,13 +358,19 @@ export class VersionedMemoryRepository {
     });
   }
 
+  consolidationState(userId: number) {
+    return this.read(userId, readConsolidation);
+  }
+
+  updateConsolidation(userId: number, update: (current: ConsolidationState) => StoredSettings) {
+    this.write(userId, db => changeConsolidation(db, update));
+  }
+
   setAutoRemember(userId: number, enabled: boolean) {
     this.write(userId, db => {
       // Rotate only the learning grant. Changing this option must not
       // invalidate an explicit memory action awaiting the owner's decision.
-      if (!db.prepare("SELECT 1 FROM pragma_table_info('settings') WHERE name='learningEpoch'").get())
-        db.exec("ALTER TABLE settings ADD COLUMN learningEpoch TEXT");
-      db.prepare("UPDATE settings SET autoRemember=?, learningEpoch=? WHERE autoRemember<>?")
+      db.prepare("UPDATE settings SET autoRemember=?, learningEpoch=?, consolidation=json_remove(consolidation,'$.grant') WHERE autoRemember<>?")
         .run(Number(enabled), randomUUID(), Number(enabled));
     });
   }
@@ -371,7 +378,7 @@ export class VersionedMemoryRepository {
   setEnabled(userId: number, enabled: boolean) {
     this.write(userId, (db) =>
       db
-        .prepare("UPDATE settings SET enabled=?, access=? WHERE enabled<>?")
+        .prepare("UPDATE settings SET enabled=?, access=?, consolidation=json_remove(consolidation,'$.grant') WHERE enabled<>?")
         .run(Number(enabled), randomUUID(), Number(enabled)),
     );
   }

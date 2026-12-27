@@ -1,6 +1,9 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest, RouteGenericInterface } from "fastify";
 import { z } from "zod";
-import { requireAuth, verifyLocalBrowserProfileToken } from "@/db/auth.db.js";
+import { consolidationTargets } from "@/memory/consolidation/destinations.js";
+import { consolidationView, saveConsolidation } from "@/memory/consolidation/authority.js";
+import { parseConsolidationChange, parseConsolidationPreview } from "@/memory/consolidation/schema.js";
+import { requireAuth, verifyLocalBrowserProfileToken, verifyScheduleLogin } from "@/db/auth.db.js";
 import { memoryModelView, saveMemoryModel } from "@/memory/retrieval/model.js";
 import { errorResponse } from "@/utils/response.js";
 import { memoryAllowed } from "@/memory/memory-access.js";
@@ -133,6 +136,26 @@ const memoryRoute: FastifyPluginAsync = async (app) => {
       throw forbidden("Memory management requires the local owner");
     }
   });
+
+  function consolidationLogin(request: FastifyRequest) {
+    const authorization = request.headers.authorization;
+    const login = authorization?.startsWith("Bearer ") && verifyScheduleLogin(authorization.slice(7));
+    if (!login || login.owner !== request.authUser!.id)
+      throw forbidden("Memory consolidation requires the local owner");
+    return login;
+  }
+
+  app.get("/memory/consolidation", memoryHandler("Read consolidation settings", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return success(consolidationView(consolidationLogin(request)));
+  }));
+  app.post("/memory/consolidation/preview", memoryHandler("Preview consolidation targets", async request => {
+    const { owner } = consolidationLogin(request);
+    return success(consolidationTargets(owner, parseConsolidationPreview(request.body)));
+  }));
+  app.put("/memory/consolidation", memoryHandler("Save consolidation settings", async request =>
+    success(await saveConsolidation(consolidationLogin(request), parseConsolidationChange(request.body))),
+  ));
 
   const requireOwnerLogin = async (request: FastifyRequest) => {
     const header = request.headers.authorization;

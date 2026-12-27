@@ -104,7 +104,7 @@ export function prepareMemoryMigration(root: string, userId: number) {
         }
         db.exec("DELETE FROM revisions; DELETE FROM processed; DELETE FROM legacy_import");
         db.prepare("INSERT INTO legacy_import VALUES (?)").run(snapshot.fingerprint);
-        db.prepare("UPDATE settings SET enabled=?, autoRemember=0, access=?, barrier=?").run(
+        db.prepare("UPDATE settings SET enabled=?, autoRemember=0, access=?, barrier=?, consolidation=NULL").run(
           Number(snapshot.enabled),
           randomUUID(),
           randomUUID(),

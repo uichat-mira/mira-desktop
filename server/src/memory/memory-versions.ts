@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { memoryPaths } from "./memory-layout.js";
+import { MEMORY_SCHEMA_VERSION, memoryPaths } from "./memory-layout.js";
 import type { ConversationMemorySource, MemoryRecord } from "./types.js";
 
 type Db = Database.Database;
@@ -45,17 +45,26 @@ export function withMemoryDatabase<T>(
   if (create) mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new Database(file, { fileMustExist: !create });
   try {
-    if (db.pragma("user_version", { simple: true }) === 0 && create) {
+    const version = () => db.pragma("user_version", { simple: true });
+    const ownsStore = () => db.prepare("SELECT 1 FROM settings WHERE owner=?").get(userId);
+    const initial = version();
+    if ((initial === 0 && create) || initial === 2) {
       db.transaction(() => {
-        if (db.pragma("user_version", { simple: true }) !== 0) return;
-        db.exec(schema);
-        db.prepare("INSERT INTO settings(owner) VALUES (?)").run(userId);
+        if (version() === 0 && create) {
+          db.exec(schema);
+          db.prepare("INSERT INTO settings(owner) VALUES (?)").run(userId);
+        }
+        // V2 originally added learningEpoch only on the first toggle.
+        // A killed migration must leave either the complete old or new layout.
+        if (version() === 2 && ownsStore()) {
+          if (!db.prepare("SELECT 1 FROM pragma_table_info('settings') WHERE name='learningEpoch'").get())
+            db.exec("ALTER TABLE settings ADD COLUMN learningEpoch TEXT");
+          db.exec(`ALTER TABLE settings ADD COLUMN consolidation TEXT;
+                   PRAGMA user_version = ${MEMORY_SCHEMA_VERSION}`);
+        }
       }).immediate();
     }
-    if (
-      db.pragma("user_version", { simple: true }) !== 2 ||
-      !db.prepare("SELECT 1 FROM settings WHERE owner=?").get(userId)
-    ) {
+    if (version() !== MEMORY_SCHEMA_VERSION || !ownsStore()) {
       throw new Error("Memory store version or owner mismatch");
     }
     return run(db);

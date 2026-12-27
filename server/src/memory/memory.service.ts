@@ -1,3 +1,4 @@
+import type { ConsolidationState, StoredSettings } from "./consolidation/storage.js";
 import { FileMemoryTurnLedger } from "./file-memory-turn-ledger.js";
 import type { ChannelAccess } from "@/integrations/pi-channel/bindings";
 import { memoryAllowed, privateMemoryScope, type MemoryScope, type MemoryAudience } from "./memory-access.js";
@@ -190,6 +191,16 @@ export class MemoryService {
     const record = this.versioned(userId).snapshot(userId).records.find(r => r.id === target.id);
     if (!record || record.version !== target.expectedVersion) throw new MemoryChangeError("missing");
     return record;
+  }
+
+  consolidationState(userId: number) {
+    return this.versioned(userId).consolidationState(userId);
+  }
+
+  updateConsolidation(userId: number, update: (current: ConsolidationState) => StoredSettings) {
+    return this.runCommitSerialized(userId, async () =>
+      this.versioned(userId).updateConsolidation(userId, update),
+    );
   }
 
   setAutoRemember(userId: number, enabled: boolean) {

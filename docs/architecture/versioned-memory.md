@@ -29,6 +29,33 @@
 - 学习许可将开关代次、本人消息 ID、原文修订指纹和获准原文区间绑定为摘要，沿用原 Pi 任务。恢复时缺少绑定的旧许可失效。模型发送前和串行提交时核对受众、开关代次、原消息、成功终态、处理账本和现有版本。总开关或学习开关切换会撤销旧授权。更正、忘记和撤销也会令在途候选作废。已处理来源不再写入，自动学习不会替换旧记录。相似主题按词项保守排除，不能保证识别所有同义改写。
 - 结果与手动偏好共用阅读页。原话定位继续遵循线程访问权限。桌面原消息被删除、改写或来自不可打开的渠道时，不提供失效的跳转。
 
+## 跨对话整理的许可与批次
+
+本轮提供配置与鉴权接口，不开启后台整理，不扫描旧消息，不调用模型。桌面页面与调度另行接入。维护执行入口见[独立维护会话与中断实测](../../scripts/memory-smoke/phase2/maintenance/README.md)。
+
+新装和升级默认关闭整理。保留 V2 目录，打开时由 `withMemoryDatabase` 在同一写事务内把 SQLite 的 `user_version` 从 2 升到 3，补齐可选的 `learningEpoch` 列并增加整理设置。原总开关、单句选择、版本与操作回执不变。V1 须先明确升级，读写整理设置返回 409。关闭整理只撤销整理许可。关闭自动学习或记忆总开关会撤销整理许可，重新打开也不自动恢复。总开关关闭时仍能手工维护。
+
+### 本人设置
+
+客户端使用共享类型 `ConsolidationView`、`ConsolidationTargets` 和 `ConsolidationChange`。登录凭证决定账号和本机身份。接口拒绝客户端指定账号、原文、消息列表或凭据。
+
+1. 读取当前设置和 `revision`。默认 `model=null` 跟随账号主模型，忽略线程临时模型。独立选择传 `{ providerId, modelId }`，不会改动主模型或辅助模型。
+2. 选择模型时预览生成和记忆向量目的地。向用户展示本机桌面新增的本人原话、可比对的现行记忆和接收方。预览不授予许可，不返回密钥。
+3. 启用时总开关和自动学习均须开启，并核对 Electron 当前登录。提交 `enabled=true`、读到的 `revision`、`model`、`frequency` 和 `consent`。其中 `newDesktopMessages`、`currentMemories` 都必须为 true，`generationRevision` 取生成目的地的 revision。仅使用云端记忆向量时，必须另传匹配的 `cloudEmbeddingRevision`。知屿许可和前台检索授权都不能代替这项许可。
+4. 撤权只提交 `enabled=false` 和当前 `revision`。并发修改或目的地不匹配返回 409，重新读取后由本人决定，不能自动重放旧许可。
+
+频率对象的 `mode` 可选 `idle`（默认，有新增且空闲）、`after-turn`（每次聊完）、`interval`（另传正整数分钟 `minutes`）、`daily`（另传本机当地 24 小时时刻 `time`，格式 HH:mm）、`manual`（仅手动）。不预置金额、次数或每日上限。
+
+### 宿主校验
+
+`enabled` 表示已保存许可。状态依次区分总开关关闭、自动学习关闭、未授权、生成或向量目的地不可用、需要重新授权和 `ready`。只有 `ready` 表示配置符合要求。运行仍须验证活跃登录，不向通用定时任务开放记忆。
+
+- 许可代次 `epoch` 界定可采纳的来源。仅调整频率保留代次，但设置版本改变，旧批次失效。
+- 生成与向量分别绑定目的地。应用库中的记忆专用标记跟踪主模型切换、独立模型移除和内置向量切换，结合凭据封装的随机标识识别撤销后恢复的配置。改变目的地后暂停，切回原选择也需要重新确认。
+- 宿主在准入、恢复、发送和提交前用原始批次凭证重新核验登录、许可、设置、开关和事实版本。新增事实、更正、忘记或撤销会使旧比较失效。Pi 票据只用于定位工作，不能授予权限。
+
+在根目录执行 `pnpm --dir server exec vitest run src/memory/consolidation/` 可复核隔离库的升级中断、开关组合、目的地变更，以及休眠中撤权再授权后旧 Pi 任务的取消。用例只使用合成数据，拒绝外部模型请求。
+
 ## 服务端接口
 
 沿用已有认证和响应包装。桌面端通过 `desktop/src/shared/api/memory.ts` 访问。所有事实变更命令都带 `operationId`，由发起端为每个意图生成，原样重试必须复用。标识符为 1 至 128 个非空白字符，版本为正整数。正文去除两端空白后长 4 至 500 个字符，类别沿用 preference、fact、decision、constraint。
@@ -36,6 +63,9 @@
 | 入口 | 请求 | 数据 |
 | --- | --- | --- |
 | GET /memory | 无 | 已生效的记录和开关，V2 带 version、autoRemember，未知来源标明 unknown |
+| GET /memory/consolidation | 本机登录 | 整理设置、许可状态、目的地和版本 |
+| POST /memory/consolidation/preview | model | 本人所选生成模型与记忆向量目的地预览 |
+| PUT /memory/consolidation | ConsolidationChange | 保存选择或撤权，返回更新后的视图 |
 | GET /memory/embedding | 本机登录 | 当前模型与授权状态，不返回密钥。无法解密时返回 null |
 | PUT /memory/embedding | 本机传 provider=builtin。云端传 provider、endpoint、model、dimensions、credential 和 allowCloudTextEgress=true | 保存本人记忆检索选择，旧查找结果失效 |
 | POST /memory/source | id、expectedVersion | 经校验的会话和原消息定位信息 |
