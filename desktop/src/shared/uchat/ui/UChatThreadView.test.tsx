@@ -1043,6 +1043,30 @@ test("Durable workspace links use the resource slot; external links and literal 
   assert.equal(screen.queryByRole("button",{name:"literal"}),null);
 });
 
+test("web links use the host slot alongside workspace references in durable Markdown", async () => {
+  const handle = vi.fn();
+  render(<UChatThreadView
+    activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({parts:[
+      {type:"data",name:"durable-binding",value:{runId:"run-1"}},
+      {type:"text",id:"native:1",text:"[Report](#mira-workspace/report.svg) [Docs](https://example.org/doc?q=1#title)"},
+    ]})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}}
+    placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={value=>value}
+    slots={{
+      WorkspaceReferenceLink:({href,children})=><span data-reference={href}>{children}</span>,
+      WebLink:({href,threadId,children})=><button onClick={()=>handle(threadId,href)}>{children}</button>,
+    }}
+  />);
+  fireEvent.click(await screen.findByRole("button",{name:"Docs"}));
+  expect(handle).toHaveBeenCalledWith("thread-1","https://example.org/doc?q=1#title");
+  expect(screen.getByText("Report")).toHaveAttribute("data-reference","#mira-workspace/report.svg");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("SMOKE-01 hides only the active assistant actions until settlement, including restored approval", () => {
   const Extension = ({ message, placement }: UChatMessageExtensionProps) =>
     placement === "actions" ? <span data-testid={`actions-${message.id}`}>media actions</span> : null;

@@ -151,7 +151,9 @@ function MessagePartContent({
   resolveAttachmentSource,
   onPreviewImage,
   onLoadMedia,
-  workspaceReference,
+  message,
+  WebLink,
+  ReferenceLink,
 }: {
   t: TFunction;
   part: ChatMessagePart;
@@ -160,18 +162,31 @@ function MessagePartContent({
   resolveAttachmentSource: (value: string) => string;
   onPreviewImage: (value: ImagePreviewState) => void;
   onLoadMedia?: () => void;
-  workspaceReference?: { message: ChatMessage; Link: NonNullable<UChatThreadSlots["WorkspaceReferenceLink"]> };
+  message: ChatMessage;
+  ReferenceLink?: UChatThreadSlots["WorkspaceReferenceLink"];
+  WebLink?: UChatThreadSlots["WebLink"];
 }) {
-  const ReferenceLink = workspaceReference?.Link;
-  const referenceMessageId = workspaceReference?.message.id;
-  const referenceThreadId = workspaceReference?.message.threadId;
-  const referenceMarkdown = useMemo(() => ReferenceLink && referenceMessageId && referenceThreadId ? {
-    rehypePlugins: workspaceReferenceRehypePlugins,
-    components: {
-      [WORKSPACE_REFERENCE_TAG]: (props: Record<string, unknown>) =>
-        <ReferenceLink message={{id:referenceMessageId,threadId:referenceThreadId}} href={String(props.href ?? "")}>{props.children as React.ReactNode}</ReferenceLink>,
-    },
-  } : {}, [ReferenceLink, referenceMessageId, referenceThreadId]);
+  const { id, threadId } = message;
+  const referenceMarkdown = useMemo(() => {
+    if (!ReferenceLink && !WebLink) return {};
+    return {
+      ...(ReferenceLink && { rehypePlugins: workspaceReferenceRehypePlugins }),
+      components: {
+        ...(ReferenceLink && {
+          [WORKSPACE_REFERENCE_TAG]: (props: Record<string, unknown>) => (
+            <ReferenceLink message={{ id, threadId }} href={String(props.href ?? "")}>
+              {props.children as React.ReactNode}
+            </ReferenceLink>
+          ),
+        }),
+        ...(WebLink && {
+          a: ({ href, children }: React.ComponentProps<"a">) => (
+            <WebLink key={href} threadId={threadId} href={href ?? ""}>{children}</WebLink>
+          ),
+        }),
+      },
+    };
+  }, [ReferenceLink, WebLink, id, threadId]);
   if (part.type === "text") {
     if (preferMarkdownForText) {
       return (
@@ -356,7 +371,7 @@ function UChatMessageRow({
           isStreamingText={message.status === "streaming" && isActiveRunMessage && segment.part.type === "text" && segment.part.id?.startsWith("partial:") === true}
           resolveAttachmentSource={resolveAttachmentSource}
           onPreviewImage={onPreviewImage} onLoadMedia={onRequestScrollToBottom}
-          workspaceReference={slots?.WorkspaceReferenceLink ? { message, Link: slots.WorkspaceReferenceLink } : undefined} /></div>
+          message={message} WebLink={slots?.WebLink} ReferenceLink={slots?.WorkspaceReferenceLink} /></div>
   );
   useLayoutEffect(() => {
     if (turnProcess && revealProcess) setProcessOpen(true);
@@ -405,6 +420,8 @@ function UChatMessageRow({
           <UChatUserBubbleShell>
             {textAndMediaParts.map((part, index) => (
               <MessagePartContent
+                message={message}
+                WebLink={slots?.WebLink}
                 t={t}
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}
@@ -534,6 +551,8 @@ function UChatMessageRow({
               </>
             ) : assistantContentParts.map((part, index) => (
               <MessagePartContent
+                message={message}
+                WebLink={slots?.WebLink}
                 t={t}
                 key={`${presentationKey}-${part.type}-${index}`}
                 part={part}

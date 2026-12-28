@@ -59,11 +59,13 @@ import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/tr
 import { messageBinding, sameBinding } from "@/features/trajectory/identity";
 import { ChatMemoryActions, TemporaryChatBar, TemporaryWelcome } from "./TemporaryChatBar";
 import { MemorySourceNavigation } from "./MemoryChatOutput";
+import { ChatWebLink } from "./ChatWebLink";
 import { WorkspaceReferenceLink } from "./WorkspaceReferenceLink";
 
 const desktopChatThreadSlots = {
   assistantIdentity,
   WorkspaceReferenceLink,
+  WebLink: ChatWebLink,
   DurableActivityAction: TrajectoryActivityAction,
   ComposerTools: ({ inputRef, disabled, threadId }) => <>
     <AgentExecutionComposerControl />
