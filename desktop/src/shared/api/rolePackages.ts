@@ -1,4 +1,15 @@
-import { post } from "../lib/request";
+import { get, post } from "../lib/request";
+
+export interface BuiltinPersona {
+  packageId: string;
+  name: string;
+  identity: string;
+  archiveBase64: string;
+}
+
+export function listBuiltinPersonas() {
+  return get<BuiltinPersona[]>("/roles/packages/builtins");
+}
 
 export type PackageTarget =
   | { kind: "install" }
@@ -74,8 +85,16 @@ export function exportRolePackage(id: string, revisionId: string, metadata: {
   );
 }
 
+function decodeArchive(archiveBase64: string) {
+  return Uint8Array.from(atob(archiveBase64), char => char.charCodeAt(0));
+}
+
+export function builtinPersonaFile(item: BuiltinPersona) {
+  return new File([decodeArchive(item.archiveBase64)], item.packageId + ".mira-persona", { type: "application/zip" });
+}
+
 export function saveRolePackage({ archiveBase64, package: { manifest } }: PersonaArchive) {
-  const bytes = Uint8Array.from(atob(archiveBase64), char => char.charCodeAt(0));
+  const bytes = decodeArchive(archiveBase64);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
   link.download = `${manifest.packageId}-${manifest.version}.mira-persona`;

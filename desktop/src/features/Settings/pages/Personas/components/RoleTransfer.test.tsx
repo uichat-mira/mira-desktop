@@ -44,11 +44,11 @@ function choose(name = "test.mira-persona") {
 
 beforeAll(async () => { await i18n.changeLanguage("en-US"); });
 afterAll(async () => { await i18n.changeLanguage("zh-CN"); });
-beforeEach(() => { vi.resetAllMocks(); });
+beforeEach(() => { vi.resetAllMocks(); vi.mocked(get).mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 test("previews external settings and tests only the imported prompt, without local preferences or enabling it", async () => {
-  vi.mocked(get).mockResolvedValue({ modelId: "test-model", effort: "low" });
+  vi.mocked(get).mockResolvedValueOnce([]).mockResolvedValue({ modelId: "test-model", effort: "low" });
   vi.mocked(post).mockResolvedValueOnce(preview).mockResolvedValueOnce({
     text: "Model response", usage: { totalTokens: 40 }, modelId: "test-model", effort: "low",
   });
@@ -181,4 +181,18 @@ test("an occupied target cannot consume an archive and archive deletion needs co
   click("Confirm");
   await waitFor(() => expect(del).toHaveBeenCalledWith("/roles/retained-preferences/saved"));
   expect(post).not.toHaveBeenCalled();
+});
+
+test("reviews a bundled persona through the file flow and can go back without installing", async () => {
+  const archiveBase64 = btoa("local package");
+  vi.mocked(get).mockResolvedValueOnce([{ name: "未央", identity: "夜雨", packageId: "test.weiyang", archiveBase64 }]);
+  vi.mocked(post).mockResolvedValueOnce(preview);
+  show("import", { role: null, history: null });
+  fireEvent.click(await screen.findByText("未央"));
+  await screen.findByText("New instructions");
+  expect(post).toHaveBeenCalledWith("/roles/packages/preview", { archiveBase64, target: { kind: "install" } });
+  click("Back to built-ins");
+  expect(screen.getByText("夜雨")).toBeTruthy();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
 });

@@ -318,3 +318,24 @@ it("rolls back the revision, asset and confirmation together on a failed update"
   db.exec("DROP TRIGGER fail_asset");
   expect((await send(confirmUrl, confirmation)).generation).toBe(2);
 });
+
+it("offers six distinct packages for review and installs only the confirmed identity", async () => {
+  const before = roleService.listRoles({ userId: owner });
+  const items = await send("/roles/packages/builtins");
+  expect(items.map((item: { name: string }) => item.name)).toEqual([
+    "希尔薇", "慕思", "沈清岚", "苏格拉底", "星期日", "未央",
+  ]);
+  expect(new Set(items.map((item: { packageId: string }) => item.packageId)).size).toBe(6);
+  for (const item of items) {
+    const { data } = await preview(item.archiveBase64);
+    expect(data.package.manifest).toMatchObject({ name: item.name, packageId: item.packageId });
+    expect(data.package.identity).toBe(item.identity);
+    expect(data.package.examples[0].text).toBeTruthy();
+  }
+  expect(roleService.listRoles({ userId: owner })).toEqual(before);
+  const { data, confirmation } = await preview(items[0].archiveBase64);
+  expect(data.package.soul).toContain("知薇");
+  expect(data.package.soul).toContain("小薇");
+  const { personaId } = await send(confirmUrl, confirmation);
+  expect(roleService.listRoles({ userId: owner })).toContainEqual(expect.objectContaining({ id: personaId, name: "希尔薇" }));
+});

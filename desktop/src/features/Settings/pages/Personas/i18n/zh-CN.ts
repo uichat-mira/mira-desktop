@@ -13,7 +13,7 @@ const roleTranslations = {
   },
   actions: {
     new: "新建人格",
-    import: "导入人格",
+    import: "内置与导入",
     preview: "试聊",
     guide: "字段说明",
     editContent: "编辑内容",

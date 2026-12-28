@@ -1,5 +1,6 @@
 export const transferZh = {
-  importTitle: "导入人格", exportTitle: "导出人格包", manage: "管理人格",
+  builtins: "内置人格", browse: "返回内置人格", unavailable: "内置人格读取失败，仍可从文件导入。",
+  importTitle: "内置与导入", exportTitle: "导出人格包", manage: "管理人格",
   close: "关闭", cancel: "取消", confirm: "确认", working: "处理中…", reload: "重新读取",
   chooseFile: "选择文件", personaName: "人格名称", trial: "试聊", saveDraft: "保存草稿",
   new: "独立安装", update: "更新「{{name}}」", confirmUpdate: "确认更新", install: "安装并启用",
@@ -34,7 +35,8 @@ export const transferZh = {
 };
 
 export const transferEn: typeof transferZh = {
-  importTitle: "Import persona", exportTitle: "Export persona", manage: "Manage persona",
+  builtins: "Built-in personas", browse: "Back to built-ins", unavailable: "Could not load built-ins. You can still import a file.",
+  importTitle: "Built-ins & import", exportTitle: "Export persona", manage: "Manage persona",
   close: "Close", cancel: "Cancel", confirm: "Confirm", working: "Working…", reload: "Reload",
   chooseFile: "Choose file", personaName: "Persona name", trial: "Try chat", saveDraft: "Save draft",
   new: "Install separately", update: "Update “{{name}}”", confirmUpdate: "Confirm update", install: "Install and enable",

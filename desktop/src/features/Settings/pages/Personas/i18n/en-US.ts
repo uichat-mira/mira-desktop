@@ -13,7 +13,7 @@ const roleTranslations = {
   },
   actions: {
     new: "New persona",
-    import: "Import persona",
+    import: "Built-ins & import",
     preview: "Try chat",
     guide: "Field Guide",
     editContent: "Edit Content",

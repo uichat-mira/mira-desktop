@@ -49,3 +49,7 @@ v1 要求普通 ZIP 本地头和中央目录路径与长度一致，禁止加密
 ## 复验
 
 在仓库根目录运行 `pnpm --dir server exec vitest run src/persona-package/`。可复用样本在 `package.test.ts` 中的 `minimal`、`sample` 与 `makeZip`。测试使用合成数据和独立的 `.test-artifact/persona-785-*` 目录，检查合法往返、损坏输入、资源上限、动图和私人字段，并在重新打开文件后比对摘要。
+
+## 桌面内置人格
+
+「人格 → 内置与导入」通过本机 `GET /roles/packages/builtins` 读取随应用分发的中文设定。响应为数组，每项含 `packageId`、`name`、`identity` 和 `archiveBase64`。来源为 `server/src/persona-package/builtins.ts`，使用同一 v1 导出器生成包。选择后沿用文件预览、隔离试聊和确认安装。浏览不写入本机角色，不切换默认人格或既有对话。希尔薇、知薇和小薇共用一份设定。更新内容时同步提升对应包版本。
