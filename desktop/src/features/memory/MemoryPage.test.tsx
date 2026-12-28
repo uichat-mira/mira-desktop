@@ -173,7 +173,7 @@ it("does not submit an outdated version or erase text after another thread edits
   await userEvent.type(screen.getByRole("textbox"), "加冰");
   api.getMemoryOverview.mockResolvedValue(value([{ ...note, version: 2, content: "改喝绿茶" }]));
   fireEvent.focus(window);
-  await screen.findByText("改喝绿茶");
+  await screen.findByRole("button", { name: /改喝绿茶/ });
   expect(screen.getByRole("textbox")).toHaveValue(note.content + "加冰");
   expect(screen.getByText("保存")).toBeDisabled();
   expect(api.changeMemory).not.toHaveBeenCalled();
@@ -203,17 +203,40 @@ it("searches the current reading page without writing and keeps dated project co
   });
   render(<MemoryReader onSettings={settings} onChat={chat} onSource={vi.fn()} />);
   const item = await screen.findByText("发布前必须签名");
-  expect(item.closest("section")).toHaveTextContent("我们共同经历的事");
+  await userEvent.click(screen.getByRole("button", { name: "共同经历" }));
+  expect(screen.queryByText(note.content)).toBeNull();
+  expect(item).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "全部" }));
   expect(item.closest("button")?.querySelector("time")).toBeTruthy();
   await userEvent.type(screen.getByRole("searchbox"), "签名");
   expect(screen.queryByText(note.content)).toBeNull();
   await userEvent.click(screen.getByLabelText("清空搜索"));
   expect(screen.getByText(note.content)).toBeInTheDocument();
-  await userEvent.click(screen.getByText("我的偏好"));
+  await userEvent.click(screen.getByRole("button", { name: "关于你" }));
   expect(screen.queryByText("发布前必须签名")).toBeNull();
   await userEvent.click(screen.getByText("记忆设置"));
-  await userEvent.click(screen.getByText("回到对话"));
+  await userEvent.click(screen.getByRole("button", { name: "回到对话" }));
   expect(settings).toHaveBeenCalledOnce();
   expect(chat).toHaveBeenCalledOnce();
   expect(api.changeMemory).not.toHaveBeenCalled();
+});
+
+it("keeps unavailable-source feedback inside the narrow details drawer", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    api.getMemoryOverview.mockResolvedValue(value([{ ...note, origin: "conversation" }]));
+    api.getMemorySource.mockRejectedValue(new Error("missing"));
+    render(<MemoryReader onSettings={vi.fn()} onChat={vi.fn()} onSource={vi.fn()} />);
+    await userEvent.click(await screen.findByText(note.content));
+    await userEvent.click(screen.getByText("查看原话"));
+    const message = await screen.findByText("原话已不可用");
+    expect(message.closest("aside")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+    await waitFor(() => expect(screen.queryByText("查看原话")).toBeNull());
+    expect(api.changeMemory).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

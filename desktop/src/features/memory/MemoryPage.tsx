@@ -6,18 +6,17 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
-  BookOpen,
-  ChevronDown,
   Eraser,
   LockKeyhole,
   Pencil,
   Plus,
   Search,
   Settings2,
-  UserRound,
   X,
 } from "lucide-react";
-import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
+import AppPageLayout from "@/app/Layouts/AppPageLayout";
+import MemorySettingsSection from "@/features/Settings/pages/Personalization/MemorySettingsSection";
+import { MemoryWorkbench, inGroup, type MemoryGroup } from "./MemoryWorkbench";
 import { useChatRuntime, useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { revealChatMessage } from "@/features/chat/core/message-focus";
 import { ModalShell } from "@/shared/ui/Modal";
@@ -36,14 +35,41 @@ import {
 
 export default function MemoryPage() {
   const chat = useChatRuntime();
+  const [settings, setSettings] = useState(false);
+  const { i18n } = useTranslation();
+  const en = i18n.language?.startsWith("en");
   const navigate = useNavigate();
   const temporary = useChatRuntimeSelector((state) =>
     state.threads.some((thread) => thread.id === state.activeThreadId && thread.metadata?.temporary),
   );
   if (temporary) return <Navigate to="/chat" replace />;
+  if (settings)
+    return (
+      <main className="min-h-0 flex-1 bg-surface-primary text-text-primary">
+        <AppPageLayout
+          windowChrome
+          contentWidth="full"
+          contentMode="flow"
+          contentClassName="pt-6"
+          title={en ? "Memory settings" : "记忆设置"}
+          leading={
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setSettings(false)}
+              aria-label={en ? "Back to memory" : "返回记忆"}
+            >
+              <ArrowLeft size={16} />
+            </Button>
+          }
+        >
+          <MemorySettingsSection />
+        </AppPageLayout>
+      </main>
+    );
   return (
     <MemoryReader
-      onSettings={() => void navigate("/settings/personalization")}
+      onSettings={() => setSettings(true)}
       onChat={() => void navigate("/chat")}
       onSource={async (threadId, messageId, signal, verify) => {
         const initial = chat.getState().activeThreadId;
@@ -90,6 +116,7 @@ export function MemoryReader({
   const [data, setData] = useState<MemoryOverview>();
   const [search, setInput] = useState("");
   const [source, setSource] = useState<{ id: string; version: number; title?: string }>();
+  const [group, setGroup] = useState<MemoryGroup>("all");
   const [expanded, setExpanded] = useState<string>();
   const [edit, setEdit] = useState<Edit>();
   const [preview, setPreview] = useState<Preview>();
@@ -99,6 +126,7 @@ export function MemoryReader({
   const answer = useMemoryAnswer(loadError ? undefined : data, onSource, !!en);
   const setSearch = (value: string) => {
     answer.reset();
+    setExpanded(undefined);
     setInput(value);
   };
   const [busy, setBusy] = useState(false);
@@ -193,11 +221,23 @@ export function MemoryReader({
       );
       setEdit(undefined);
       setSearch("");
+      setGroup("all");
       setExpanded(receipt.id);
       setUndo({ receipt, operationId: crypto.randomUUID() });
     });
   const stale = edit?.record && !current(edit.record);
-  const selected = records.find((r) => r.id === expanded);
+  const query = data?.enabled ? search.trim().toLowerCase() : "";
+  const preference = say("偏好", "Preferences");
+  const matches =
+    query && !answer.answered
+      ? records.filter(
+          (r) =>
+            r.content.toLowerCase().includes(query) ||
+            (r.kind === "preference" && preference.toLowerCase().includes(query)),
+        )
+      : records;
+  const visible = matches.filter((record) => inGroup(record, group));
+  const selected = visible.find((r) => r.id === expanded);
   const conversation = selected?.origin === "conversation" && !legacy ? selected : undefined;
   const id = conversation?.id,
     version = conversation?.version;
@@ -237,77 +277,127 @@ export function MemoryReader({
       }
       setError(say("原话已不可用", "Original message unavailable"));
     });
-  const query = data?.enabled ? search.trim().toLowerCase() : "";
-  const preference = say("偏好", "Preferences");
-  const visible = query && !answer.answered
-    ? records.filter(
-        (r) =>
-          r.content.toLowerCase().includes(query) ||
-          (r.kind === "preference" && preference.toLowerCase().includes(query)),
-      )
-    : records;
-  const book = useRef<HTMLDivElement>(null);
-  const showMatches = () => book.current?.scrollIntoView?.({ block: "nearest" });
-  const action =
-    "inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] hover:bg-text-primary/5 disabled:opacity-50";
-  const secondary =
-    "inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs text-text-secondary hover:bg-text-primary/5";
+  const groups = [
+    ["all", say("全部", "All")],
+    ["about", say("关于你", "About you")],
+    ["shared", say("共同经历", "Shared experiences")],
+  ] as const;
   const errorMessage = error && (
     <p role="alert" className="my-3 text-sm text-danger-text">
       {error}
     </p>
   );
-  return (
-    <main className="h-full min-h-0 flex-1 overflow-auto bg-surface-primary text-text-primary">
-      <WindowChromeRegion className="w-full" />
-      <div className="flex items-center justify-between px-4 py-3.5 sm:px-7 sm:py-[17px]">
-        <span className="font-serif text-[21px] font-semibold leading-none tracking-tight">Mira</span>
-        <button type="button" className={secondary} onClick={onChat}>
-          <ArrowLeft size={14} />
-          {say("回到对话", "Back to chat")}
-        </button>
-      </div>
-      <div className="w-full px-4 pb-10 pt-[13px] sm:px-7 min-[761px]:pt-[clamp(13px,3.3vh,39px)]">
-        <header className="flex items-center justify-between gap-3">
-          <h1 className="font-serif text-[28px] font-semibold leading-[1.4] tracking-[1px] min-[761px]:text-[32px]">
-            {say("记忆", "Memory")}
-          </h1>
+  const feedback =
+    !edit &&
+    !preview &&
+    (errorMessage ||
+      (undo && (
+        <div
+          role="status"
+          className="mx-auto mt-4 flex w-fit items-center gap-4 rounded-xl bg-text-primary px-4 py-2 text-sm text-surface-primary shadow-md"
+        >
+          {undo.receipt.action === "forget"
+            ? say("已忘记", "Forgotten")
+            : undo.receipt.action === "replace"
+              ? say("已修改", "Updated")
+              : say("已记住", "Remembered")}
           <button
-            type="button"
-            className="inline-flex items-center gap-2 rounded-[9px] border border-text-tertiary/30 px-3 py-[7px] text-xs hover:bg-surface-soft disabled:opacity-50 min-[761px]:text-sm"
-            disabled={!data || legacy || busy || !!edit || !!preview}
-            onClick={() => begin()}
+            className="rounded px-1.5 py-1 font-medium underline underline-offset-4"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await changeMemory({
+                  operationId: undo.operationId,
+                  action: "undo",
+                  receiptId: undo.receipt.receiptId,
+                });
+                setUndo(undefined);
+                setExpanded(undefined);
+              })
+            }
           >
-            <Plus size={15} />
-            {say("记一件事", "Add a memory")}
+            {say("撤销", "Undo")}
           </button>
-        </header>
-        {legacy && (
-          <div className="mt-4 space-y-3 text-sm">
-            <p>
-              {say(
-                "升级后可修改和撤销。原档将保留，自动记住偏好默认关闭。",
-                "Upgrade to edit and undo changes. The original files are kept and automatic learning stays off.",
-              )}
-            </p>
+        </div>
+      )));
+  return (
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-primary text-text-primary">
+      <AppPageLayout
+        windowChrome
+        title={say("记忆", "Memory")}
+        contentWidth="full"
+        scrollBody={false}
+        contentClassName="pt-4 sm:pt-6"
+        leading={
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={onChat}
+            aria-label={say("回到对话", "Back to chat")}
+          >
+            <ArrowLeft size={16} />
+          </Button>
+        }
+        titleMeta={
+          <span className="hidden items-center gap-1 text-xs text-text-tertiary sm:flex">
+            <LockKeyhole size={13} />
+            {say("仅本人可见", "Only visible to you")}
+          </span>
+        }
+        slot={
+          <div className="flex items-center gap-1">
             <Button
+              size="sm"
+              variant="ghost"
               disabled={busy}
-              onClick={() => void run(async () => setData(await upgradeMemory()))}
+              onClick={onSettings}
+              aria-label={say("记忆设置", "Memory settings")}
             >
-              {say("升级记忆", "Upgrade memories")}
+              <Settings2 size={15} />
+              <span className="hidden sm:inline">{say("记忆设置", "Memory settings")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!data || legacy || busy}
+              onClick={() => begin()}
+            >
+              <Plus size={15} />
+              {say("记一件事", "Add a memory")}
             </Button>
           </div>
-        )}
-        {data &&
-          (data.enabled ? (
-            <>
+        }
+      >
+        {data && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1">
+              {groups.map(([key, name]) => (
+                <Button
+                  key={key}
+                  size="xs"
+                  aria-pressed={group === key}
+                  variant={group === key ? "secondary" : "ghost"}
+                  onClick={() => {
+                    setGroup(key);
+                    setExpanded(undefined);
+                    answer.reset();
+                  }}
+                >
+                  {name}
+                </Button>
+              ))}
+            </div>
+            {data.enabled && (
               <form
                 role="search"
-                className="mt-[18px] flex items-center gap-2 rounded-[14px] border border-text-tertiary/35 bg-surface-elevated py-2 pl-3 pr-2.5 text-text-tertiary shadow-sm focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/10 min-[761px]:gap-3 min-[761px]:py-[9px] min-[761px]:pl-[17px]"
+                className="flex w-full items-center gap-2 rounded-ui-control border border-border bg-surface-elevated py-1 pl-3 pr-1 text-text-tertiary focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/10 md:w-[44%]"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (legacy || search === preference) showMatches();
-                  else void answer.submit(search);
+                  if (!legacy && query) {
+                    setGroup("all");
+                    setExpanded(undefined);
+                    void answer.submit(search);
+                  }
                 }}
               >
                 <Search aria-hidden size={19} />
@@ -316,11 +406,14 @@ export function MemoryReader({
                   maxLength={180}
                   autoComplete="off"
                   aria-label={say("搜索已有记忆", "Search memories")}
-                  placeholder={legacy ? say("搜索已有记忆", "Search memories") :
-                    say("想知道我还记得什么？", "What do you want to know about my memories?")}
+                  placeholder={
+                    legacy
+                      ? say("搜索已有记忆", "Search memories")
+                      : say("想知道我还记得什么？", "What do you want to know about my memories?")
+                  }
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="min-w-0 flex-1 bg-transparent py-1 text-[15px] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
+                  className="min-w-0 flex-1 bg-transparent py-1 text-sm text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
                 />
                 {search && (
                   <button
@@ -333,212 +426,109 @@ export function MemoryReader({
                 )}
                 <button
                   type="submit"
-                  disabled={!query || busy || answer.pending}
+                  disabled={legacy || !query || busy || answer.pending}
                   aria-label={say("查看搜索结果", "Show matches")}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-text-secondary text-surface-primary disabled:opacity-35"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-primary text-white disabled:opacity-35"
                 >
                   <ArrowUp size={17} />
                 </button>
               </form>
-              {answer.panel}
-              {!answer.panel && records.some((r) => r.kind === "preference") && (
-                <div className="mt-2.5 flex items-center gap-1 text-[12.5px] text-text-tertiary">
-                  {say("试着搜", "Try")}
-                  <button type="button" className={secondary} onClick={() => setSearch(preference)}>
-                    <ArrowUpRight size={13} />
-                    {say("我的偏好", "My preferences")}
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="mt-[18px] rounded-lg bg-surface-soft px-3.5 py-3 text-[13px] leading-6">
+            )}
+          </div>
+        )}
+        {legacy && (
+          <div className="mb-4 space-y-3 text-sm">
+            <p>
               {say(
-                "私人记忆已关闭。仍可查看、修改或忘记已有内容。",
-                "Memory is off. You can still view, edit and forget memories.",
+                "升级后可修改和撤销。原档将保留，自动记住偏好默认关闭。",
+                "Upgrade to edit and undo changes. The original files are kept and automatic learning stays off.",
               )}
-              <button className="text-primary" onClick={onSettings}>
-                {say("打开设置", "Open settings")}
-              </button>
             </p>
-          ))}
+            <Button disabled={busy} onClick={() => void run(async () => setData(await upgradeMemory()))}>
+              {say("升级记忆", "Upgrade memories")}
+            </Button>
+          </div>
+        )}
+        {answer.panel && <div className="max-h-[40%] shrink-0 overflow-auto">{answer.panel}</div>}
+        {data && !data.enabled && (
+          <p className="mb-4 rounded-lg bg-surface-soft px-3.5 py-3 text-[13px] leading-6">
+            {say(
+              "私人记忆已关闭。仍可查看、修改或忘记已有内容。",
+              "Memory is off. You can still view, edit and forget memories.",
+            )}
+            <button className="text-primary" onClick={onSettings}>
+              {say("打开设置", "Open settings")}
+            </button>
+          </p>
+        )}
         {loadError && (
           <button className="my-4 text-sm" onClick={() => void refresh()}>
             {say("读取失败，重试", "Could not load. Retry")}
           </button>
         )}
-        {!edit && !preview && errorMessage}
-        <div ref={book}>
-          {data && !answer.panel && !visible.length && (
-            <p className="pt-14 text-center text-sm text-text-tertiary">
-              {query
-                ? say("没有找到相关记忆。", "No matching memories.")
-                : say(
-                    "还没有记忆。写下一件想让我记住的事吧。",
-                    "No memories yet. Add something you’d like me to remember.",
-                  )}
-            </p>
-          )}
-          {[true, false].map((about) => {
-            const rows = visible.filter((r) => (r.kind === "preference") === about);
-            if (!rows.length) return null;
-            const Icon = about ? UserRound : BookOpen;
-            return (
-              <section
-                key={String(about)}
-                className="mt-[25px] min-[761px]:mt-[clamp(26px,4.4vh,42px)]"
-              >
-                <h2 className="mb-1.5 flex items-center gap-2.5 text-[17px] font-semibold tracking-[.2px] min-[761px]:text-lg">
-                  <Icon aria-hidden size={19} strokeWidth={1.7} className="text-primary" />
-                  {about
-                    ? say("关于你", "About you")
-                    : say("我们共同经历的事", "Things we’ve shared")}
-                </h2>
-                {rows.map((record) => {
-                  const open = record.id === expanded;
-                  return (
-                    <article
-                      key={record.id}
-                      className={
-                        open
-                          ? "rounded-[9px] bg-surface-soft"
-                          : "border-b border-border/75 last:border-0"
-                      }
-                    >
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        className={[
-                          "flex w-full items-baseline gap-[9px] rounded-lg py-3 pl-1 pr-2 text-left text-sm leading-[1.7] hover:bg-text-primary/[0.03] min-[761px]:gap-[13px] min-[761px]:py-3.5 min-[761px]:text-[15px]",
-                          open ? "!pb-1.5" : "",
-                          open && !about ? "!pl-3" : "",
-                        ].join(" ")}
-                        disabled={busy || !!edit || !!preview}
-                        onClick={(e) => {
-                          cancel();
-                          setExpanded(open ? undefined : record.id);
-                          const row = e.currentTarget.parentElement;
-                          requestAnimationFrame(() => row?.scrollIntoView?.({ block: "nearest" }));
-                        }}
-                      >
-                        {about ? (
-                          <span
-                            aria-hidden
-                            className="ml-1.5 h-[5px] w-[5px] shrink-0 -translate-y-[3px] rounded-full bg-primary/60"
-                          />
-                        ) : (
-                          <time
-                            dateTime={record.createdAt}
-                            className="w-[58px] shrink-0 text-xs tabular-nums text-text-tertiary min-[761px]:w-20 min-[761px]:text-[13px]"
-                          >
-                            {memoryDate(record.createdAt, !!en)}
-                          </time>
-                        )}
-                        <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">
-                          {record.content}
-                        </span>
-                        <ChevronDown
-                          aria-hidden
-                          size={16}
-                          className={
-                            "shrink-0 self-center text-text-tertiary " + (open ? "rotate-180" : "")
-                          }
-                        />
-                      </button>
-                      {open && (
-                        <div className="flex flex-wrap items-center gap-1 pb-[11px] pl-1 pr-3 pt-0.5 text-text-secondary min-[761px]:pl-[18px]">
-                          <span className="ml-2 min-w-0 basis-full truncate text-xs text-text-tertiary min-[761px]:ml-1 min-[761px]:flex-1">
-                            {record.origin === "manual"
-                              ? say("由你记下", "Added by you")
-                              : conversation
-                                ? label || say("来自对话", "From chat")
-                                : say("原话不可用", "Source unavailable")}
-                          </span>
-                          {conversation && (
-                            <button
-                              className={action}
-                              disabled={busy}
-                              onClick={() => void openSource(record)}
-                            >
-                              <ArrowUpRight size={14} />
-                              {say("查看原话", "View original")}
-                            </button>
-                          )}
-                          {!legacy && (
-                            <>
-                              <button
-                                className={action}
-                                disabled={busy}
-                                onClick={() => begin(record)}
-                              >
-                                <Pencil size={14} />
-                                {say("修改", "Edit")}
-                              </button>
-                              <button
-                                className={action + " text-danger-text"}
-                                disabled={busy}
-                                onClick={() =>
-                                  void run(async () =>
-                                    setPreview({
-                                      record,
-                                      impact: await previewMemoryChange(target(record)),
-                                      operationId: crypto.randomUUID(),
-                                    }),
-                                  )
-                                }
-                              >
-                                <Eraser size={14} />
-                                {say("忘记", "Forget")}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </section>
-            );
-          })}
-        </div>
-        <footer className="mt-8 flex flex-wrap items-center gap-1.5 border-t border-border pt-[15px] text-xs text-text-tertiary">
-          <LockKeyhole size={13} />
-          {say("仅本人可见", "Only visible to you")}
-          <button className={secondary + " ml-auto"} onClick={onSettings}>
-            <Settings2 size={14} />
-            {say("记忆设置", "Memory settings")}
-          </button>
-        </footer>
-        {undo && !edit && !preview && (
-          <div
-            role="status"
-            className="sticky bottom-4 mx-auto mt-4 flex w-fit items-center gap-4 rounded-xl bg-text-primary px-4 py-2 text-sm text-surface-primary shadow-md"
-          >
-            {undo.receipt.action === "forget"
-              ? say("已忘记", "Forgotten")
-              : undo.receipt.action === "replace"
-                ? say("已修改", "Updated")
-                : say("已记住", "Remembered")}
-            <button
-              className="rounded px-1.5 py-1 font-medium underline underline-offset-4"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await changeMemory({
-                    operationId: undo.operationId,
-                    action: "undo",
-                    receiptId: undo.receipt.receiptId,
-                  });
-                  setUndo(undefined);
-                  setExpanded(undefined);
-                })
-              }
-            >
-              {say("撤销", "Undo")}
-            </button>
-          </div>
-        )}
-      </div>
+        <MemoryWorkbench
+          feedback={feedback}
+          records={visible}
+          selected={selected}
+          en={!!en}
+          disabled={busy || !!edit || !!preview}
+          onSelect={(key) => {
+            cancel();
+            setExpanded(key);
+          }}
+          sourceTitle={label}
+          original={
+            conversation && (
+              <Button variant="link" disabled={busy} onClick={() => void openSource(conversation)}>
+                {say("查看原话", "View original")}
+                <ArrowUpRight size={14} />
+              </Button>
+            )
+          }
+          actions={
+            selected &&
+            !legacy && (
+              <>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => begin(selected)}>
+                  <Pencil size={14} />
+                  {say("修改", "Edit")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger-ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () =>
+                      setPreview({
+                        record: selected,
+                        impact: await previewMemoryChange(target(selected)),
+                        operationId: crypto.randomUUID(),
+                      }),
+                    )
+                  }
+                >
+                  <Eraser size={14} />
+                  {say("忘记", "Forget")}
+                </Button>
+              </>
+            )
+          }
+          empty={
+            data &&
+            !answer.panel &&
+            !visible.length && (
+              <p className="pt-14 text-center text-sm text-text-tertiary">
+                {query || group !== "all"
+                  ? say("没有找到相关记忆。", "No matching memories.")
+                  : say(
+                      "还没有记忆。写下一件想让我记住的事吧。",
+                      "No memories yet. Add something you’d like me to remember.",
+                    )}
+              </p>
+            )
+          }
+        />
+      </AppPageLayout>
       <ModalShell
         open={!!edit || !!preview}
         width={460}
@@ -658,14 +648,4 @@ export function MemoryReader({
       </ModalShell>
     </main>
   );
-}
-function memoryDate(timestamp: string, en: boolean) {
-  const date = new Date(timestamp),
-    today = new Date();
-  if (date.toDateString() === today.toDateString()) return en ? "Today" : "今天";
-  return date.toLocaleDateString(en ? "en-US" : "zh-CN", {
-    year: date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
-    month: "short",
-    day: "numeric",
-  });
 }
