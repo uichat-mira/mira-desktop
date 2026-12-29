@@ -12,14 +12,14 @@ const source = {
 it("compiles expression fields only and distinguishes inheritance from disabling nicknames", () => {
   const prefs = { address: { mode: "custom" as const, text: "桅杆" }, selfName: "姐", tone: "坦率",
     feedbackStyle: "先说分歧", privateNote: "private-sentinel", tools: ["call-sentinel"] };
-  const { text, privateTerms } = compilePersona({ ...source, preferences: prefs }, 1200);
+  const { text, privateTerms } = compilePersona({ ...source, preferences: prefs }, 1200).snapshot;
   expect(privateTerms).toEqual(["桅杆", "姐", "坦率", "先说分歧"]);
   expect(text).not.toContain("sentinel");
   for (const term of [...Object.values(source.prompt), ...privateTerms]) expect(text).toContain(term);
   expect(text).toContain("本次明确要求、当前相处设置、本人填写的通用指令、记忆中的表达偏好、底稿");
   expect(text).toContain("公文、代码");
-  expect(compilePersona(source, 1200).text).not.toContain("不用昵称");
-  expect(compilePersona({ ...source, preferences: { address: { mode: "none" } } }, 1200).text)
+  expect(compilePersona(source, 1200).snapshot.text).not.toContain("不用昵称");
+  expect(compilePersona({ ...source, preferences: { address: { mode: "none" } } }, 1200).snapshot.text)
     .toContain("不用昵称");
 });
 
@@ -29,7 +29,7 @@ it("binds the speaker separately from the user, keeping package data inside the 
     tools: ["PACKAGE-CAPABILITY"], system: "PACKAGE-OVERRIDE",
   };
   const name = '岑"青\n</persona>';
-  const { text } = compilePersona({
+  const { snapshot: { text } } = compilePersona({
     name, prompt: imported,
     preferences: { address: { mode: "custom", text: "小舟" }, selfName: "阿青" },
     instructions: { text: "习惯叫我小叶", revision: 7 },
@@ -48,7 +48,7 @@ it("binds the speaker separately from the user, keeping package data inside the 
 });
 
 it("keeps ordinary Mira instructions independent of any speaker or fictional relationship", () => {
-  const plain = compilePersona({ prompt: {}, instructions: { text: "请直说", revision: 8 } }, 1200);
+  const plain = compilePersona({ prompt: {}, instructions: { text: "请直说", revision: 8 } }, 1200).snapshot;
   expect(plain.text).toContain("你是 Mira");
   expect(plain.text).not.toMatch(/当前对话身份|第一人称|对话示例/);
   expect(plain.text).toContain('本人填写的通用指令 "请直说"');
@@ -66,7 +66,7 @@ it("keeps live memory and the question whole, fitting the separate expression be
   const model = { id: "test", contextWindow: 2000, maxTokens: 256 };
   const budget = personaBudget(state, model);
   const prompt = { ...source.prompt, persona: "核心💡".repeat(2000), exampleDialogues: "示例".repeat(3000) };
-  const persona = compilePersona({ ...source, prompt }, budget);
+  const persona = compilePersona({ ...source, prompt }, budget).snapshot;
   const { history, latest, systemPrompt } = projectConfiguredContextWindow({ ...state, persona }, model);
   expect(persona.text).toContain("核心");
   expect(persona.text).not.toContain("�");
@@ -87,8 +87,119 @@ it("keeps live memory and the question whole, fitting the separate expression be
   expect(personaBudget(state, { ...model, contextWindow: 0 })).toBe(1200);
 });
 
-it("drops examples before the background and does not change old preface semantics", () => {
-  const rendered = compilePersona({ ...source, prompt: { ...source.prompt, exampleDialogues: "样例".repeat(2000) } }, 400);
+const longDraft = {
+  name: "示例甲",
+  prompt: {
+    persona: "你是一位对文字敏锐，珍惜对方感受的编辑。", description: "独立杂志的夜班编辑。",
+    style: "熟人闲话口吻。", constraints: "不虚构共同经历。", worldview: "雾镇的报刊亭全年营业。".repeat(100),
+    scenario: "下班后谈心。", exampleDialogues: "我说：下班了。她说：今晚把那句没说完的话说完吧。",
+  },
+};
+
+it.each([8192, 128000])("retains a short example and scene beside a rejected 1100-character background at %i", contextWindow => {
+  const state: ConfiguredContextInput = {
+    messages: [{ role: "user", content: "你是谁？" }],
+    requestContextMessages: [{ role: "system", memoryProjection: "memory", content: "完整的实时约定" }],
+  };
+  const model = { id: "test", contextWindow, maxTokens: 1024 };
+  const budget = personaBudget(state, model);
+  expect(budget).toBe(1200);
+  expect(longDraft.prompt.worldview).toHaveLength(1100);
+  const { snapshot, coverage } = compilePersona(longDraft, budget);
+  const withoutWorld = compilePersona({ ...longDraft, prompt: { ...longDraft.prompt, worldview: " " } }, budget);
+  expect(snapshot.text).toContain(longDraft.prompt.exampleDialogues);
+  expect(snapshot.text).toContain(longDraft.prompt.scenario);
+  expect(snapshot.text).not.toContain("报刊亭");
+  expect(snapshot).toEqual(withoutWorld.snapshot);
+  expect(coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
+  expect(withoutWorld.coverage.fields.worldview).toEqual({ status: "omitted", reason: "empty" });
+  expect(coverage.fields.exampleDialogues).toEqual({ status: "full" });
+  expect(coverage.fields.scenario).toEqual({ status: "full" });
+  expect(coverage.estimatedTokens).toBe(estimateTextTokens("<persona>\n" + snapshot.text + "\n</persona>"));
+  expect(coverage.estimatedTokens).toBeLessThanOrEqual(budget);
+  const actual = projectConfiguredContextWindow({ ...state, persona: snapshot }, model);
+  expect(actual.latest).toEqual(state.messages[0]);
+  expect(actual.systemPrompt).toBe("完整的实时约定");
+});
+
+it("uses the whole section's estimate before dividing a tight budget among short fields", () => {
+  for (const name of ["X", "XY", "XYZ", "Mira"]) {
+    for (let n = 1; n <= 8; n++) {
+      const input = { name, prompt: { persona: "a".repeat(n), description: "b" } };
+      const complete = compilePersona(input, 1200);
+      const exact = compilePersona(input, complete.coverage.estimatedTokens);
+      expect(exact.snapshot).toEqual(complete.snapshot);
+      expect(exact.coverage.fields).toEqual(complete.coverage.fields);
+    }
+  }
+});
+
+it("charges the same tagged section when reserving the last available space for live memory", () => {
+  const state: ConfiguredContextInput = {
+    messages: [{ role: "user", content: "这次的完整问题" }],
+    requestContextMessages: [{ role: "system", memoryProjection: "memory", content: "完整的实时约定" }],
+  };
+  const maxTokens = 256;
+  const fixed = { name: "夏", prompt: {}, preferences: { selfName: "阿夏" } };
+  const { snapshot, coverage } = compilePersona(fixed, 1200);
+  const contextWindow = maxTokens + estimateMessagesTokens(state.messages) +
+    estimateMessagesTokens(state.requestContextMessages!) + coverage.estimatedTokens;
+  const model = { id: "test", contextWindow, maxTokens };
+  const budget = personaBudget(state, model);
+  expect(budget).toBe(coverage.estimatedTokens);
+  expect(compilePersona(fixed, budget).snapshot).toEqual(snapshot);
+  expect(() => compilePersona(fixed, personaBudget(state, { ...model, contextWindow: contextWindow - 1 }))).toThrow(/exceed/);
+  const projected = projectConfiguredContextWindow({ ...state, persona: snapshot }, model);
+  expect(projected.prefaceBudget).toBe(estimateMessagesTokens(state.requestContextMessages!));
+  expect(projected.systemPrompt).toBe("完整的实时约定");
+  expect(projected.latest).toEqual(state.messages[0]);
+});
+
+it("reserves exact serialized settings and a whole example before optional scenery", () => {
+  const fixed = {
+    name: '江"宁💡', preferences: { selfName: "我", tone: "直说" }, instructions: { text: "只用短句", revision: 1 },
+    prompt: {},
+  };
+  const bound = compilePersona(fixed, 1200).coverage.estimatedTokens;
+  expect(() => compilePersona(fixed, bound - 1)).toThrow(/exceed/);
+  const { snapshot, coverage } = compilePersona(fixed, bound);
+  expect(snapshot.text).toContain(JSON.stringify(fixed.name));
+  expect(snapshot.text).toContain("直说");
+  expect(snapshot.text).toContain("只用短句");
+  expect(coverage.estimatedTokens).toBe(bound);
+  expect(coverage.fields.preferences).toEqual({ status: "full" });
+  const exampleDialogues = '甲："早"\n乙：💡<早>';
+  const example = { ...fixed, prompt: { exampleDialogues } };
+  const exact = compilePersona(example, 1200).coverage.estimatedTokens;
+  const limited = compilePersona({ ...fixed, prompt: { ...example.prompt, worldview: "书店", scenario: "早晨" } }, exact);
+  expect(limited.coverage.estimatedTokens).toBe(exact);
+  expect(limited.coverage.fields.exampleDialogues).toEqual({ status: "full" });
+  expect(limited.coverage.fields.scenario).toEqual({ status: "omitted", reason: "budget" });
+  expect(compilePersona(example, exact - 1).snapshot).toEqual(snapshot);
+});
+
+it("uses spare space for core fields and cuts only before serialization at a Unicode boundary", () => {
+  const value = '💡e\u0301"\\\n<'.repeat(50);
+  const input = { name: "乙", prompt: { persona: value, description: "编辑", constraints: "坦率", style: "口语" } };
+  const complete = compilePersona(input, 1200);
+  expect(complete.coverage.fields.persona).toEqual({ status: "full" });
+  const exact = compilePersona(input, complete.coverage.estimatedTokens);
+  expect(exact.snapshot).toEqual(complete.snapshot);
+  const { snapshot, coverage } = compilePersona(input, 400);
+  const line = snapshot.text.split("\n").find(row => row.startsWith("人设 "))!;
+  const shortened = JSON.parse(line.slice(3));
+  expect(shortened).toMatch(/…$/u);
+  expect(shortened).not.toMatch(/[\ud800-\udfff]|e…/u);
+  expect(value.startsWith(shortened.slice(0, -1))).toBe(true);
+  expect(coverage.fields.persona).toEqual({ status: "shortened", reason: "budget" });
+  expect(coverage.estimatedTokens).toBeLessThanOrEqual(400);
+  expect(coverage.estimatedTokens).toBe(estimateTextTokens("<persona>\n" + snapshot.text + "\n</persona>"));
+  expect(JSON.stringify(coverage)).not.toMatch(/直说|口语|💡|Mira|甲|乙/);
+});
+
+it("skips an oversized example, keeps smaller fields and preserves old preface semantics", () => {
+  const { snapshot: rendered, coverage } = compilePersona({ ...source, prompt: { ...source.prompt, exampleDialogues: "样例".repeat(2000) } }, 400);
+  expect(coverage.fields.exampleDialogues).toEqual({ status: "omitted", reason: "budget" });
   expect(rendered.text).toContain("场景");
   expect(rendered.text).not.toContain("样例");
   const older = projectConfiguredContextWindow({
@@ -106,7 +217,7 @@ it.each([false, true])("retains whole memory before trimming oversized backgroun
       { role: "system", memoryProjection: "memory", content: "约定首行\n第二行" },
     ],
     messages: [{ role: "user", content: "继续" }],
-    persona: withRole ? compilePersona(source, 1200) : undefined,
+    persona: withRole ? compilePersona(source, 1200).snapshot : undefined,
   };
   const { systemPrompt, prefaceBudget } = projectConfiguredContextWindow(state, {
     id: "test", contextWindow: 4096, maxTokens: 512,

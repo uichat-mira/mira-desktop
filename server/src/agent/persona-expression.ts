@@ -1,3 +1,4 @@
+import type { PersonaCoverage } from "@ui-chat-mira/core";
 import { estimateTextTokens } from "@/services/context-budget";
 import type { RolePromptResponse } from "@/services/role.service";
 import type { InteractionPreferences } from "@/services/role-preferences.service";
@@ -35,6 +36,79 @@ const instruction = [
   "公文、代码和其他交付内容服从任务要求，不自动加入聊天称呼。不向工具、子任务或他人转述相处设置或通用指令。",
 ].join("\n");
 
+export const renderPersonaSection = (text: string) => "<persona>\n" + text + "\n</persona>";
+
+const labels = {
+  persona: "人设", description: "描述", style: "表达风格", constraints: "表达约束",
+  worldview: "世界观", scenario: "场景", exampleDialogues: "对话示例",
+} satisfies Record<keyof RolePromptResponse, string>;
+const core = ["persona", "description", "style", "constraints"] as const;
+const optional = ["exampleDialogues", "scenario", "worldview"] as const;
+const empty = { status: "omitted", reason: "empty" } as const;
+const full = { status: "full" } as const;
+const tooLarge = () => Error("Persona settings exceed the model window.");
+
+// Measure quoted prefixes, but only slice the original string at grapheme boundaries.
+function fittingPrefix(value: string, fits: (part: string) => boolean) {
+  const segments = new Intl.Segmenter().segment(value);
+  const ends = Array.from(segments, ({ index, segment }) => index + segment.length);
+  let low = 0, high = ends.length - 1;
+  while (low < high) {
+    const n = Math.ceil((low + high) / 2);
+    if (fits(value.slice(0, ends[n - 1]))) low = n;
+    else high = n - 1;
+  }
+  if (!low) throw tooLarge();
+  return value.slice(0, ends[low - 1]);
+}
+
+function packDraft(header: string, prompt: PersonaSource["prompt"], fields: PersonaCoverage["fields"], budget: number) {
+  const cost = (text: string) => estimateTextTokens(renderPersonaSection(text));
+  if (cost(header) > budget) throw tooLarge();
+
+  const required = core.flatMap(key => {
+    const value = prompt[key]?.trim();
+    if (!value) return [];
+    fields[key] = full;
+    return [{ key, value, line: labels[key] + " " + quoteDraft(value) }];
+  });
+  const renderCore = () => [header, ...required.map(field => field.line)].join("\n");
+
+  // Estimates round up. Only split a section if it doesn't already fit.
+  // Allocate short fields first, but retain the original rendering order.
+  let text = renderCore();
+  if (cost(text) > budget) {
+    const ordered = [...required].sort((a, b) => estimateTextTokens(a.line) - estimateTextTokens(b.line));
+    let allocated = header;
+    for (const [i, field] of ordered.entries()) {
+      const used = cost(allocated);
+      const limit = used + Math.floor((budget - used) / (ordered.length - i));
+      const fits = (line: string) => cost(allocated + "\n" + line) <= limit;
+      if (!fits(field.line)) {
+        const prefix = (part: string) => labels[field.key] + " " + quoteDraft(part + "…");
+        field.line = prefix(fittingPrefix(field.value, part => fits(prefix(part))));
+        fields[field.key] = { status: "shortened", reason: "budget" };
+      }
+      allocated += "\n" + field.line;
+    }
+    text = renderCore();
+  }
+
+  // Keep examples whole. An oversized field never excludes a later one.
+  for (const key of optional) {
+    const value = prompt[key]?.trim();
+    if (!value) continue;
+    const candidate = text + "\n" + labels[key] + " " + quoteDraft(value);
+    if (cost(candidate) <= budget) {
+      text = candidate;
+      fields[key] = full;
+    } else {
+      fields[key] = { status: "omitted", reason: "budget" };
+    }
+  }
+  return { text, estimatedTokens: cost(text) };
+}
+
 // The compiler takes plain values and has no database, runtime or tool access.
 // Render fields individually so unknown package keys never become instructions.
 export function compilePersona(source: PersonaSource, budget: number) {
@@ -47,51 +121,26 @@ export function compilePersona(source: PersonaSource, budget: number) {
     你的自称: p.selfName, 日常语气: p.tone, 提出不同意见: p.feedbackStyle,
   };
   const parts = [name ? speaker(name) : "你是 Mira。", instruction];
-  if (preferences) parts.push("当前相处设置 " + JSON.stringify(settings));
+  const hasSettings = Object.values(settings).some(Boolean);
+  if (hasSettings) parts.push("当前相处设置 " + JSON.stringify(settings));
   if (source.instructions) {
     const { text } = source.instructions;
     parts.push("本人填写的通用指令 " + JSON.stringify(text));
     terms.push(text, ...text.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
   }
-  const core = [
-    ["人设", prompt.persona], ["描述", prompt.description],
-    ["表达风格", prompt.style], ["表达约束", prompt.constraints],
-  ].filter((pair): pair is [string, string] => !!pair[1]?.trim());
-  const extras = [["世界观", prompt.worldview], ["场景", prompt.scenario], ["对话示例", prompt.exampleDialogues]];
-  let room = budget - estimateTextTokens(parts.join("\n"));
-  if (room < 0) throw Error("Persona settings exceed the model window.");
-
-  // Split space among remaining essential fields, returning unused space to
-  // later fields. Never cut a serialized value, an escape or a surrogate pair.
-  for (const [index, [label, value]] of core.entries()) {
-    const limit = Math.floor(room / (core.length - index));
-    const chars = Array.from(value.trim());
-    const line = (n: number) => label + " " + quoteDraft(
-      n === chars.length ? value.trim() : chars.slice(0, n).join("") + "…",
-    );
-    let low = 0, high = Math.min(chars.length, limit * 4);
-    while (low < high) {
-      const n = Math.ceil((low + high) / 2);
-      if (estimateTextTokens(line(n)) <= limit) low = n;
-      else high = n - 1;
-    }
-    if (!low) throw Error("Persona settings exceed the model window.");
-    const field = line(low);
-    parts.push(field);
-    room -= estimateTextTokens(field);
-  }
-  for (const [label, value] of extras) {
-    if (!value?.trim()) continue;
-    const line = label + " " + quoteDraft(value.trim());
-    const cost = estimateTextTokens(line);
-    if (cost > room) break;
-    parts.push(line);
-    room -= cost;
-  }
+  const fields: PersonaCoverage["fields"] = {
+    name: name ? full : empty, preferences: hasSettings ? full : empty, instructions: source.instructions ? full : empty,
+    persona: empty, description: empty, style: empty, constraints: empty,
+    worldview: empty, scenario: empty, exampleDialogues: empty,
+  };
+  const { text, estimatedTokens } = packDraft(parts.join("\n"), prompt, fields, budget);
   return {
-    text: parts.join("\n"),
-    privateTerms: [...new Set(terms)],
-    ...(source.instructions && { instructionRevision: source.instructions.revision }),
-    ...(nickname && { privateAddress: nickname }),
+    snapshot: {
+      text,
+      privateTerms: [...new Set(terms)],
+      ...(source.instructions && { instructionRevision: source.instructions.revision }),
+      ...(nickname && { privateAddress: nickname }),
+    },
+    coverage: { budgetTokens: budget, estimatedTokens, fields },
   };
 }

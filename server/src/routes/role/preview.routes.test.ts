@@ -22,7 +22,7 @@ const draft = {
 };
 let fixture: Awaited<ReturnType<typeof openMemoryRoutes>>;
 let mode: "answer" | "error" | "park" | "tool";
-let released: boolean;
+let parked: PromiseWithResolvers<http.ServerResponse>;
 let provider: http.Server;
 let base: string;
 let registry: ReturnType<typeof attachCloudServices> | undefined;
@@ -33,7 +33,7 @@ const operations: string[] = [];
 beforeEach(async () => {
   requests.length = operations.length = 0;
   mode = "answer";
-  released = false;
+  parked = Promise.withResolvers<http.ServerResponse>();
   fixture = await openMemoryRoutes("persona-preview");
   generalSettingsRepository.initialize();
   agentExecutionSettingsRepository.set(fixture.owner, "high");
@@ -49,7 +49,7 @@ beforeEach(async () => {
     for await (const data of req) raw += data;
     requests.push(JSON.parse(raw));
     if (mode === "park") {
-      res.on("close", () => { released = true; });
+      parked.resolve(res);
       return;
     }
     if (mode === "error") {
@@ -135,18 +135,23 @@ it.each([false, true])("uses the same compiler with no host capabilities, cloud 
   const first = await send(draft);
   expect(first.statusCode, first.body).toBe(200);
   expect(first.json().data).toEqual({
-    ...selected.json().data, text: "隔离回答1", usage: { input: 24, output: 4, totalTokens: 28 },
+    ...selected.json().data, coverage: expect.any(Object), text: "隔离回答1", usage: { input: 24, output: 4, totalTokens: 28 },
   });
   expect(prefs).not.toHaveBeenCalled();
   const formal = await preflightConfiguredDurableChat({
     userId: owner, messages: [{ role: "user", content: draft.question }], personaSource: draft,
   });
+  expect(first.json().data.coverage).toEqual(formal.personaCoverage);
+  expect(formal.persona).not.toHaveProperty("coverage");
   expect(formal.persona!.text).toContain('当前对话身份 "草稿 A"');
   expect(requests[0].messages).toEqual([
     { role: "system", content: "<instructions>\n<persona>\n" + formal.persona!.text + "\n</persona>\n</instructions>" },
     { role: "user", content: draft.question },
   ]);
-  expect((await send({ ...draft, preferencesRoleId: role.id })).statusCode).toBe(200);
+  const withPrefs = await send({ ...draft, preferencesRoleId: role.id });
+  expect(withPrefs.statusCode).toBe(200);
+  expect(withPrefs.json().data.coverage.fields.preferences).toEqual({ status: "full" });
+  expect(JSON.stringify(withPrefs.json().data.coverage)).not.toMatch(/SECRET-|个人称呼|草稿 A|校对员|Mira/);
   expect((await send({ ...draft, name: "草稿 B", prompt: { persona: "给出结论" } })).statusCode).toBe(200);
   expect(requests).toHaveLength(3);
   for (const request of requests) {
@@ -161,6 +166,36 @@ it.each([false, true])("uses the same compiler with no host capabilities, cloud 
   expect(operations).toEqual([]);
   expect(writes()).toEqual(before);
   expect(await service.getOverview(owner)).toEqual(memory);
+});
+
+it("reports only the actual field coverage of the final Pi request", async () => {
+  fixtureMainModel(fixture.owner, base, "gpt-4o");
+  const prompt = {
+    ...draft.prompt, worldview: "雾镇的报刊亭全年营业。".repeat(100),
+    scenario: "下班后", exampleDialogues: "甲：收工？乙：走吧。",
+  };
+  const response = await send({ ...draft, prompt });
+  expect(response.statusCode).toBe(200);
+  const { coverage } = response.json().data;
+  const formal = await preflightConfiguredDurableChat({
+    userId: fixture.owner, messages: [{ role: "user", content: draft.question }], personaSource: { ...draft, prompt },
+  });
+  expect(coverage).toEqual(formal.personaCoverage);
+  const full = { status: "full" }, empty = { status: "omitted", reason: "empty" };
+  expect(coverage.fields).toEqual({
+    name: full, preferences: empty, instructions: empty, persona: full, description: empty,
+    style: full, constraints: empty, worldview: { status: "omitted", reason: "budget" },
+    scenario: full, exampleDialogues: full,
+  });
+  expect(requests[0].messages[0].content).toContain(formal.persona!.text);
+  expect(requests[0].messages[0].content).toContain(prompt.exampleDialogues);
+  expect(requests[0].messages[0].content).toContain(prompt.scenario);
+  expect(requests[0].messages[0].content).not.toMatch(/报刊亭|budgetTokens|estimatedTokens/);
+  expect(requests[0].messages[1]).toEqual({ role: "user", content: draft.question });
+  const overflow = await send({ ...draft, name: "过长".repeat(1000) });
+  expect(overflow.statusCode).toBe(400);
+  expect(overflow.body).toContain("缩短内容或切换模型");
+  expect(requests).toHaveLength(1);
 });
 
 it("uses the current account effort when the main model supports it", async () => {
@@ -204,12 +239,13 @@ it("reports a timeout and releases the HTTP stream without retry", async () => {
   const deadline = new AbortController();
   vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
   const result = send(draft).then(reply => reply);
-  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  const released = once(await parked.promise, "close");
+  expect(requests).toHaveLength(1);
   deadline.abort();
   const reply = await result;
   expect(reply.statusCode).toBe(504);
   expect(reply.json().code).toBe("ROLE_PREVIEW_TIMEOUT");
-  await vi.waitFor(() => expect(released).toBe(true));
+  await released;
   expect(requests).toHaveLength(1);
 });
 
@@ -224,10 +260,11 @@ it("disconnects the real provider when the client stops, then retries independen
     method: "POST", headers: { ...fixture.user.headers, "content-type": "application/json" },
     body: JSON.stringify(draft), signal: controller.signal,
   });
-  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  const released = once(await parked.promise, "close");
+  expect(requests).toHaveLength(1);
   controller.abort();
   await expect(interrupted).rejects.toMatchObject({ name: "AbortError" });
-  await vi.waitFor(() => expect(released).toBe(true));
+  await released;
   mode = "answer";
   expect((await send(draft)).statusCode).toBe(200);
   expect(requests).toHaveLength(2);

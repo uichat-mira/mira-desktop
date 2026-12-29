@@ -1,9 +1,11 @@
+import type { PersonaCoverage } from "@ui-chat-mira/core";
 import { get, post } from "@/shared/lib/request";
 import type { RoleContent } from "./roles";
 
 export type TrialModel = { modelId: string; effort: string };
 export type TrialReply = TrialModel & {
   text: string;
+  coverage: PersonaCoverage;
   usage: { input: number; output: number; totalTokens: number };
 };
 export type TrialInput = {

@@ -1,5 +1,5 @@
 import { ConversationTrimmer } from "@/services/conversation-trimmer";
-import type { PersonaSnapshot } from "./persona-expression";
+import { renderPersonaSection, type PersonaSnapshot } from "./persona-expression";
 import { estimateMessageTokens, estimateMessagesTokens, estimateTextTokens, getContextBudgetPolicy } from "@/services/context-budget";
 import { getNormalizedMessageText, type NormalizedChatMessage } from "@/services/provider-proxy.message-protocol";
 
@@ -60,7 +60,7 @@ function fixedContext(
   const preface = (state.requestContextMessages ?? []).filter(m => m.requestContextScope !== "agent-execution");
   const room = model.contextWindow > 0
     ? model.contextWindow - model.maxTokens - estimateMessageTokens(latest)
-        - (state.persona ? estimateTextTokens(state.persona.text) : 0)
+        - (state.persona ? estimateTextTokens(renderPersonaSection(state.persona.text)) : 0)
     : Infinity;
   const system = packSystemPreface({ ...state, messages }, Math.min(policy.prefaceMaxTokens, room), renderMemory);
   const remaining = room - estimateMessagesTokens(system);

@@ -212,7 +212,11 @@ it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset be
   "uses the original persona grant across cloud approval at %s",
   async phase => {
     const created = roleService.createRole({
-      userId, name: "船长", avatarId: "captain", status: "active", prompt: { style: "ORIGINAL-STYLE" },
+      userId, name: "船长", avatarId: "captain", status: "active",
+      prompt: {
+        style: "ORIGINAL-STYLE", worldview: "雾镇的报刊亭全年营业。".repeat(100),
+        exampleDialogues: "甲：收工？乙：走吧。", scenario: "下班后",
+      },
     });
     // Initial grants use the public role ID. Rotate once so a leaked grant
     // is distinguishable from the local identity in the binding chunk.
@@ -237,8 +241,16 @@ it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset be
       expect(agentRunRepository.get(run.id)?.runtimeInput?.roleBinding).toEqual(binding);
       const snapshot = agentRunRepository.get(run.id)?.runtimeInput?.persona;
       expect(snapshot).toMatchObject({ preferenceRevision: 1, preferenceGrant: expect.any(String) });
+      expect(snapshot).not.toHaveProperty("coverage");
+      expect(snapshot!.text).toContain('当前对话身份 "船长"');
+      expect(snapshot!.text).toContain("甲：收工？乙：走吧。");
+      expect(snapshot!.text).toContain("下班后");
+      expect(snapshot!.text).not.toContain("报刊亭");
+      const frozen = JSON.stringify(snapshot!.text).slice(1, -1);
       for (const { body } of calls) {
         expect(body.split("<persona>")).toHaveLength(2);
+        expect(body).toContain(frozen);
+        expect(body).toContain("Check my mailbox.");
         expect(body.split("ORIGINAL-STYLE")).toHaveLength(2);
         expect(body.split(originalAddress.text)).toHaveLength(2);
         expect(body).not.toContain(binding.grant!);
@@ -305,7 +317,7 @@ it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset be
       expect(effects).toBe(phase === "update" || phase.includes("after") ? 1 : 0);
       expect(calls).toHaveLength(phase === "update" ? 3 : 2);
       if (phase === "update") {
-        expect(calls[2].body).toContain("ORIGINAL-STYLE");
+        expect(calls[2].body).toContain(frozen);
         expect(calls[2].body).toContain(originalAddress.text);
         expect(calls[2].body).toContain(newFact);
         expect(calls[2].body).not.toContain(oldFact);
@@ -328,6 +340,8 @@ it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset be
         await (await send("desktop", thread.id)).settled;
         expect(calls[3].names).toEqual(calls[0].names);
         expect(calls[3].body).toContain("OTHER-781");
+        expect(calls[3].body).toContain("新角色");
+        expect(calls[3].body).not.toContain("甲：收工？乙：走吧。");
         expect(calls[3].body).toContain(newFact);
         expect(calls[3].body).not.toMatch(/ORIGINAL-STYLE|PRIVATE-ADDRESS-781|EDITED-781|PRIVATE-ANSWER-776/);
         threadService.updateThread(thread.id, userId, { roleId: role.id });

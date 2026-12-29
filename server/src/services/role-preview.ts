@@ -4,7 +4,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { resolveModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { personaBudget } from "@/agent/configured-context-window";
 import { readNativeAnswer } from "@/agent/durable-runtime/native-answer";
-import { compilePersona, type PersonaSource } from "@/agent/persona-expression";
+import { compilePersona, renderPersonaSection, type PersonaSource } from "@/agent/persona-expression";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { resolveMainModel } from "@/language-models/main-model";
 import { badRequest, createRouteError, notFound } from "@/utils/route-errors";
@@ -82,19 +82,19 @@ export async function previewRole(userId: number, draft: Preview, signal: AbortS
   if (preferences === null) throw notFound("Persona preferences not found");
   const messages = [{ role: "user" as const, content: draft.question }];
   const budget = personaBudget({ messages }, selected.binding.sourceModel);
-  let expression: string;
+  let compiled: ReturnType<typeof compilePersona>;
   try {
-    expression = compilePersona({ name: draft.name, prompt: draft.prompt, preferences }, budget).text;
+    compiled = compilePersona({ name: draft.name, prompt: draft.prompt, preferences }, budget);
   } catch {
-    throw badRequest("Persona and question exceed the available context.");
+    throw badRequest("当前模型窗口无法容纳人格设定和本次问题，请缩短内容或切换模型。");
   }
 
   const timeout = AbortSignal.timeout(120_000);
   const stop = AbortSignal.any([signal, timeout]);
   try {
-    const reply = await generate(selected, "<persona>\n" + expression + "\n</persona>", draft.question, stop);
+    const reply = await generate(selected, renderPersonaSection(compiled.snapshot.text), draft.question, stop);
     stop.throwIfAborted();
-    return reply;
+    return { ...reply, coverage: compiled.coverage };
   } catch {
     // Provider errors can contain the submitted draft. Never echo or log their bodies.
     if (timeout.aborted) throw createRouteError({

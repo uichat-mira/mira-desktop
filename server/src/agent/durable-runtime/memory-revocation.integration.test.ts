@@ -10,7 +10,7 @@ import { saveGeneralInstructions } from "@/db/repositories/general-instructions"
 import { captureRole } from "@/services/role-admission";
 import { rolePreferencesService } from "@/services/role-preferences.service";
 import { roleService } from "@/services/role.service";
-import { compilePersona } from "../persona-expression";
+import { compilePersona, type PersonaSnapshot } from "../persona-expression";
 import { createThreadContextSummaryPrompt } from "@/services/shared-nodes/thread-context-summary.node";
 import { createThreadMemoryContextPrompt } from "@/services/shared-nodes/thread-request-context-memory.resolver";
 import { FileMemoryTurnLedger } from "@/memory/file-memory-turn-ledger";
@@ -153,13 +153,13 @@ function bindPersona(scene: Scene, instructions?: { text: string; revision: numb
   });
   threadService.updateThread(scene.threadId, userId, { roleId: role.id });
   const { binding, snapshot, source } = captureRole(userId, scene.threadId, role.id, true);
-  return { roleBinding: binding, persona: { ...compilePersona({ ...source!, instructions }, 1600), ...snapshot } };
+  return { roleBinding: binding, persona: { ...compilePersona({ ...source!, instructions }, 1200).snapshot, ...snapshot } };
 }
 type SessionOptions = {
   window?: number;
   disabled?: boolean;
   child?: boolean;
-  role?: ReturnType<typeof bindPersona> | { persona: ReturnType<typeof compilePersona> };
+  role?: ReturnType<typeof bindPersona> | { persona: PersonaSnapshot };
 };
 function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const { threadId, requestContextMessages } = scene;
@@ -830,7 +830,7 @@ test("only the admitted Main session expands its host preface, with the original
 test("unbound desktop instructions reach Main without memory or a role binding", async () => {
   const scene = await setup();
   const instructions = saveGeneralInstructions(userId, 0, "GENERAL-ALONE")!;
-  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200) };
+  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200).snapshot };
   const { sent } = await execute({ ...scene, requestContextMessages: [] }, [fauxAssistantMessage("OK")],
     { disabled: true, role });
   expect(sent[0].split(instructions.text)).toHaveLength(2);
@@ -840,7 +840,7 @@ test("unbound desktop instructions reach Main without memory or a role binding",
 test("clearing instructions revokes the pending send even after re-entering the same text", async () => {
   const scene = await setup();
   const instructions = saveGeneralInstructions(userId, 0, "GENERAL-REVOKE")!;
-  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200) };
+  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200).snapshot };
   let sent = false;
   const fixture = run(scene, [(_context, options) => {
     saveGeneralInstructions(userId, 1, "");

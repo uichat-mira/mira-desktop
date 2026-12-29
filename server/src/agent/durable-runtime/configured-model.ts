@@ -17,11 +17,16 @@ export async function preflightConfiguredDurableChat(input: ConfiguredContextInp
   if (hasRetiredSkillDirective(input.requestContextMessages)) throw Error("This skill flow has been retired.");
   const binding = resolveDurableMainModel(input.userId, true, input.params);
   const messages = await prepareDurableImageMessages(input.messages, binding.sourceModel);
-  const persona = input.personaSource
+  const compiled = input.personaSource
     ? compilePersona(input.personaSource, personaBudget({ ...input, messages }, binding.sourceModel))
-    : input.persona;
+    : undefined;
+  const persona = compiled?.snapshot ?? input.persona;
   projectDurableContext({ ...input, messages, persona }, binding.sourceModel);
-  return { messages, persona, durableChildEnabled: true, nativeModelProvider: binding.model.provider, effortModels: {main: binding.effort, child: binding.childEffort} };
+  return {
+    messages, persona, personaCoverage: compiled?.coverage,
+    durableChildEnabled: true, nativeModelProvider: binding.model.provider,
+    effortModels: { main: binding.effort, child: binding.childEffort },
+  };
 }
 
 export function configuredMainEffort(userId: number): ModelEffort {

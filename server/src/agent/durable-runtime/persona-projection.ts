@@ -1,12 +1,12 @@
-import type { PersonaSnapshot } from "../persona-expression";
+import { renderPersonaSection, type PersonaSnapshot } from "../persona-expression";
 
 // Pi persists the named section and replays it on recovery/compaction.
 // Only expand the exact host slot, never markers in text or tool results.
 export const personaSlot = (runId: string) => "[[mira:persona:" + runId + "]]";
 
 export function projectPersona(runId: string, persona: PersonaSnapshot | undefined, slot: string) {
-  if (!persona || slot !== "<persona>\n" + personaSlot(runId) + "\n</persona>") return null;
-  return "<persona>\n" + persona.text + "\n</persona>";
+  if (!persona || slot !== renderPersonaSection(personaSlot(runId))) return null;
+  return renderPersonaSection(persona.text);
 }
 
 const settingLabel = /(?:称呼(?:我|他|她|用户)?|自称|昵称|语气|相处设置|提出不同意见|叫我|叫他|叫她|call (?:me|them)|nickname|tone)[\s\\":：为是“”']*$/iu;

@@ -13,7 +13,17 @@ vi.mock("@/app/providers/ThemeProvider", () => ({
 }));
 
 const model = { modelId: "sample-main", effort: "high" };
-const reply: TrialReply = { ...model, text: "受控端点的回复", usage: { input: 8, output: 4, totalTokens: 12 } };
+const empty = { status: "omitted", reason: "empty" } as const;
+const reply: TrialReply = {
+  ...model, text: "受控端点的回复", usage: { input: 8, output: 4, totalTokens: 12 },
+  coverage: {
+    budgetTokens: 1200, estimatedTokens: 310,
+    fields: {
+      name: { status: "full" }, persona: { status: "full" }, instructions: empty, preferences: empty,
+      description: empty, style: empty, constraints: empty, worldview: empty, scenario: empty, exampleDialogues: empty,
+    },
+  },
+};
 const prompt = { persona: "待发布正文", description: "", style: "", exampleDialogues: "", constraints: "", worldview: "", scenario: "" };
 const props = { open: true, roleId: "one", roleName: "草稿", prompt, onClose: vi.fn() };
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
