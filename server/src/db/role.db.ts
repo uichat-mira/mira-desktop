@@ -3,6 +3,7 @@ import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { userRepository } from "@/db/repositories";
 import { initializeRoleInstallations } from "./repositories/role-installations";
 import { initializeRoleLifecycle } from "./role-lifecycle";
+import { initializeGeneralInstructions } from "./repositories/general-instructions";
 import { initializeRolePreferences } from "./repositories/role-preferences";
 import { initializeRoleVersions } from "./repositories/role-versions";
 import { hasSqliteTable } from "@/db/sqlite-utils";
@@ -166,6 +167,7 @@ export const initializeRoleDatabase = () => {
       seedStarterRoles();
       initializeRoleVersions();
       initializeRolePreferences();
+      initializeGeneralInstructions();
       initializeRoleLifecycle();
       initializeRoleInstallations();
     }).immediate();

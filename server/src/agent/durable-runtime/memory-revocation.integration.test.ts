@@ -6,6 +6,7 @@ import { fauxProvider, fauxAssistantMessage, fauxText } from "pi-ai-durable/prov
 import { resetDatabaseClients } from "@/db";
 import { threadService } from "@/services/thread.service";
 import { assertModelSend } from "@/language-models/request-guard";
+import { saveGeneralInstructions } from "@/db/repositories/general-instructions";
 import { captureRole } from "@/services/role-admission";
 import { rolePreferencesService } from "@/services/role-preferences.service";
 import { roleService } from "@/services/role.service";
@@ -145,20 +146,20 @@ type Scene = Awaited<ReturnType<typeof setup>>;
 const address = "PRIVATE-ADDRESS-781";
 const style = "FROZEN-STYLE-781";
 
-function bindPersona(scene: Scene) {
+function bindPersona(scene: Scene, instructions?: { text: string; revision: number }) {
   const role = roleService.createRole({ userId, status: "active", name: "船长", prompt: { style } });
   rolePreferencesService.update(role.id, userId, 0, {
     address: { mode: "custom", text: address }, selfName: "我", tone: "自然",
   });
   threadService.updateThread(scene.threadId, userId, { roleId: role.id });
   const { binding, snapshot, source } = captureRole(userId, scene.threadId, role.id, true);
-  return { roleBinding: binding, persona: { ...compilePersona(source!, 1600), ...snapshot } };
+  return { roleBinding: binding, persona: { ...compilePersona({ ...source!, instructions }, 1600), ...snapshot } };
 }
 type SessionOptions = {
   window?: number;
   disabled?: boolean;
   child?: boolean;
-  role?: ReturnType<typeof bindPersona>;
+  role?: ReturnType<typeof bindPersona> | { persona: ReturnType<typeof compilePersona> };
 };
 function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
   const { threadId, requestContextMessages } = scene;
@@ -511,6 +512,8 @@ test("a cleared setting is checked again at provider dispatch", async () => {
 
 test("Main keeps its expression across delegation while Child receives neither the section nor copied settings", async () => {
   const scene = await setup();
+  const instructions = saveGeneralInstructions(userId, 0, "GENERAL-PRIVATE-LINE")!;
+  const role = bindPersona(scene, instructions);
   const task = { goal: "替我自然地核对 note.txt", acceptanceCriteria: ["Return the text."] };
   const { sent, result } = await execute(scene, [
     turn(call("private", "delegate_task", { ...task, acceptanceCriteria: ["Use " + address] })),
@@ -518,16 +521,17 @@ test("Main keeps its expression across delegation while Child receives neither t
     turn(call("read-child", "read", { path: "note.txt" })),
     fauxAssistantMessage("Read it."),
     fauxAssistantMessage("Done."),
-  ], { role: bindPersona(scene), child: true });
+  ], { role, child: true });
   expect(sent).toHaveLength(5);
   expect(sent[1]).toContain("Omit private interaction settings");
   for (const request of [sent[0], sent[1], sent[4]]) {
     expect(request).toContain(style);
     expect(request).toContain(address);
+    expect(request).toContain(instructions.text);
   }
   for (const request of [sent[2], sent[3]]) {
     expect(request).toContain(task.goal);
-    for (const value of [address, style, "<persona>", "[[mira:persona:", signature]) {
+    for (const value of [instructions.text, address, style, "<persona>", "[[mira:persona:", signature]) {
       expect(request).not.toContain(value);
     }
   }
@@ -819,3 +823,36 @@ test("only the admitted Main session expands its host preface, with the original
   await service.setEnabled(userId, false);
   expect(await send("main", legacy)).not.toContain(requestContextMessages[1].content.slice(0, 10));
 });
+
+test("unbound desktop instructions reach Main without memory or a role binding", async () => {
+  const scene = await setup();
+  const instructions = saveGeneralInstructions(userId, 0, "GENERAL-ALONE")!;
+  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200) };
+  const { sent } = await execute({ ...scene, requestContextMessages: [] }, [fauxAssistantMessage("OK")],
+    { disabled: true, role });
+  expect(sent[0].split(instructions.text)).toHaveLength(2);
+  expect(sent[0]).not.toContain("<memory>");
+}, 15000);
+
+test("clearing instructions revokes the pending send even after re-entering the same text", async () => {
+  const scene = await setup();
+  const instructions = saveGeneralInstructions(userId, 0, "GENERAL-REVOKE")!;
+  const role = { persona: compilePersona({ prompt: {}, instructions }, 1200) };
+  let sent = false;
+  const fixture = run(scene, [(_context, options) => {
+    saveGeneralInstructions(userId, 1, "");
+    saveGeneralInstructions(userId, 2, instructions.text);
+    assertModelSend(options);
+    sent = true;
+    return fauxAssistantMessage("Unexpected.");
+  }], { role });
+  const handle = await fixture.open();
+  try {
+    expect(await handle.wait()).toMatchObject({ status: "blocked" });
+    expect(fixture.sent).toHaveLength(1);
+    expect(sent).toBe(false);
+  } finally {
+    await handle.close();
+    fixture.finish();
+  }
+}, 15000);

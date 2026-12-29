@@ -1,3 +1,4 @@
+import { instructionsStillAllowed } from "@/db/repositories/general-instructions";
 import { readRoleGrant } from "@/db/role-lifecycle";
 import { readPreferenceGrant } from "@/db/repositories/role-preferences";
 import { badRequest } from "@/utils/route-errors";
@@ -32,7 +33,7 @@ import { createInvocationInputHash } from "../approval-fingerprint";
 import { createTerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import type { JsonValue } from "@earendil-works/chord/json";
 
-const revokedRoleMessage = "原任务的人格或相处设置已不可用。请先核对已执行的操作，再选择可用人格继续未完成的任务。";
+const revokedRoleMessage = "原任务的人格、相处设置或通用指令已不可用。请先核对已执行的操作，再继续未完成的任务。";
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
@@ -117,8 +118,7 @@ export async function openPreparedDurableMain(
   const role = source ? undefined : run.runtimeInput.roleBinding;
   const { persona, memoryScope: scope } = state;
   const hasRoleGrant = () => {
-    if (!role) return !persona;
-    if (!role.grant || readRoleGrant(run.userId, role.roleId) !== role.grant) return false;
+    if (role && (!role.grant || readRoleGrant(run.userId, role.roleId) !== role.grant)) return false;
     if (!persona) return true; // Legacy Runs and owner IM retain their original context.
     // A personal expression is independent of memory being switched on.
     // Check both the original audience and current ownership at dispatch.
@@ -126,6 +126,11 @@ export async function openPreparedDurableMain(
         scope.temporary || scope.child || scope.scheduled || scope.knowledgeBaseId ||
         run.runtimeInput?.knowledgeBaseId || run.runtimeInput?.channelAccess ||
         privateMemoryAudience(run.userId, run.threadId) !== "desktop") return false;
+    if (persona.instructionRevision !== undefined &&
+        !instructionsStillAllowed(run.userId, persona.instructionRevision)) return false;
+    // An unbound desktop chat may carry only the owner's general instructions.
+    if (!role) return persona.instructionRevision !== undefined &&
+      persona.preferenceRevision === undefined && persona.preferenceGrant === undefined;
     return persona.preferenceGrant === undefined ||
       readPreferenceGrant(role.roleId, run.userId) === persona.preferenceGrant;
   };

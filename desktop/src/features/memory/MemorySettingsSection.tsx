@@ -51,37 +51,37 @@ export default function MemorySettingsSection() {
 
   return (
     <SectionCard
-      title={t("settings.personalization.memory.title")}
+      title={t("settings.memory.title")}
       icon={<Brain className="h-4 w-4" />}
       divided
     >
       <SectionCardRow>
         <div className="min-w-0">
           <div className="text-sm font-medium text-text-primary">
-            {t("settings.personalization.memory.enable")}
+            {t("settings.memory.enable")}
           </div>
           <div className="mt-0.5 max-w-2xl text-xs leading-5 text-text-secondary">
-            {t("settings.personalization.memory.enableDescription")}
+            {t("settings.memory.enableDescription")}
           </div>
         </div>
         <Switch
           checked={memory?.enabled ?? false}
           onChange={() => void toggle(false)}
           disabled={!memory || memorySaving}
-          ariaLabel={t("settings.personalization.memory.enable")}
+          ariaLabel={t("settings.memory.enable")}
         />
       </SectionCardRow>
 
       <SectionCardRow>
         <div className="min-w-0">
           <div className="text-sm font-medium text-text-primary">
-            {t("settings.personalization.memory.auto")}
+            {t("settings.memory.auto")}
           </div>
           <div className="mt-0.5 max-w-2xl text-xs leading-5 text-text-secondary">
             {t(
               memory && memory.autoRemember === undefined
-                ? "settings.personalization.memory.upgrade"
-                : "settings.personalization.memory.autoHint",
+                ? "settings.memory.upgrade"
+                : "settings.memory.autoHint",
             )}
           </div>
         </div>
@@ -89,7 +89,7 @@ export default function MemorySettingsSection() {
           checked={memory?.autoRemember ?? false}
           onChange={() => void toggle(true)}
           disabled={!memory?.enabled || memory.autoRemember === undefined || memorySaving}
-          ariaLabel={t("settings.personalization.memory.auto")}
+          ariaLabel={t("settings.memory.auto")}
         />
       </SectionCardRow>
 

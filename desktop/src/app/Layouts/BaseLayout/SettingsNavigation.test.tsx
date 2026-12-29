@@ -34,7 +34,7 @@ function renderWorkspace() {
 }
 
 describe("SettingsNavigation", () => {
-  it("groups only the eight live settings destinations in reading order", () => {
+  it("groups only the seven live settings destinations in reading order", () => {
     renderWorkspace();
     const navigation = within(screen.getByRole("navigation", { name: "app.navigation.settings" }));
     const groups = navigation.getAllByRole("region");
@@ -44,11 +44,11 @@ describe("SettingsNavigation", () => {
       "settings.navigation.integrationGroup",
     ]);
     expect(groups.map((group) => within(group).getAllByRole("link").map((link) => link.getAttribute("href")))).toEqual([
-      ["/settings/general", "/settings/personalization", "/settings/speech"],
+      ["/settings/general", "/settings/speech"],
       ["/settings/providers", "/settings/agent", "/settings/roles"],
       ["/settings/browser", "/settings/channels"],
     ]);
-    expect(navigation.getAllByRole("link")).toHaveLength(8);
+    expect(navigation.getAllByRole("link")).toHaveLength(7);
     expect(screen.queryByText("UIChat Mira")).not.toBeInTheDocument();
     expect(navigation.getByRole("link", { current: "page" })).toHaveAccessibleName("settings.navigation.agent");
   });

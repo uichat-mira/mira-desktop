@@ -24,9 +24,6 @@ vi.mock("react-i18next", async (importOriginal) => {
 vi.mock("@/features/Settings/pages/General/index", () => ({
   default: () => null,
 }));
-vi.mock("@/features/Settings/pages/Personalization/index", () => ({
-  default: () => <div data-testid="personalization-page">personalization-page</div>,
-}));
 vi.mock("@/features/Settings/pages/ProviderSetting", () => ({ default: () => <div data-testid="provider-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Browser", () => ({ default: () => <div data-testid="browser-settings-page" /> }));
 vi.mock("@/features/Settings/pages/Personas/index", () => ({
@@ -123,20 +120,14 @@ describe("settings routes", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("includes general and personalization in preferences and mounts personalization", async () => {
+  it("keeps general settings and retires the preview-only personalization route", () => {
     renderNavigation();
 
     expect(screen.getByText("settings.navigation.general:/settings/general:preferences:10:exact:false")).toBeInTheDocument();
     expect(screen.queryByText(/model-setting/)).not.toBeInTheDocument();
     expect(screen.getByText("settings.navigation.providers:/settings/providers:intelligence:10:exact:false")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "settings.navigation.personalization:/settings/personalization:preferences:20:exact:false",
-      ),
-    ).toBeInTheDocument();
-
-    renderSettingsRoute("/settings/personalization");
-    expect(await screen.findByTestId("personalization-page")).toBeInTheDocument();
+    expect(screen.queryByText(/settings\.navigation\.personalization:/)).not.toBeInTheDocument();
+    expect(matchRoutes(routes, "/settings/personalization")).toBeNull();
   });
 
   it("omits the retired micro apps section from settings navigation", () => {

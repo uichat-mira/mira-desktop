@@ -240,3 +240,45 @@ it("keeps unavailable-source feedback inside the narrow details drawer", async (
     vi.unstubAllGlobals();
   }
 });
+
+const instructions = vi.hoisted(() => ({
+  getGeneralInstructions: vi.fn(), saveGeneralInstructions: vi.fn(),
+}));
+vi.mock("@/shared/api/generalInstructions", () => instructions);
+
+it("edits instructions while memory is off and requires confirmation to clear", async () => {
+  instructions.getGeneralInstructions.mockResolvedValueOnce({ text: "", revision: 0 })
+    .mockResolvedValueOnce({ text: "先给结论", revision: 1 });
+  instructions.saveGeneralInstructions.mockResolvedValue({});
+  render(<MemoryReader onChat={vi.fn()} onSettings={vi.fn()} onSource={vi.fn()} />);
+  const open = () => userEvent.click(screen.getByRole("button", { name: "通用指令" }));
+  await open();
+  const box = await screen.findByLabelText("希望 Mira 遵循的要求");
+  await userEvent.type(box, " 先给结论 ");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(instructions.saveGeneralInstructions).toHaveBeenCalledWith(0, "先给结论");
+  await open();
+  expect(await screen.findByLabelText("希望 Mira 遵循的要求")).toHaveValue("先给结论");
+  await userEvent.click(screen.getByRole("button", { name: "清空" }));
+  expect(instructions.saveGeneralInstructions).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: "确认清空" }));
+  expect(instructions.saveGeneralInstructions).toHaveBeenLastCalledWith(1, "");
+  expect(api.changeMemory).not.toHaveBeenCalled();
+});
+
+it("keeps a conflicting draft visible without overwriting a newer edit", async () => {
+  instructions.getGeneralInstructions.mockResolvedValueOnce({ text: "原稿", revision: 2 })
+    .mockResolvedValueOnce({ text: "最新版", revision: 3 });
+  instructions.saveGeneralInstructions.mockRejectedValue(Object.assign(new Error(), { code: "GENERAL_INSTRUCTIONS_CONFLICT" }));
+  render(<MemoryReader onChat={vi.fn()} onSettings={vi.fn()} onSource={vi.fn()} />);
+  await userEvent.click(screen.getByRole("button", { name: "通用指令" }));
+  const box = await screen.findByLabelText("希望 Mira 遵循的要求");
+  fireEvent.change(box, { target: { value: "一".repeat(501) } });
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  fireEvent.change(box, { target: { value: "草稿" } });
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(box).toHaveValue("草稿");
+  await userEvent.click(await screen.findByText("放弃草稿并重载"));
+  expect(await screen.findByDisplayValue("最新版")).toBeInTheDocument();
+  expect(instructions.saveGeneralInstructions).toHaveBeenCalledTimes(1);
+});

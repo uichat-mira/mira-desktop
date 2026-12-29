@@ -11,7 +11,6 @@ import {
   Bolt,
   AudioLines,
   Server,
-  SlidersHorizontal,
   UserRoundPen,
 } from "lucide-react";
 import RoleSettings from "@/features/Settings/pages/Personas/index";
@@ -58,16 +57,6 @@ const settingsRouteTree: SettingsRouteConfig[] = [
     path: "speech",
     ...lazyPage(() => import("@/features/Settings/pages/Speech")),
     nav: { labelKey: "settings.navigation.speech", icon: AudioLines, group: "preferences", order: 30 },
-  },
-  {
-    path: "personalization",
-    ...lazyPage(() => import("@/features/Settings/pages/Personalization/index")),
-    nav: {
-      labelKey: "settings.navigation.personalization",
-      icon: SlidersHorizontal,
-      group: "preferences",
-      order: 20,
-    },
   },
   {
     path: "providers",

@@ -125,3 +125,28 @@ it("rejects stale requests, invalid fields, foreign devices, other owners and re
   expect((await save(id, 1, prefs)).statusCode).toBe(404);
   expect(getSqlite().prepare("SELECT * FROM role_preferences WHERE role_id=?").get(id)).toBeUndefined();
 });
+
+it("keeps general instructions local, account-scoped and independent of memory", async () => {
+  const { app, user, service, owner } = fixture;
+  const send = (payload?: object, headers: Record<string, string> = user.headers) =>
+    app.inject({ method: payload ? "PATCH" : "GET", url: "/general-instructions", headers, payload });
+  const memory = await service.setEnabled(owner, false);
+  const text = "先给结论。\n解释原因。";
+  const write = { text, expectedRevision: 0 };
+  expect((await send()).json().data).toEqual({ text: "", revision: 0 });
+  expect((await send(write)).json().data).toEqual({ text, revision: 1 });
+  initializeRoleDatabase();
+  expect((await send()).json().data).toEqual({ text, revision: 1 });
+  expect((await send(undefined, account().headers)).json().data).toEqual({ text: "", revision: 0 });
+  expect((await send(write)).statusCode).toBe(409);
+  expect((await send({ ...write, text: "a".repeat(501) })).statusCode).toBe(400);
+  expect((await send({ ...write, userId: owner })).statusCode).toBe(400);
+  expect((await send(undefined, {})).statusCode).toBe(401);
+  for (const audience of ["cloud", "direct"]) {
+    const headers = { ...user.headers, "x-test-audience": audience };
+    expect((await send(undefined, headers)).statusCode).toBe(403);
+    expect((await send(write, headers)).statusCode).toBe(403);
+  }
+  expect((await send({ text: "  ", expectedRevision: 1 })).json().data).toEqual({ text: "", revision: 2 });
+  expect(await service.getOverview(owner)).toEqual(memory);
+});

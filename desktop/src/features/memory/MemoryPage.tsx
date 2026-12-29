@@ -12,10 +12,12 @@ import {
   Plus,
   Search,
   Settings2,
+  NotebookPen,
   X,
 } from "lucide-react";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
-import MemorySettingsSection from "@/features/Settings/pages/Personalization/MemorySettingsSection";
+import MemorySettingsSection from "./MemorySettingsSection";
+import GeneralInstructionsDialog from "./GeneralInstructionsDialog";
 import { MemoryWorkbench, inGroup, type MemoryGroup } from "./MemoryWorkbench";
 import { useChatRuntime, useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { revealChatMessage } from "@/features/chat/core/message-focus";
@@ -129,6 +131,7 @@ export function MemoryReader({
     setExpanded(undefined);
     setInput(value);
   };
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const ticket = useRef(0);
   const active = useRef<AbortController>();
@@ -350,6 +353,17 @@ export function MemoryReader({
               size="sm"
               variant="ghost"
               disabled={busy}
+              onClick={() => setInstructionsOpen(true)}
+              aria-label={say("通用指令", "General instructions")}
+              title={say("通用指令", "General instructions")}
+            >
+              <NotebookPen size={15} />
+              <span className="hidden sm:inline">{say("通用指令", "General instructions")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
               onClick={onSettings}
               aria-label={say("记忆设置", "Memory settings")}
             >
@@ -529,6 +543,7 @@ export function MemoryReader({
           }
         />
       </AppPageLayout>
+      {instructionsOpen && <GeneralInstructionsDialog onClose={() => setInstructionsOpen(false)} />}
       <ModalShell
         open={!!edit || !!preview}
         width={460}

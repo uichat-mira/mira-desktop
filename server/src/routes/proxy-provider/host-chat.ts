@@ -1,3 +1,4 @@
+import { readGeneralInstructions, instructionsStillAllowed } from "@/db/repositories/general-instructions";
 import { captureRole } from "@/services/role-admission";
 import type { PersonaSource } from "@/agent/persona-expression";
 import { threadModel } from "@/language-models/thread-model";
@@ -130,7 +131,7 @@ async function preflightHostChat(input: ConfiguredContextInput & { userId: numbe
     return await preflightConfiguredDurableChat(input);
   } catch (error) {
     if (error instanceof Error && error.message === "Persona settings exceed the model window.") {
-      throw badRequest("当前模型窗口无法容纳人格核心设定和本次问题，请缩短输入或切换模型。");
+      throw badRequest("当前模型窗口无法容纳通用指令、人格设定和本次问题，请缩短内容或切换模型。");
     }
     const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
     throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
@@ -213,6 +214,10 @@ export async function submitHostChat({
   const desktopPersona = audience === "desktop" && !channelBinding && !isRemoteCaller && !appendRequest;
   const roleId = privateContext && !scope.temporary ? thread.roleId : null;
   const role = roleId ? captureRole(userId, threadId, roleId, desktopPersona) : undefined;
+  const instructions = desktopPersona && !scope.temporary ? readGeneralInstructions(userId) : undefined;
+  const personaSource = instructions?.text
+    ? { ...(role?.source ?? { prompt: {} }), instructions }
+    : role?.source;
   const { learningEpoch, writeBarrier, ...admitted } = admitMemory(scope);
   let memoryScope: MemoryScope = admitted;
   // The desktop expression belongs to the immutable Run, never to a
@@ -240,7 +245,7 @@ export async function submitHostChat({
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
   const prepared = await preflightHostChat({
-    userId, messages, requestContextMessages, params: roleLlmParams, personaSource: role?.source,
+    userId, messages, requestContextMessages, params: roleLlmParams, personaSource,
   });
   // The lazy module load yields. Recheck ownership immediately before
   // the synchronous persistence/admission boundary.
@@ -253,6 +258,9 @@ export async function submitHostChat({
   if (channelAccess && !channelAccessCurrent(userId, threadId, channelAccess)) throw badRequest("Channel binding changed");
   if (privateMemoryAudience(userId, threadId, channelAccess) !== audience) throw tailConflict();
   role?.assertCurrent();
+  if (instructions?.text && !instructionsStillAllowed(userId, instructions.revision)) {
+    throw badRequest("通用指令已清除，请重新发送。");
+  }
   if (memoryScope.access && admitMemory(scope).access !== memoryScope.access) {
     memoryScope = { ...scope, disabled: true };
     requestContextMessages = requestContextMessages.filter(m => m.memoryProjection !== "memory");

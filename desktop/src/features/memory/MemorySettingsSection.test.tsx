@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/shared/i18n";
-import PersonalizationSettings from "./index";
+import MemorySettingsSection from "./MemorySettingsSection";
 
 const memoryApi = vi.hoisted(() => ({
   getMemoryOverview: vi.fn(),
@@ -22,7 +22,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   memoryApi.getMemoryEmbedding.mockResolvedValue({ provider: "builtin", model: "bge-small-zh-v1.5" });
 });
-describe("Personalization", () => {
+describe("Memory settings", () => {
   it("keeps the two switches and leaves the single record list on the Memory page", async () => {
     const overview = {
       enabled: true,
@@ -36,8 +36,7 @@ describe("Personalization", () => {
       enabled: false,
       autoRemember: true,
     });
-    render(<PersonalizationSettings />);
-    expect(screen.getByLabelText("Nickname")).toBeInTheDocument();
+    render(<MemorySettingsSection />);
     const main = screen.getByRole("switch", { name: "Enable memory" });
     const auto = screen.getByRole("switch", { name: "Remember preferences automatically" });
     await waitFor(() => expect(auto).toBeEnabled());
@@ -54,7 +53,7 @@ describe("Personalization", () => {
     const user = userEvent.setup();
     memoryApi.getMemoryOverview.mockResolvedValue({ enabled: true, records: [] });
     memoryApi.saveMemoryEmbedding.mockImplementation(async ({ credential, ...value }) => value);
-    render(<PersonalizationSettings />);
+    render(<MemorySettingsSection />);
     await user.click(await screen.findByRole("button", { name: "Use cloud" }));
     const grant = screen.getByRole("checkbox", { name: /private memories/ });
     const save = screen.getByRole("button", { name: "Authorize and switch" });
@@ -80,7 +79,7 @@ describe("Personalization", () => {
 
   it("does not opt a disabled legacy account in", async () => {
     memoryApi.getMemoryOverview.mockResolvedValue({ enabled: false, records: [] });
-    render(<PersonalizationSettings />);
+    render(<MemorySettingsSection />);
     await screen.findByText(/Upgrade the existing profile/);
     expect(screen.getByRole("switch", { name: "Enable memory" })).toHaveAttribute(
       "aria-checked",

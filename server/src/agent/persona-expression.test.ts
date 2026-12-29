@@ -16,7 +16,7 @@ it("compiles expression fields only and distinguishes inheritance from disabling
   expect(privateTerms).toEqual(["桅杆", "姐", "坦率", "先说分歧"]);
   expect(text).not.toContain("sentinel");
   for (const term of [...Object.values(source.prompt), ...privateTerms]) expect(text).toContain(term);
-  expect(text).toContain("本次明确要求、当前相处设置、通用表达偏好、底稿");
+  expect(text).toContain("本次明确要求、当前相处设置、本人填写的通用指令、记忆中的表达偏好、底稿");
   expect(text).toContain("公文、代码");
   expect(compilePersona(source, 1200).text).not.toContain("不用昵称");
   expect(compilePersona({ ...source, preferences: { address: { mode: "none" } } }, 1200).text)

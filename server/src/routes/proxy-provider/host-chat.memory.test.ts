@@ -18,6 +18,7 @@ import { migrateMemoryUser } from "@/memory/memory-migration";
 import { threadService } from "@/services/thread.service";
 import { roleService } from "@/services/role.service";
 import { rolePreferencesService } from "@/services/role-preferences.service";
+import { saveGeneralInstructions } from "@/db/repositories/general-instructions";
 import { captureRole } from "@/services/role-admission";
 import { fixtureMainModel } from "@/test-support/language-model-fixture";
 import { submitHostChat } from "./host-chat";
@@ -192,12 +193,13 @@ it("isolates desktop settings from memory, temporary turns, IM and forged input"
   expect(JSON.stringify(desktop.requestContextMessages)).toContain("PRIVATE-758");
   expect((await admit(id, { temporary: true, hints })).persona).toBeUndefined();
   expect((await admit(newThread(), { hints })).persona).toBeUndefined();
+  saveGeneralInstructions(userId, 0, "DESKTOP-ONLY-INSTRUCTIONS");
   for (const asOwner of [true, false]) {
     const threadId = makeThread();
     const binding = bindThread(userId, { ...address, threadId, asOwner });
     const input = await admit(threadId, { binding, hints });
     expect(input.persona).toBeUndefined();
-    expect(JSON.stringify(input)).not.toContain("PRIVATE-781");
+    expect(JSON.stringify(input)).not.toMatch(/PRIVATE-781|DESKTOP-ONLY-INSTRUCTIONS/);
     expect(JSON.stringify(input.requestContextMessages).includes("BASE-781")).toBe(asOwner);
     unbindThread(userId, binding.id);
   }
@@ -234,4 +236,28 @@ it("drops a preflight projection after the settings generation changes", async (
   expect(build).toHaveBeenCalledTimes(1);
   expect(input.memoryScope).toMatchObject({ disabled: true });
   expect(JSON.stringify(input.requestContextMessages)).not.toContain("PRIVATE-758");
+});
+
+it("adds explicit instructions to ordinary desktop turns with and without a persona even when memory is off", async () => {
+  await isolated.setEnabled(userId, false);
+  const id = newThread();
+  const text = "GENERAL-DESKTOP-ONLY";
+  saveGeneralInstructions(userId, 0, text);
+  const plain = await admit(id, { hints: { instructions: "FORGED", persona: { text: "FORGED" } } });
+  expect(plain.roleBinding).toBeUndefined();
+  expect(plain.persona?.text).toContain(text);
+  expect(plain.persona?.text).not.toMatch(/FORGED|底稿名称/);
+  expect(JSON.stringify(plain.requestContextMessages)).not.toContain(text);
+  expect((await admit(id, { temporary: true })).persona).toBeUndefined();
+  for (const name of ["A", "B"]) {
+    const role = roleService.createRole({ userId, name, status: "active", prompt: { style: "STYLE-" + name } });
+    rolePreferencesService.update(role.id, userId, 0, { tone: "TONE-" + name });
+    threadService.updateThread(id, userId, { roleId: role.id });
+    const turn = await admit(id);
+    expect(turn.persona?.text).toContain(text);
+    expect(turn.persona?.text).toContain("TONE-" + name);
+    expect(turn.persona?.text).not.toContain(name === "A" ? "TONE-B" : "TONE-A");
+  }
+  saveGeneralInstructions(userId, 1, "");
+  expect((await admit(id)).persona?.text).not.toContain(text);
 });

@@ -3,8 +3,9 @@ import { z } from "zod";
 import {
   rolePreferencesService, type InteractionPreferences,
 } from "@/services/role-preferences.service";
+import { readGeneralInstructions, saveGeneralInstructions } from "@/db/repositories/general-instructions";
 import { success } from "@/utils/index.js";
-import { badRequest, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, createRouteError, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 
 const path = "/roles/:id/preferences";
 const reset = z.object({ expectedRevision: z.number().int().nonnegative().safe() }).strict();
@@ -24,6 +25,22 @@ function report(result: InteractionPreferences | null) {
 }
 
 export function registerRolePreferences(app: FastifyInstance) {
+  const general = "/general-instructions";
+  const instructionEdit = reset.extend({ text: z.string().trim().max(500).refine(text => !text.includes("\0")) });
+  app.get(general, routeHandler("Failed to read general instructions", async request =>
+    success(readGeneralInstructions(localOwner(request))),
+  ));
+  app.patch(general, routeHandler("Failed to save general instructions", async request => {
+    const userId = localOwner(request);
+    const input = instructionEdit.safeParse(request.body);
+    if (!input.success) throw badRequest("Invalid general instructions");
+    const result = saveGeneralInstructions(userId, input.data.expectedRevision, input.data.text);
+    if (!result) throw createRouteError({
+      statusCode: 409, code: "GENERAL_INSTRUCTIONS_CONFLICT", message: "General instructions changed",
+    });
+    return success(result);
+  }));
+
   app.get<Params>(path, routeHandler<Params>("Failed to read role preferences", async request =>
     report(rolePreferencesService.get(request.params.id, localOwner(request))),
   ));

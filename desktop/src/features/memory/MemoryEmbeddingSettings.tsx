@@ -44,7 +44,7 @@ function modelSummary(current: MemoryEmbedding | null, label: (key: string) => s
 
 export default function MemoryEmbeddingSettings() {
   const { t } = useTranslation();
-  const label = (key: string) => t("settings.personalization.memory." + key);
+  const label = (key: string) => t("settings.memory." + key);
   const [current, setCurrent] = useState<MemoryEmbedding | null>();
   const [draft, setDraft] = useState<MemoryCloudModel>();
   const [saving, setSaving] = useState(false);
@@ -123,7 +123,7 @@ export default function MemoryEmbeddingSettings() {
             <input type="checkbox" className="mt-1" checked={draft.allowCloudTextEgress}
               onChange={event => edit({ allowCloudTextEgress: event.target.checked })} />
             <span className="min-w-0 break-words">
-              {t("settings.personalization.memory.disclose", {
+              {t("settings.memory.disclose", {
                 destination: (cf ? "Cloudflare · " : "") + (draft.endpoint.trim() || label("unset")),
                 model: draft.model.trim() || label("unset"),
               })}
