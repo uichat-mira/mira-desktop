@@ -86,8 +86,8 @@ const roleTranslations = {
     configuredCount: "已配置 {{count}} 项",
     drawer: {
       title: "角色模型参数",
-      hint: "为当前角色设置独立的生成参数。未填写的字段将继续沿用聊天侧默认值。",
-      note: "这些参数只影响当前角色发起的回复，不会改动其他角色或全局聊天设置。",
+      hint: "这些参数用于正式对话。最大输出留空并保存后，将沿用当前对话所选模型的输出设置。",
+      note: "试聊使用账号主模型的生成参数，不使用角色设置的最大输出。",
       close: "关闭模型参数抽屉",
       closeMask: "关闭角色模型参数",
     },
@@ -113,8 +113,9 @@ const roleTranslations = {
       },
       maxTokens: {
         label: "最大输出",
-        placeholder: "例如 1024",
-        tooltip: "限制单次回复的最大生成长度，用于控制篇幅和成本。",
+        placeholder: "继承对话模型",
+        tooltip: "以 token 为单位。设置后仍受对话模型的最大输出和本轮剩余空间限制。",
+        invalid: "请输入有效的正整数，或留空以继承模型设置。",
       },
       frequencyPenalty: {
         label: "重复惩罚",

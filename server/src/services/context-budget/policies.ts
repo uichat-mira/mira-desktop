@@ -1,31 +1,8 @@
+import { localModelBudget } from "@/language-models/model-budget.js";
 import type {
   ContextBudgetPolicy,
   ContextBudgetPolicyName,
 } from "./types.js";
-
-const DEFAULT_MODEL_CONTEXT_TOKENS = 8192;
-
-const MODEL_CONTEXT_WINDOWS: Array<{
-  pattern: RegExp;
-  tokens: number;
-}> = [
-  { pattern: /^qwen2\.5(?::|$)/i, tokens: 8192 },
-  { pattern: /^gpt-4\.1/i, tokens: 128000 },
-  { pattern: /^gpt-4o/i, tokens: 128000 },
-  { pattern: /^gpt-5/i, tokens: 128000 },
-];
-
-export const resolveModelContextTokens = (model?: string): number => {
-  const normalized = model?.trim();
-  if (!normalized) {
-    return DEFAULT_MODEL_CONTEXT_TOKENS;
-  }
-
-  return (
-    MODEL_CONTEXT_WINDOWS.find((entry) => entry.pattern.test(normalized))
-      ?.tokens ?? DEFAULT_MODEL_CONTEXT_TOKENS
-  );
-};
 
 const resolveReservedOutputTokens = (
   params: Record<string, unknown> | undefined,
@@ -38,9 +15,13 @@ const resolveReservedOutputTokens = (
 export const getContextBudgetPolicy = (input: {
   name: ContextBudgetPolicyName;
   model?: string;
+  contextWindow?: number;
   params?: Record<string, unknown>;
 }): ContextBudgetPolicy => {
-  const modelContextTokens = resolveModelContextTokens(input.model);
+  const { modelContextTokens, reservedOutputTokens: plainOutput } = localModelBudget({
+    contextWindow: input.contextWindow ?? 0,
+    maxTokens: resolveReservedOutputTokens(input.params, 0),
+  });
 
   if (input.name === "task-chat") {
     return {
@@ -58,7 +39,7 @@ export const getContextBudgetPolicy = (input: {
     return {
       name: input.name,
       modelContextTokens,
-      reservedOutputTokens: resolveReservedOutputTokens(input.params, 1024),
+      reservedOutputTokens: plainOutput,
       prefaceMaxTokens: 1200,
       instructionMaxTokens: 1200,
       payloadMaxTokens: 0,

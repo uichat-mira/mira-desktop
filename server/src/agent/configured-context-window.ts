@@ -55,7 +55,9 @@ function fixedContext(
   model: ConfiguredContextModel,
   options: { renderMemory?: (remaining: number) => string; planningPersona?: boolean } = {},
 ) {
-  const policy = getContextBudgetPolicy({ name: "plain-chat", model: model.id, params: { maxTokens: model.maxTokens } });
+  const policy = getContextBudgetPolicy({
+    name: "plain-chat", contextWindow: model.contextWindow, params: { maxTokens: model.maxTokens },
+  });
   const messages = state.messages.filter(m => m.requestContextScope !== "agent-execution");
   const latest = messages.at(-1);
   if (!latest) throw Error("Native candidate requires a current user text turn.");

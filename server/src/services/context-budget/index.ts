@@ -11,7 +11,7 @@ export {
   estimateMessagesTokens,
   estimateTextTokens,
 } from "./token-estimator.js";
-export { getContextBudgetPolicy, resolveModelContextTokens } from "./policies.js";
+export { getContextBudgetPolicy } from "./policies.js";
 import { packContextBudget } from "./packer.js";
 
 export const contextBudgetService = {

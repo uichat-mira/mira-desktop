@@ -48,7 +48,9 @@ export async function createRole(
 
 export async function updateRole(
   roleId: string,
-  payload: RoleMutationPayload,
+  payload: Omit<RoleMutationPayload, "llmProfile"> & {
+    llmProfile?: Omit<RoleLlmProfile, "maxTokens"> & { maxTokens?: number | null };
+  },
 ): Promise<RoleSummary> {
   return patch<RoleSummary>(`/roles/${roleId}`, payload);
 }

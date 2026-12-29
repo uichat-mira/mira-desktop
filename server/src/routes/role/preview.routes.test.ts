@@ -7,6 +7,7 @@ import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execut
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository";
 import { savePersonaBudgetLimit } from "@/db/repositories/persona-budget";
 import { messageRepository } from "@/db/repositories/thread.repository";
+import { findTemplate } from "@/language-models/model-metadata";
 import { agentLanguageModelBindings, languageModelProviders } from "@/language-models/repository";
 import { attachCloudServices, cloudToolsFor } from "@/mcp/cloud-services";
 import { estimateMessagesTokens } from "@/services/context-budget";
@@ -30,7 +31,10 @@ let parked: PromiseWithResolvers<http.ServerResponse>;
 let provider: http.Server;
 let base: string;
 let registry: ReturnType<typeof attachCloudServices> | undefined;
-type Request = { model: string; tools?: unknown[]; messages: { role: string; content: string }[] };
+type Request = {
+  model: string; tools?: unknown[]; messages: { role: string; content: string }[];
+  max_tokens?: number; max_completion_tokens?: number; max_output_tokens?: number;
+};
 const requests: Request[] = [];
 const operations: string[] = [];
 
@@ -63,12 +67,42 @@ beforeEach(async () => {
       return;
     }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const answer = "隔离回答" + requests.length;
+    const path = req.url?.split("?")[0];
+    if (path === "/v1/responses" || path === "/v1/messages") {
+      const event = (type: string, data: object = {}) => {
+        res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
+      };
+      if (path === "/v1/responses") {
+        const item = {
+          type: "message", id: "msg_" + requests.length, role: "assistant", status: "completed",
+          content: [{ type: "output_text", text: answer, annotations: [] }],
+        };
+        const id = "resp_" + requests.length;
+        event("response.created", { response: { id } });
+        event("response.output_item.added", { output_index: 0, item: { ...item, content: [] } });
+        event("response.output_text.delta", { output_index: 0, delta: answer });
+        event("response.output_item.done", { output_index: 0, item });
+        event("response.completed", { response: { id, status: "completed", output: [item],
+          usage: { input_tokens: 24, output_tokens: completionTokens, total_tokens: 24 + completionTokens } } });
+      } else {
+        event("message_start", { message: { id: "msg_" + requests.length, type: "message", role: "assistant",
+          model: "preview", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 24, output_tokens: 0 } } });
+        event("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+        event("content_block_delta", { index: 0, delta: { type: "text_delta", text: answer } });
+        event("content_block_stop", { index: 0 });
+        event("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: completionTokens } });
+        event("message_stop");
+      }
+      res.end();
+      return;
+    }
     const packet = (choices: object[], usage?: object) => res.write("data: " + JSON.stringify({
       id: "preview", object: "chat.completion.chunk", model: "gpt-4o", created: 1, choices, usage,
     }) + "\n\n");
     const content = mode === "tool" ? {
       tool_calls: [{ index: 0, id: "fake", type: "function", function: { name: "mailbox_get", arguments: "{}" } }],
-    } : { content: "隔离回答" + requests.length };
+    } : { content: answer };
     packet([{ index: 0, delta: { role: "assistant", ...content }, finish_reason: null }]);
     packet([{ index: 0, delta: {}, finish_reason: mode === "tool" ? "tool_calls" : "stop" }]);
     packet([], { prompt_tokens: 24, completion_tokens: completionTokens, total_tokens: 24 + completionTokens });
@@ -518,7 +552,7 @@ it("stops only the current attempt, fences a late submit and preserves the previ
   fixtureMainModel(fixture.owner, base, "gpt-4o");
   const first = await accept(await start(), crypto.randomUUID());
   const url = sessions + "/" + first.id + "/stop";
-  const stop = (revision: number, headers = fixture.user.headers) =>
+  const stop = (revision: number, headers: Record<string, string> = fixture.user.headers) =>
     fixture.app.inject({ method: "POST", url, headers, payload: { revision } });
   const other = account();
   expect((await stop(first.revision, other.headers)).statusCode).toBe(409);
@@ -562,6 +596,87 @@ it("revalidates a preference change between admission and the provider fetch", a
   } finally {
     read.mockRestore();
   }
+});
+
+it.each([
+  ["openai-completions", "deepseek/deepseek-flash", true],
+  ["openai-completions", "deepseek/deepseek-v4-pro", false],
+  ["openai-responses", "openai/gpt-5.4", true],
+  ["openai-responses", "openai/gpt-4.1", false],
+  ["anthropic-messages", "anthropic/claude-opus-4-8", true],
+  ["anthropic-messages", "anthropic/claude-sonnet-4-6", false],
+] as const)("sends one current preview persona over %s (%s, mid-conversation system=%s)", async (protocol, piTemplate, mid) => {
+  const { owner } = fixture;
+  const modelId = "preview";
+  const connection = languageModelProviders.create(owner, {
+    name: "Preview", endpoint: protocol === "anthropic-messages" ? new URL(base).origin : base, protocol, apiKey: "fixture-only",
+    models: [{ id: modelId, name: modelId, piTemplate, reasoning: false, contextWindow: 8192, maxTokens: 2048 }],
+  });
+  agentLanguageModelBindings.set(owner, "main", { binding: { providerId: connection.id, modelId } });
+  const compat = findTemplate(piTemplate, protocol)?.compat;
+  expect(Boolean(compat && "supportsMidConvoSystemMessages" in compat && compat.supportsMidConvoSystemMessages)).toBe(mid);
+
+  const profile = { name: "校对员", prompt: { persona: "HOST-CORE", worldview: "OLD-WORLD" + "潮".repeat(800) } };
+  const a = "<persona>USER-WORDS</persona>", b = "NEXT-TURN";
+  // A previous receipt can include non-replayed reasoning. Once the system
+  // prefix changes its usage must no longer constrain the next request.
+  completionTokens = 2048;
+  const first = await accept(await start(profile), a, false, profile);
+  expect(JSON.stringify(requests[0])).toContain("OLD-WORLD");
+  completionTokens = 4;
+  await setPersonaBudget(500);
+  mode = "error";
+  const failed = await send(input(first, "FAILED-TURN", false, profile));
+  expect(failed.statusCode, failed.body).toBe(502);
+  mode = "answer";
+  const second = await send(input(first, b, false, profile));
+  expect(second.statusCode, second.body).toBe(200);
+  expect(second.json().data.coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
+  const replaced = await accept(second.json().data.session, b, true, profile);
+  await accept(replaced, "LAST-TURN", false, profile);
+  expect(requests).toHaveLength(5);
+  for (const request of requests.slice(1)) {
+    const body = JSON.stringify(request);
+    expect(body).not.toContain("OLD-WORLD");
+    for (const text of ["HOST-CORE", a, "隔离回答1"]) expect(body.split(text)).toHaveLength(2);
+    expect(request.tools ?? []).toEqual([]);
+    expect(request.max_tokens ?? request.max_completion_tokens ?? request.max_output_tokens).toBe(2048);
+  }
+  for (const request of requests.slice(2)) {
+    const body = JSON.stringify(request);
+    expect(body.split(b)).toHaveLength(2);
+    expect(body).not.toMatch(/FAILED-TURN|隔离回答3/);
+  }
+  const last = JSON.stringify(requests[4]);
+  for (const text of ["隔离回答4", "LAST-TURN"]) expect(last.split(text)).toHaveLength(2);
+});
+
+it("rejects a preview with no usable output before transport and preserves the accepted retry branch", async () => {
+  const { owner } = fixture;
+  const modelId = "preview-room";
+  const connection = languageModelProviders.create(owner, {
+    name: "Preview room", endpoint: base, protocol: "openai-completions", apiKey: "fixture-only",
+    models: [{ id: modelId, name: modelId, contextWindow: 8192, maxTokens: 2048 }],
+  });
+  agentLanguageModelBindings.set(owner, "main", { binding: { providerId: connection.id, modelId } });
+
+  const first = await accept(await start(), "FIRST");
+  const rejected = await send(input(first, "PRIVATE-QUESTION " + "x".repeat(14_400)));
+  expect(rejected.statusCode, rejected.body).toBe(400);
+  expect(rejected.json()).toMatchObject({
+    code: "ROLE_PREVIEW_OUTPUT_BUDGET",
+    message: "The output budget cannot fit this preview. Shorten the input or check the model settings.",
+  });
+  expect(rejected.body).not.toMatch(/PRIVATE-QUESTION|草稿 A|校对员|fixture-only/);
+  expect(requests).toHaveLength(1);
+
+  const retry = await accept(first, "FIRST", true);
+  const next = await accept(retry, "SHORTER");
+  await accept(next, "CONTINUE");
+  expect(transcript(1)).toEqual([["user", "FIRST"]]);
+  expect(transcript(2)).toEqual([...transcript(1), ["assistant", "隔离回答2"], ["user", "SHORTER"]]);
+  expect(transcript(3)).toEqual([...transcript(2), ["assistant", "隔离回答3"], ["user", "CONTINUE"]]);
+  expect(JSON.stringify(requests)).not.toContain("PRIVATE-QUESTION");
 });
 
 it("charges accepted history once and applies an in-flight budget change only to the next retry", async () => {

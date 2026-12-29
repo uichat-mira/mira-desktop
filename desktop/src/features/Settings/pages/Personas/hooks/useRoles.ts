@@ -14,6 +14,11 @@ function content({ name, summary, tags, avatarId, prompt }: RoleContent): RoleCo
   return { name, summary, tags, avatarId, prompt };
 }
 
+function profileFields(profile?: RoleLlmProfile) {
+  const { maxTokens, ...sampling } = normalizeLlmProfile(profile);
+  return { sampling, output: maxTokens?.toString() ?? "" };
+}
+
 export function useRoles() {
   const t = useRoleTranslation();
   const [roles, setRoles] = useState<RoleSummary[]>([]);
@@ -30,7 +35,7 @@ export function useRoles() {
   const [activeField, setActiveField] = useState<RoleField | null>(null);
   const [fieldEditorValue, setFieldEditorValue] = useState("");
   const [fieldEditorKey, setFieldEditorKey] = useState(0);
-  const [profile, setProfile] = useState<RoleLlmProfile>();
+  const [profile, setProfile] = useState<ReturnType<typeof profileFields>>();
 
   const selectedRole = roles.find(role => role.id === selectedRoleId);
   const history = details?.history.personaId === selectedRoleId &&
@@ -38,7 +43,10 @@ export function useRoles() {
   const saved = history?.draft ?? (selectedRole && content(selectedRole));
   const draft = edits ?? saved;
   const isEdited = !!edits && JSON.stringify(edits) !== JSON.stringify(saved);
-  const draftLlmProfile = profile ?? normalizeLlmProfile(selectedRole?.llmProfile);
+  const { sampling, output } = profile ?? profileFields(selectedRole?.llmProfile);
+  const limit = Number(output);
+  const invalidOutput = output !== "" && (!/^\d+$/.test(output) || !Number.isSafeInteger(limit) || limit <= 0);
+  const draftLlmProfile = { ...sampling, ...(output && !invalidOutput ? { maxTokens: limit } : {}) };
 
   function focus(id: string) {
     select(id);
@@ -158,10 +166,12 @@ export function useRoles() {
   }
 
   function saveProfile() {
-    if (!selectedRole || !profile) return;
+    if (!selectedRole || !profile || invalidOutput) return;
+    const clear = !output && selectedRole.llmProfile.maxTokens !== undefined;
     void mutate(async () => {
       replace(await updateRole(selectedRole.id, {
-        expectedGeneration: selectedRole.generation, llmProfile: normalizeLlmProfile(profile),
+        expectedGeneration: selectedRole.generation,
+        llmProfile: clear ? { ...sampling, maxTokens: null } : draftLlmProfile,
       }));
       setProfile(undefined);
       message.success(t("llmProfile.messages.saved"));
@@ -211,11 +221,17 @@ export function useRoles() {
       setActiveField(null);
     },
     isLlmProfileDrawerOpen: profile !== undefined,
-    openLlmProfileDrawer: () => setProfile(normalizeLlmProfile(selectedRole?.llmProfile)),
+    outputField: { value: output, invalid: invalidOutput },
+    openLlmProfileDrawer: () => setProfile(profileFields(selectedRole?.llmProfile)),
     closeLlmProfileDrawer: () => setProfile(undefined),
     patchDraftLlmProfile: (key: keyof RoleLlmProfile, value: string) =>
-      setProfile(current => patchLlmProfileNumber(current ?? draftLlmProfile, key, value)),
-    resetDraftLlmProfile: () => setProfile(normalizeLlmProfile(selectedRole?.llmProfile)),
+      setProfile(current => {
+        const fields = current ?? profileFields(selectedRole?.llmProfile);
+        return key === "maxTokens"
+          ? { ...fields, output: value }
+          : { ...fields, sampling: patchLlmProfileNumber(fields.sampling, key, value) };
+      }),
+    resetDraftLlmProfile: () => setProfile(profileFields(selectedRole?.llmProfile)),
     handleSaveLlmProfile: saveProfile,
   };
 }

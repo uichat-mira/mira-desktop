@@ -6,6 +6,7 @@ import i18n from "@/shared/i18n";
 import "../i18n";
 import { Modal } from "@/shared/ui/Modal";
 import { useRoles } from "./useRoles";
+import RoleLlmProfileDrawer from "../components/RoleLlmProfileDrawer";
 import { showRoleRemoval } from "../components/RoleRemovalDialog";
 const loadHistory = vi.hoisted(() => vi.fn());
 const loadActivation = vi.hoisted(() => vi.fn());
@@ -172,6 +173,67 @@ test("useRoles persists llm profile from the drawer without sending unrelated fo
   assert.deepEqual(messageSuccessMock.mock.calls[0], [
     "Role model parameters saved",
   ]);
+});
+
+test("clearing a saved output cap requests deletion, and reopening shows inheritance", async () => {
+  listRolesMock.mockResolvedValue([{ ...baseRole, llmProfile: { ...baseRole.llmProfile, maxTokens: 512 } }]);
+  updateRoleMock.mockResolvedValue(baseRole);
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  act(() => result.current.openLlmProfileDrawer());
+  act(() => result.current.patchDraftLlmProfile("maxTokens", ""));
+  act(() => result.current.handleSaveLlmProfile());
+  await waitFor(() => assert.equal(result.current.isLlmProfileDrawerOpen, false));
+  assert.deepEqual(updateRoleMock.mock.calls[0], [baseRole.id, {
+    expectedGeneration: 4, llmProfile: { ...baseRole.llmProfile, maxTokens: null },
+  }]);
+  act(() => result.current.openLlmProfileDrawer());
+  assert.deepEqual(result.current.draftLlmProfile, baseRole.llmProfile);
+  act(() => result.current.patchDraftLlmProfile("temperature", "0.9"));
+  act(() => result.current.handleSaveLlmProfile());
+  await waitFor(() => assert.equal(result.current.isLlmProfileDrawerOpen, false));
+  assert.deepEqual(updateRoleMock.mock.calls[1][1].llmProfile, { temperature: 0.9 });
+});
+
+test("invalid output text stays editable, never clears a saved limit, and reset restores it", async () => {
+  const original = { ...baseRole, llmProfile: { ...baseRole.llmProfile, maxTokens: 512 } };
+  listRolesMock.mockResolvedValue([original]);
+  updateRoleMock.mockResolvedValue(baseRole);
+  function Editor() {
+    const roles = useRoles();
+    return <>
+      <button disabled={!roles.history} onClick={roles.openLlmProfileDrawer}>Open</button>
+      <RoleLlmProfileDrawer open={roles.isLlmProfileDrawerOpen} profile={roles.draftLlmProfile}
+        outputField={roles.outputField} saving={roles.busy} onClose={roles.closeLlmProfileDrawer}
+        onChange={roles.patchDraftLlmProfile} onReset={roles.resetDraftLlmProfile} onSave={roles.handleSaveLlmProfile} />
+    </>;
+  }
+  render(<Editor />);
+  const open = screen.getByRole("button", { name: "Open" });
+  await waitFor(() => assert.equal(open.hasAttribute("disabled"), false));
+  fireEvent.click(open);
+  const input = screen.getByLabelText<HTMLInputElement>("Max Output");
+  const save = screen.getByRole("button", { name: "Save" });
+  assert.equal(input.value, "512");
+  assert.ok(screen.getByText(/inherit the selected chat model/));
+  for (const value of ["0", "-3", "0.1", "1e3", "  ", "ABC", "9007199254740992"]) {
+    fireEvent.change(input, { target: { value } });
+    assert.equal(input.value, value);
+    assert.equal(input.getAttribute("aria-invalid"), "true");
+    assert.ok(save.hasAttribute("disabled"));
+    fireEvent.click(save);
+  }
+  assert.equal(updateRoleMock.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  assert.equal(input.value, "512");
+  assert.equal(input.getAttribute("aria-invalid"), "false");
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(save);
+  await waitFor(() => assert.equal(updateRoleMock.mock.calls.length, 1));
+  assert.equal(updateRoleMock.mock.calls[0][1].llmProfile.maxTokens, null);
+  await waitFor(() => assert.ok(!screen.queryByLabelText("Max Output")));
+  fireEvent.click(open);
+  assert.equal(screen.getByLabelText<HTMLInputElement>("Max Output").value, "");
 });
 
 test("a stale save keeps user edits and never silently retries", async () => {

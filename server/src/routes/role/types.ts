@@ -20,7 +20,7 @@ export interface RoleLlmProfileBody {
   temperature?: number;
   topP?: number;
   topK?: number;
-  maxTokens?: number;
+  maxTokens?: number | null;
   frequencyPenalty?: number;
   presencePenalty?: number;
 }

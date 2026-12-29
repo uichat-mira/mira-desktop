@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextBudgetService, estimateMessagesTokens } from "./index.js";
+import { contextBudgetService, estimateMessagesTokens, getContextBudgetPolicy } from "./index.js";
 import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
 
 const longText = (label: string, count: number) =>
@@ -11,6 +11,23 @@ const makeMessage = (role: NormalizedChatMessage["role"], content: string) => ({
 });
 
 describe("contextBudgetService", () => {
+  it("uses supplied limits, never a name prefix, while preserving the plain chat partitions", () => {
+    const policy = (model: string, contextWindow?: number) => getContextBudgetPolicy({
+      name: "plain-chat", model, contextWindow, params: { maxTokens: 16384 },
+    });
+    const unknown = policy("unlisted");
+    expect(unknown).toMatchObject({
+      modelContextTokens: 8192, reservedOutputTokens: 1024,
+      prefaceMaxTokens: 1200, historyMaxTokens: 6000,
+    });
+    for (const model of ["qwen2.5:relay", "gpt-4.1-relay", "gpt-4o-relay", "gpt-5-relay"]) {
+      expect(policy(model)).toEqual(unknown);
+      expect(policy(model, 65536)).toEqual({
+        ...unknown, modelContextTokens: 65536, reservedOutputTokens: 16384,
+      });
+    }
+  });
+
   it("keeps the latest user message while trimming long history", () => {
     const result = contextBudgetService.pack({
       policy: "rag-chat",

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { roleService, type RoleContent } from "@/services/role.service.js";
 import { success } from "@/utils/index.js";
-import { notFound, routeHandler } from "@/utils/route-errors.js";
+import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 import { roleRouteSchemas } from "./schemas.js";
 import type { RoleListQuery, RoleMutationBody } from "./types.js";
 
@@ -15,6 +15,16 @@ type Edit<Fields = unknown> = {
 function owned<T>(result: T | null) {
   if (!result) throw notFound(ROLE_NOT_FOUND_MESSAGE);
   return success(result);
+}
+
+// Fastify coerces numeric strings, booleans and single-item arrays before the handler.
+async function checkOutputType({ body }: { body: RoleMutationBody }) {
+  const profile = body?.llmProfile;
+  const value = profile?.maxTokens;
+  if (Array.isArray(body) || Array.isArray(profile) ||
+      (value !== undefined && value !== null && typeof value !== "number")) {
+    throw badRequest("Maximum output must be a positive integer.");
+  }
 }
 
 export const registerRoleRoutes = async (app: FastifyInstance) => {
@@ -50,7 +60,7 @@ export const registerRoleRoutes = async (app: FastifyInstance) => {
 
   app.post<{ Body: RoleMutationBody }>(
     "/roles",
-    { schema: roleRouteSchemas.createRole },
+    { schema: roleRouteSchemas.createRole, preValidation: checkOutputType },
     routeHandler("Failed to create role", async (request) => {
       const role = roleService.createRole({
         ...request.body,
@@ -62,7 +72,7 @@ export const registerRoleRoutes = async (app: FastifyInstance) => {
 
   app.patch<{ Params: { id: string }; Body: RoleMutationBody }>(
     "/roles/:id",
-    { schema: roleRouteSchemas.updateRole },
+    { schema: roleRouteSchemas.updateRole, preValidation: checkOutputType },
     routeHandler("Failed to update role", async (request) => {
       const role = roleService.updateRole(
         request.params.id,

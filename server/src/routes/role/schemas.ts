@@ -78,6 +78,15 @@ export const roleSchema = {
   },
 } as const;
 
+const outputLimit = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
+const profileInput = (allowClear: boolean) => ({
+  ...roleLlmProfileSchema,
+  properties: {
+    ...roleLlmProfileSchema.properties,
+    maxTokens: allowClear ? { ...outputLimit, type: ["integer", "null"] } : outputLimit,
+  },
+});
+
 const roleMutationBodySchema = {
   type: "object",
   additionalProperties: false,
@@ -96,7 +105,7 @@ const roleMutationBodySchema = {
       additionalProperties: false,
       properties: rolePromptSchema.properties,
     },
-    llmProfile: roleLlmProfileSchema,
+    llmProfile: profileInput(false),
   },
 } as const;
 
@@ -245,7 +254,11 @@ export const roleRouteSchemas = {
     summary: "Update role",
     body: {
       ...roleMutationBodySchema,
-      properties: { ...roleMutationBodySchema.properties, expectedGeneration: generation },
+      properties: {
+        ...roleMutationBodySchema.properties,
+        expectedGeneration: generation,
+        llmProfile: profileInput(true),
+      },
     },
   },
   deleteRole: {

@@ -239,6 +239,25 @@ it("accounts for a missing window and output estimate locally without inventing 
   expect(model).toEqual({ id: "unlisted", contextWindow: 0, maxTokens: 0 });
 });
 
+it("uses one local allowance for preview, chat and projection when only the output ceiling is known", () => {
+  const previous = { role: "assistant" as const, content: "上一次回答" };
+  const latest = { role: "user" as const, content: "接着说" };
+  const state = { messages: [previous, latest] };
+  const expected = 8192 - 1024 - estimateMessagesTokens(state.messages);
+  for (const id of ["unlisted", "gpt-5-relay"]) {
+    const model = { id, contextWindow: 0, maxTokens: 65536 };
+    const plan = planPersonaWindow(state, model);
+    expect(plan.available).toBe(expected);
+    expect(personaBudget({ messages: [latest] }, model, { historyTokens: estimateMessagesTokens([previous]) }))
+      .toBe(expected);
+    const { snapshot: persona } = compilePersona(longDraft, plan.available, plan.ceiling);
+    const projected = projectConfiguredContextWindow({ ...state, persona }, model);
+    expect(projected.latest).toEqual(latest);
+    expect(projected.history).toEqual([previous]);
+    expect(model).toEqual({ id, contextWindow: 0, maxTokens: 65536 });
+  }
+});
+
 it("counts the retained tail once and excludes old attachments and execution-only context", () => {
   const model = { id: "small", contextWindow: 8192, maxTokens: 1024 };
   const question = { role: "user" as const, content: "换成红色" };

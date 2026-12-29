@@ -117,6 +117,44 @@ it("atomically upgrades legacy roles, including bound drafts, after an interrupt
   expect(getSqlite().pragma("foreign_key_check")).toEqual([]);
 });
 
+it("sets, preserves and explicitly clears a role output override across database reopens", async () => {
+  initializeRoleDatabase();
+  const created = await send("POST", "/roles", { ...content, llmProfile: profile });
+  const { id, revisionId } = created.json().data;
+  const base = `/roles/${id}`;
+  const update = async (expectedGeneration: number, llmProfile: object) => {
+    const response = await send("PATCH", base, { expectedGeneration, llmProfile });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json().data.llmProfile;
+  };
+  expect(await update(1, { maxTokens: 768 })).toEqual({ ...profile, maxTokens: 768 });
+  const retained = { ...profile, topP: 0.8 };
+  expect(await update(2, { topP: 0.8 })).toEqual({ ...retained, maxTokens: 768 });
+  resetDatabaseClients();
+  expect((await read(base)).llmProfile).toEqual({ ...retained, maxTokens: 768 });
+  expect(await update(3, { maxTokens: null })).toEqual(retained);
+  resetDatabaseClients();
+  const reopened = await read(base);
+  expect(reopened.llmProfile).toEqual(retained);
+  expect(reopened.revisionId).toBe(revisionId);
+  expect(await update(4, { maxTokens: 1 })).toEqual({ ...retained, maxTokens: 1 });
+});
+
+it("rejects invalid role output overrides without coercion or partial saves", async () => {
+  initializeRoleDatabase();
+  const original = { ...profile, maxTokens: 512 };
+  const created = await send("POST", "/roles", { ...content, llmProfile: original });
+  const base = `/roles/${created.json().data.id}`;
+  expect((await send("POST", "/roles", { llmProfile: { maxTokens: null } })).statusCode).toBe(400);
+  for (const maxTokens of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "256", "", true, [3], {}]) {
+    const llmProfile = { maxTokens, temperature: 0.1 };
+    const patch = await send("PATCH", base, { expectedGeneration: 1, llmProfile });
+    expect(patch.statusCode, JSON.stringify(maxTokens)).toBe(400);
+    expect((await send("POST", "/roles", { ...content, llmProfile })).statusCode).toBe(400);
+  }
+  expect(await read(base)).toMatchObject({ generation: 1, llmProfile: original });
+});
+
 it("publishes one draft, preserves old versions and rejects stale, missing and cross-owner writes", async () => {
   initializeRoleDatabase();
   const seeding = getSqlite().prepare("SELECT COUNT(*) AS n FROM role_revisions").get();

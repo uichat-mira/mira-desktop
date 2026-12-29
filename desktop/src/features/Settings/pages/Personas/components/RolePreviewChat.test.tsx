@@ -305,6 +305,45 @@ it.each([
   expect(sendPreview).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the accepted branch and explains an output budget rejection without exposing the body", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("第一答", 1))
+    .mockRejectedValueOnce(apiError("ROLE_PREVIEW_OUTPUT_BUDGET"))
+    .mockResolvedValueOnce(answered("第二答", 2));
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  expect(screen.getByText(/账号主模型.*最大输出/)).toBeVisible();
+  type("起始");
+  click("发送");
+  await screen.findByText("第一答");
+  type("继续");
+  click("发送");
+  await screen.findByText(/可用回答空间不足/);
+  expect(screen.queryByText(/provider-private/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "人格预算" })).toBeNull();
+  expect(screen.getByText("第一答")).toBeVisible();
+  expect(screen.getByRole("textbox")).toHaveValue("继续");
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+  click("同题重试");
+  await screen.findByText("第二答");
+  expect(openPreviewSession).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(sendPreview).mock.calls[2][0]).toEqual(vi.mocked(sendPreview).mock.calls[1][0]);
+});
+
+it("distinguishes the main model output budget from persona settings in English", async () => {
+  await i18n.changeLanguage("en-US");
+  vi.mocked(sendPreview).mockRejectedValueOnce(apiError("ROLE_PREVIEW_OUTPUT_BUDGET"));
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  expect(screen.getByText(/main model settings.*Max Output/)).toBeVisible();
+  type("Continue");
+  click("Send");
+  await screen.findByText(/too little room for a reply/);
+  expect(screen.queryByText(/provider-private/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry question" })).toBeEnabled();
+});
+
 it("lets the user adjust the budget and explicitly retry without losing accepted turns", async () => {
   vi.mocked(getPersonaBudget).mockResolvedValueOnce({ maxTokens: 100 });
   vi.mocked(updatePersonaBudget).mockResolvedValueOnce({ maxTokens: null });

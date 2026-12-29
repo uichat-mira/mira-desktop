@@ -1,6 +1,6 @@
 # 人格试聊
 
-对应 [#787](https://github.com/uichat-mira/mira-desktop/issues/787)、[#823](https://github.com/uichat-mira/mira-desktop/issues/823) 和 [#824](https://github.com/uichat-mira/mira-desktop/issues/824)。查看设定只显示本机编辑稿。手动发送时，主模型会收到问题、当前身份、预算内保留的底稿字段和连续模式下本次试聊的有效前文。本人勾选后才会发送该人格的相处设置。远程提供方可能计费。停止不保证撤销已经发出的请求或费用。
+对应 [#787](https://github.com/uichat-mira/mira-desktop/issues/787)、[#823](https://github.com/uichat-mira/mira-desktop/issues/823)、[#824](https://github.com/uichat-mira/mira-desktop/issues/824)、[#832](https://github.com/uichat-mira/mira-desktop/issues/832) 和 [#834](https://github.com/uichat-mira/mira-desktop/issues/834)。查看设定只显示本机编辑稿。手动发送时，主模型会收到问题、当前身份、预算内保留的底稿字段和连续模式下本次试聊的有效前文。本人勾选后才会发送该人格的相处设置。远程提供方可能计费。停止不保证撤销已经发出的请求或费用。
 
 ## 接口
 
@@ -42,6 +42,7 @@
 | --- | --- |
 | 400 / 404 | 检查输入或可用的相处设置 |
 | 400 `PERSONA_BUDGET_EXCEEDED` | 必要设定放不下。可调高个人上限、恢复自动、缩短输入或换用更大窗口的模型，再手动发送 |
+| 400 `ROLE_PREVIEW_OUTPUT_BUDGET` | 出站检查发现回答空间不足或输出设置无法兑现。该请求未发给提供方。缩短输入或检查模型设置后手动重试，失败不会替换上次有效回答 |
 | 409 `ROLE_PREVIEW_CONFLICT` | 仍在生成、序号过期或重答题目不符。拒绝提交 |
 | 409 `ROLE_PREVIEW_EXPIRED` | 会话不可用或设定变化。重新开始 |
 | 409 `ROLE_PREVIEW_LIMIT` | 会话槽、轮次、尝试次数或上下文预算不足。释放旧会话后再试 |
@@ -67,10 +68,14 @@
 
 试聊复用[正式表达编译](persona-expression.md)、主模型解析、推理强度规则与网络代理。单题结束即释放 Pi Durable 内存会话。连续模式使用独立的 Harness 和 MemoryStorage。追问从最近成功的回答分叉，重答从该轮之前的回答分叉。没有父节点时新建空对话。原始问答由 Pi 管理，失败和被替换的分支不会成为下一轮前文。
 
+试聊只有宿主写入系统指令。发送前，Pi 的 `collapseSystemMessages` 将有效分支上历次 `instructions` 更新归并成一份当前人格。归并结果沿用最近一次更新的原始时间，让 Pi 在人格变化后重新估算输入。这个操作只影响出站请求。用户问题和模型回答中的 `<persona>` 等文本原样保留。
+
 注册表为空，关闭自动压缩、SDK 和 Durable 自动重试。试聊不读取正式线程、长期记忆或本机答复，不发现或调用连接器与工具，不触发审批、标题、通知或学习任务。
 
 ## 复验
 
 服务端运行 `pnpm --dir server exec vitest run src/services/role-preview-sessions.test.ts src/routes/role/preview.routes.test.ts src/agent/persona-expression.test.ts src/agent/durable-runtime/persona-projection.test.ts`。在隔离 SQLite、合成账号和真实 Pi 下检查编译结果、提供方最终请求、跨用户隔离、授权变化、重答、上限、超时、主动停止和断连。比较 SQLite 写入计数与记忆快照，并让受控端点返回错误和伪工具调用。
+
+服务端测试同时覆盖 OpenAI Completions、OpenAI Responses 和 Anthropic Messages，每种协议分别使用支持和不支持中途系统消息的模板。首轮带入世界观，调低上限后依次模拟失败、追问、重答和下一问。核对每份出站正文只含一次当前人格，已省略的世界观没有被旧指令带回。另用回答空间不足的请求核对提供方没有收到调用，随后用原会话序号重答上次成功的问题，再缩短失败的问题继续追问。
 
 桌面运行 `pnpm --dir desktop exec vitest run src/features/Settings/pages/Personas`。在隔离的 Electron 环境中用本机受控提供方核对新建、历史版本、导入、失败、关闭和重开。受控回执只能验证请求内容和交互行为，语言效果需另行盲评。

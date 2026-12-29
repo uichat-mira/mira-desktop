@@ -56,7 +56,7 @@ export interface RoleMutationInput {
   status?: RoleStatus;
   tags?: string[];
   prompt?: Partial<RolePromptResponse>;
-  llmProfile?: Partial<RoleLlmProfileResponse>;
+  llmProfile?: Omit<RoleLlmProfileResponse, "maxTokens"> & { maxTokens?: number | null };
 }
 
 const DEFAULT_PROMPT: RolePromptResponse = {
@@ -134,7 +134,7 @@ const normalizePrompt = (prompt: Partial<RolePromptResponse> | undefined) => {
 };
 
 const sanitizeRoleLlmProfile = (
-  profile: Partial<RoleLlmProfileResponse> | undefined,
+  profile: RoleMutationInput["llmProfile"],
 ): RoleLlmProfileResponse => {
   const nextProfile = profile ?? {};
   const sanitized: RoleLlmProfileResponse = {};
@@ -148,6 +148,7 @@ const sanitizeRoleLlmProfile = (
   if (typeof nextProfile.topK === "number") {
     sanitized.topK = nextProfile.topK;
   }
+  // A PATCH null overrides the existing value during the merge, then drops out of storage.
   if (typeof nextProfile.maxTokens === "number") {
     sanitized.maxTokens = nextProfile.maxTokens;
   }

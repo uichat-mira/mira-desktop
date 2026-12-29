@@ -1,7 +1,7 @@
 ---
 status: current
 owner: language-models
-last_verified: 2026-12-21
+last_verified: 2026-12-30
 layer: raw-source
 module: LanguageModels
 feature: LanguageModelSettingsAPI
@@ -66,10 +66,28 @@ related:
 
 ## 主模型运行链路
 
-- `main-model.ts` 只解析当前账户的 main 绑定；Durable Main/Child 使用同一 Pi 原生模型注册逻辑。Child 默认共享 Main，不读取旧 agentTask。历史会话的模型身份不自动迁移。
+- `main-model.ts` 优先解析明确选择的线程模型，未指定时使用当前账号的 main 绑定。Durable Main/Child 使用同一 Pi 原生模型注册逻辑。Child 默认共享 Main，不读取旧 agentTask。历史会话的模型身份不自动迁移。
 - 自动匹配优先使用精确 ID、协议与端点，输入模态及窗口可复用 Pi 同 ID 一致值。未知窗口传 0，未知输出上限不向 OpenAI 协议填入虚构值，Claude 要求显式设置输出上限。未知窗口不触发 Pi 原生阈值压缩；未知图像/推理能力不宣称支持。普通对话沿用现有原生上下文投影；文件解析后进入 Pi 文本输入，图片使用本地上传或 inline，不传宿主文件路径。
 - 原生 ModelRef 由账户、接入商 ID、明确协议、端点及模型运行参数生成非凭据指纹；Run 在 admission 保存该身份，恢复时继续使用已有身份校验。改变绑定拒绝恢复，不重新执行旧工具。
 - 本地契约验证涵盖 Main/Child 同模型、实际 tool call/receipt、协议路径、图像、SOCKS5、空闲超时、会话身份及普通对话流式。2026-12-21 主会场通过 OpenAI Chat Completions 在隔离配置使用 `deepseek/deepseek-flash` 模板验证 `deepseek-v4.1-flash-1214`，随机色块识别及主智能体读取合成 PNG 均通过。
+
+### 单次输出校验
+
+[#833](https://github.com/uichat-mira/mira-desktop/issues/833) 的 `resolveModelBudget` 保留窗口、模型上限、请求上限及各字段来源。生效上限取有效值中较小者。未知时沿用 Pi 的 0 标记，缺失和非法输入分开处理。人格装配使用的[本地估算](persona-expression.md)不写入模型或请求。正式角色参数与[隔离试聊](role-preview.md)采用各自选定的配置。
+
+[#834](https://github.com/uichat-mira/mira-desktop/issues/834) 在 `main-model.ts` 注册的原生适配器上组合 `onPayload`。正式主答、子任务、重试、试聊和原生摘要均按当次展开后的消息调用 Pi 的 `estimateContextTokens` 和 `clampMaxTokensToContext`。最终检查在调用方的载荷回调之后，网络层的发送授权和取消检查仍然生效。
+
+| 条件 | 行为 |
+| --- | --- |
+| OpenAI 主答无输出上限 | 移除原生适配器合成的输出字段。已知窗口仍检查输入后剩余空间。无法得知真实上限时不显示 1 |
+| 显式任务上限 | 保留原生摘要等请求自带的上限。Claude 按本次上限约束思考与回答的合计，不修改注册模型 |
+| 协议字段冲突 | 上限被移除、被抬高、出现多个字段或越过 Pi 允许的量时拒发。模板本来就省略可选字段且用户未指定时允许省略 |
+| 固定思考预算 | 共享上限须留出 Pi 的 `MIN_ANSWER_TOKENS`。Anthropic 的 `enabled` 还要求思考量至少为 1,024，`adaptive` 不套用此下限 |
+| 普通回答 | P0 暂按收紧幅度判断。仅当损失量至少等于剩余量，且剩余量低于 Pi 的回答预留时拦截。未指定上限且只知道窗口时，用本地回答预留比较窗口余量。后续由 [#835](https://github.com/uichat-mira/mira-desktop/issues/835) 的单轮规划接管 |
+
+正式对话在被拦截时说明空间不足或设置冲突。试聊返回 `ROLE_PREVIEW_OUTPUT_BUDGET`，保留可用分支。每次绑定只在内存保留主答的输入估算、请求量、Pi 收紧值、协议上限和显式思考量。子任务、摘要不覆盖主答。发生截断时只呈现可确定的协议上限。错误不回显模型收到的内容。
+
+本机复验可运行 `pnpm --dir server exec vitest run src/language-models/ src/agent/durable-runtime/output-budget.test.ts src/routes/role/preview.routes.test.ts`。使用隔离数据、内存传输或本机受控端点，覆盖协议字段、原生阻塞压缩、实际截断回执与拒发。
 
 ## 第三批清退边界（历史）
 

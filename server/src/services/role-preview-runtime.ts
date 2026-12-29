@@ -1,7 +1,8 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createRegistry, Harness, MemoryStorage, type AgentChange, type Conversation, type EntryId } from "@earendil-works/pi-durable";
-import type { Models } from "pi-ai-durable";
+import { collapseSystemMessages, normalizeContext, type Context, type Models } from "pi-ai-durable";
 import { readNativeAnswer } from "@/agent/durable-runtime/native-answer";
+import { isOutputBudgetFailure, OutputBudgetError } from "@/language-models/output-budget";
 import { assertModelSend, beforeModelSend } from "@/language-models/request-guard";
 import { estimateMessagesTokens } from "./context-budget";
 
@@ -10,6 +11,20 @@ export type PreviewHead = {
   answer: EntryId;
   historyTokens: number;
 };
+
+// With no tools or extensions, the preview owns the instructions section.
+// Replay its patches before Pi estimates the request, even for APIs that
+// accept system updates mid-conversation. Leave the fork itself untouched.
+function previewTranscript(context: Context) {
+  const transcript = normalizeContext(context);
+  const current = collapseSystemMessages(transcript);
+  // Pi folds patches onto the first timestamp. The prefix was actually
+  // rendered at the last change, so older usage cannot describe it.
+  const latest = transcript.messages.filter(m => m.role === "system").at(-1);
+  const prefix = current.messages[0];
+  if (latest && prefix?.role === "system") current.messages[0] = { ...prefix, timestamp: latest.timestamp };
+  return current;
+}
 
 // Use the host's last transport check, including on a fork. No extension,
 // host tools or official thread state participate in a preview.
@@ -22,9 +37,9 @@ function guardedModels(models: Models, verify: () => void) {
     },
   });
   scoped.stream = (model, context, options) =>
-    models.stream(model, context, Object.assign({}, options, guard(options)));
+    models.stream(model, previewTranscript(context), Object.assign({}, options, guard(options)));
   scoped.streamSimple = (model, context, options) =>
-    models.streamSimple(model, context, Object.assign({}, options, guard(options)));
+    models.streamSimple(model, previewTranscript(context), Object.assign({}, options, guard(options)));
   return scoped;
 }
 
@@ -40,6 +55,7 @@ async function submit(conversation: Conversation, question: string, signal: Abor
   try {
     if (signal.aborted) stop();
     const result = await submission.wait(ctx);
+    if (isOutputBudgetFailure(result)) throw new OutputBudgetError();
     if (result.status !== "done" || result.type !== "input" || !result.answer) throw Error("No answer");
     return result.answer;
   } finally {

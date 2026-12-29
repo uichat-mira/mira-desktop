@@ -86,8 +86,8 @@ const roleTranslations = {
     configuredCount: "{{count}} configured",
     drawer: {
       title: "Role Model Parameters",
-      hint: "Set dedicated generation parameters for this role. Blank fields continue to use the chat defaults.",
-      note: "These settings only affect replies generated with this role and do not change other roles or the global chat setup.",
+      hint: "These settings apply in regular chats. Clear Max Output and save to inherit the selected chat model’s output settings.",
+      note: "Previews use the account’s main model settings and ignore the role’s output cap.",
       close: "Close model parameters drawer",
       closeMask: "Close role model parameters",
     },
@@ -113,8 +113,9 @@ const roleTranslations = {
       },
       maxTokens: {
         label: "Max Output",
-        placeholder: "For example 1024",
-        tooltip: "Caps the maximum length of a single reply to control verbosity and cost.",
+        placeholder: "Inherit from chat model",
+        tooltip: "Measured in tokens. The chat model’s output limit and the available space this turn still apply.",
+        invalid: "Enter a valid positive whole number or leave blank to inherit the model setting.",
       },
       frequencyPenalty: {
         label: "Frequency Penalty",

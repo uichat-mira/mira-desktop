@@ -93,7 +93,7 @@ export default function RolePreviewChat({
           </div>
         </div>
         <p className="text-xs leading-5 text-text-secondary">
-          {t(continuous ? "preview.continuousHint" : "preview.hint")}
+          {t("preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
         </p>
       </div>
 

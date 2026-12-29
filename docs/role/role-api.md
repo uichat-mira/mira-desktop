@@ -112,29 +112,23 @@ Service 默认：
 
 ## 更新
 
-PATCH 按字段 merge：
+桌面端通过 `PATCH /roles/:id` 提交当前 `expectedGeneration` 和修改内容。服务按字段合并，`prompt` 和 `llmProfile` 分别按子字段合并。省略的字段保留原值。
 
-- 未传字段保持原值；
-- prompt 按七个子字段 merge；
-- llmProfile 按参数 merge；
-- 不能通过传 null 清除单个 LLM Profile 参数，因为 schema 只接受 number；
-- 桌面端清除参数时会省略该 key，但 Service merge 会保留旧值。
+### 角色最大输出
 
-### 当前参数清除缺口
+| PATCH 中的 `llmProfile.maxTokens` | 保存结果 |
+| --- | --- |
+| 省略，或省略整个 `llmProfile` | 保留原有设置 |
+| 正安全整数 | 设置角色的单次回复上限，单位为 token |
+| `null` | 删除该项。后续读取的 `llmProfile` 省略该键，其他参数不受影响 |
 
-桌面 `normalizeLlmProfile` 会把空输入从 payload 中移除；Backend `updateRole` 又把 payload 与 existing profile 合并。
+例如，清空已保存的最大输出时，抽屉会显式提交删除标记。重置按钮只撤销本次编辑。
 
-结果：
-
-```text
-用户清空某个已保存参数
-→ PATCH 中缺少该 key
-→ existing value 被保留
+```json
+{ "expectedGeneration": 4, "llmProfile": { "maxTokens": null } }
 ```
 
-因此当前 LLM Profile Drawer 的“清空单项”不能可靠删除已保存参数；Reset 也只是恢复本地值。
-
-这是 Medium 配置缺陷。本轮只记录，不修改 API。
+正式对话默认沿用当前对话模型的输出设置。设置角色上限后，有效值受模型输出上限和本轮可用空间约束。单题和连续试聊都使用账号主模型的生成参数，勾选相处设置也不会带入角色的最大输出。人格预算另外控制输入中的人格段。
 
 ## 字段规范化
 
@@ -155,10 +149,7 @@ PATCH 按字段 merge：
 
 ### LLM Profile
 
-- 只保留 number；
-- 没有范围约束；
-- 没有 provider capability 校验；
-- topK / maxTokens 没有整数与正数约束。
+创建时可省略 `maxTokens`。创建或更新时，非空上限必须是 1 至 `Number.MAX_SAFE_INTEGER` 之间的 JSON 整数。字符串、布尔值、数组、小数、零和负数均返回 400，整次修改不写入。只有更新时可用 `null` 清空上限。其余采样参数仍按原有数值约定保存。
 
 ## 权限
 
@@ -222,13 +213,12 @@ Role 数据库初始化时：
 - create；
 - list；
 - incremental update；
-- llmProfile merge；
+- `llmProfile` 局部更新、最大输出清空、非法输入拒绝与重新打开数据库后的回读；
 - delete。
 
 当前没有专项覆盖：
 
 - 删除后 Thread 保留；
 - active / draft 与 Runtime 一致性；
-- LLM Profile 单项清除；
-- 参数范围；
+- 其余采样参数的范围；
 - 新用户 starter seed。

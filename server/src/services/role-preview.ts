@@ -5,6 +5,7 @@ import { renderPersonaSection, type PersonaSource } from "@/agent/persona-expres
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { roleRepository } from "@/db/repositories/role.repository";
 import { readRoleGrant } from "@/db/role-lifecycle";
+import { OutputBudgetError } from "@/language-models/output-budget";
 import { resolveMainModel } from "@/language-models/main-model";
 import { createRouteError, notFound } from "@/utils/route-errors";
 import { getContextBudgetPolicy } from "./context-budget";
@@ -97,7 +98,7 @@ export async function runPreviewTurn(userId: number, draft: Preview, signal: Abo
     }, draft.question, stop, verify, parent);
     verify();
     return { head, reply: { ...display, ...reply, coverage } };
-  } catch {
+  } catch (error) {
     // Provider errors can contain the submitted draft. Never echo or log their bodies.
     if (stale) throw expiredPreview();
     if (timeout.aborted) throw createRouteError({
@@ -105,6 +106,10 @@ export async function runPreviewTurn(userId: number, draft: Preview, signal: Abo
     });
     if (signal.aborted) throw createRouteError({
       statusCode: 499, code: "ROLE_PREVIEW_CANCELLED", message: "Preview cancelled.",
+    });
+    if (error instanceof OutputBudgetError) throw createRouteError({
+      statusCode: 400, code: "ROLE_PREVIEW_OUTPUT_BUDGET",
+      message: "The output budget cannot fit this preview. Shorten the input or check the model settings.",
     });
     throw createRouteError({
       statusCode: 502, code: "ROLE_PREVIEW_FAILED", message: "The model could not complete this preview.",

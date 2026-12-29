@@ -142,6 +142,7 @@ function PersonaManager() {
         onClose={manager.closeFieldDrawer} onChange={manager.setFieldEditorValue}
         onReset={manager.resetFieldEditor} onSave={manager.handleSaveField} />
       <RoleLlmProfileDrawer open={manager.isLlmProfileDrawerOpen} profile={manager.draftLlmProfile}
+        outputField={manager.outputField}
         saving={busy} onClose={manager.closeLlmProfileDrawer} onChange={manager.patchDraftLlmProfile}
         onReset={manager.resetDraftLlmProfile} onSave={manager.handleSaveLlmProfile} />
     </>

@@ -1,5 +1,7 @@
+import { resolveModelBudget } from "./model-budget";
+import { createOutputGuard, modelForGeneration } from "./output-budget";
 import { assertModelSend } from "./request-guard";
-import { createModels, createProvider, type Model, type Api, type ProviderStreams } from "pi-ai-durable";
+import { createModels, createProvider, type Model, type ProviderStreams } from "pi-ai-durable";
 import { agentLanguageModelBindingInputSchema } from "./config";
 import { mainModelEffort, modelMetadata } from "./model-metadata.js";
 import type { LanguageModelProtocol } from "@ui-chat-mira/core/language-models";
@@ -7,17 +9,6 @@ import { createInvocationInputHash } from "@/agent/approval-fingerprint";
 import { createProxyAwareFetch, withModelBodyIdleTimeout } from "@/services/model-network";
 import { agentLanguageModelBindings, languageModelProviders } from "./repository";
 import { nativeLanguageModelApis } from "./pi-runtime";
-
-// Pi's simple stream supplies a numeric budget even for an unknown model.
-// Omit that synthesized field only for requests without an explicit budget.
-function omitUnknownBudget(payload: unknown) {
-  if (!payload || typeof payload !== "object") throw Error("Expected a model request object");
-  const body = { ...payload } as Record<string, unknown>;
-  delete body.max_tokens;
-  delete body.max_completion_tokens;
-  delete body.max_output_tokens;
-  return body;
-}
 
 export function resolveMainModel(userId: number, overrides?: Record<string, unknown>) {
   const selected = overrides?.threadModel === undefined
@@ -30,10 +21,8 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
   if (!connection.apiKey) throw Error("The configured Pi AI protocol requires an API key");
   const metadata = modelMetadata(entry, connection);
   const params = overrides ?? {};
-  const contextWindow = metadata.contextWindow || 0;
-  const ceiling = metadata.maxTokens || undefined;
-  const maxTokens = typeof params.maxTokens === "number" && Number.isSafeInteger(params.maxTokens) && params.maxTokens > 0
-    ? Math.min(params.maxTokens, ceiling ?? params.maxTokens) : ceiling ?? 0;
+  const budget = resolveModelBudget(metadata, params.maxTokens);
+  const { contextWindow, maxTokens } = budget;
   if (!maxTokens && connection.protocol === "anthropic-messages")
     throw Error("Set maximum output tokens for this Claude model in Settings → Providers.");
   if (contextWindow && maxTokens >= contextWindow)
@@ -57,16 +46,14 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
     assertModelSend(options);
     return fetcher(input, {...init, redirect:"error"});
   }, options?.timeoutMs);
-  const payloadOptions = (options?: {maxTokens?: number; onPayload?: import("pi-ai-durable").SimpleStreamOptions["onPayload"]}) =>
-    maxTokens || options?.maxTokens ? {} : {
-      onPayload: async (payload: unknown, target: Model<Api>) => {
-        const request = omitUnknownBudget(payload);
-        return await options?.onPayload?.(request, target) ?? request;
-      },
-    };
+  const outputGuard = createOutputGuard(budget);
   const streams: ProviderStreams = {
-    stream: (model, context, options) => api.stream(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options)}),
-    streamSimple: (model, context, options) => api.streamSimple(model, context, {...options, ...payloadOptions(options), cacheRetention:"none", fetch:network(options)}),
+    stream: (model, context, options) => api.stream(model, context, {
+      ...options, onPayload: outputGuard.onPayload(context, options), cacheRetention: "none", fetch: network(options),
+    }),
+    streamSimple: (model, context, options) => api.streamSimple(modelForGeneration(model, options), context, {
+      ...options, onPayload: outputGuard.onPayload(context, options), cacheRetention: "none", fetch: network(options),
+    }),
   };
   const models = createModels();
   models.setProvider(createProvider({
@@ -76,5 +63,5 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
       return {auth:{apiKey:connection.apiKey},source:"Mira language model binding"};
     }}},
   }));
-  return { models, model: {provider:model.provider, modelId:model.id}, sourceModel:model, effort:mainModelEffort(model) };
+  return { budget, outputGuard, models, model: {provider:model.provider, modelId:model.id}, sourceModel:model, effort:mainModelEffort(model) };
 }

@@ -24,6 +24,7 @@ import { readNativeAnswer } from "./native-answer";
 import { messageText } from "../configured-context-window";
 import { durableContextReserve } from "./context-reserve";
 import { hasMemoryPreface, memoryModels, projectMemoryContext } from "./memory-models";
+import { isOutputBudgetFailure } from "@/language-models/output-budget";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
@@ -62,7 +63,7 @@ export async function runConfiguredDurableMain(input: DurableHostRequest, option
 export async function openPreparedDurableMain(
   input: DurableHostRequest,
   options: CandidateOptions,
-  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef;effort?:ModelEffort;childEffort?:ModelEffort;resolveCurrent?: CurrentModel },
+  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; outputGuard?: Binding["outputGuard"]; childModel?: ModelRef;effort?:ModelEffort;childEffort?:ModelEffort;resolveCurrent?: CurrentModel },
   prepare: (state: DurableHostContext) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
@@ -201,11 +202,15 @@ export async function openPreparedDurableMain(
     if(options.approval==="resume"&&(await conversation.agent(ctx)).thinkingLevel!==mainEffort)throw Error("Native Main effort binding changed.");
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
-    if (hasMemoryPreface(state)) {
+    const privatePreface = hasMemoryPreface(state);
+    if (privatePreface || binding.outputGuard) {
       // Provider identity is conversation-scoped. Pi gives every Child and
       // fork its own identity even when Main and Child use the same model.
       const root = await session.harness.snapshot(ProviderDoc, conversation.id, ctx);
-      if (root) state.memoryPreface = { sessionId: root.sessionId };
+      if (root) {
+        if (privatePreface) state.memoryPreface = { sessionId: root.sessionId };
+        binding.outputGuard?.trackRoot(root.sessionId);
+      }
     }
     // A terminal native receipt needs no capability or Skill reconstruction
     // when its owned task tree is already idle. It survives app projection
@@ -347,13 +352,17 @@ export async function openPreparedDurableMain(
     const accounting=await nativeRunAccounting(session.harness,ctx);
     const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
     const wasCancelled=settlement.status==="unanswered"&&(signal.aborted||cancelled||recoverCancelled||settlement.reason==="aborted");
-    const status = roleRevoked ? "blocked" as const : wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
+    const budgetBlocked = !wasCancelled && !uncertain && isOutputBudgetFailure(settlement);
+    const status = roleRevoked || budgetBlocked ? "blocked" as const : wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" ? (outputLimited ? "output_limit" as const : settlement.status==="unanswered"&&settlement.reason==="turn_limit" ? "turn_limit" as const : undefined) : undefined;
     const outcome = {
       status,
       ...(reason ? {reason} : {}),
       ...(roleRevoked && { blockedReason: revokedRoleMessage }),
+      ...(budgetBlocked && !roleRevoked && {
+        blockedReason: "本轮可用回答空间不足或输出设置冲突。请缩短内容，或检查模型窗口和输出设置。",
+      }),
       answer: uncertain&&!answer.trim()
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       entries,
@@ -362,10 +371,11 @@ export async function openPreparedDurableMain(
       settlement,
       exposure: state.toolExposure,
     };
+    const outputLimit = binding.outputGuard?.reply?.wire;
     const truncated = answerEntry?.model?.find(m => m.role === "assistant" && m.stopReason === "length");
     publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,
       ...(reason === "output_limit" && truncated?.role === "assistant" ? {
-        outputTokens: truncated.usage.output, ...(maxTokens ? {outputLimit:maxTokens} : {}),
+        outputTokens: truncated.usage.output, ...(outputLimit ? { outputLimit } : {}),
       } : {}),...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
     };

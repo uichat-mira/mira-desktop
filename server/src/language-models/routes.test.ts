@@ -2,18 +2,19 @@ import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { languageModelProviders } from "./repository.js";
+import { resolveMainModel } from "./main-model.js";
 import languageModelRoutes from "./routes.js";
 import { utilityModel } from "./utility-model.js";
 
 const path = "/language-models/providers";
 const input = { name: "Custom", endpoint: "https://example.test/custom/api/v1", protocol: "openai-completions", apiKey: "fixture-only-key", models: [{ id: "@cf/meta/model", name: "Model" }] };
 let dbPath: string;
-let app: ReturnType<typeof Fastify>;
+let app: FastifyInstance;
 let owner: number | null;
 let upstream: Server | undefined;
 beforeEach(async () => {
@@ -235,6 +236,49 @@ describe("independent language model configuration", () => {
     expect(result.statusCode).toBe(200);
     expect(result.json().data).toEqual([{ id: "claude-one", name: "One" }, { id: "claude-two", name: "claude-two" }]);
     expect(requests).toEqual(["/custom/v1/models", "/custom/v1/models?after_id=claude-one"]);
+  });
+
+  it("resolves the chosen thread model and output sources after settings changes without sending a request", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected model request"));
+    try {
+      const main = { id: "gpt-5-relay", name: "Main" };
+      const alternate = { id: "alternate", name: "Other", discovered: { contextWindow: 32768, maxTokens: 4096 } };
+      const manual = { ...alternate, maxTokens: 1024 };
+      const provider = languageModelProviders.create(1, { ...input, models: [main, manual] });
+      const binding = { providerId: provider.id, modelId: main.id };
+      const bind = await app.inject({ method: "PUT", url: "/language-models/bindings/main", payload: { binding } });
+      expect(bind.statusCode).toBe(200);
+      const original = resolveMainModel(1);
+      expect(original.sourceModel).toMatchObject({ id: main.id, contextWindow: 0, maxTokens: 0 });
+      expect(original.budget).toMatchObject({
+        contextWindow: 0, maxTokens: 0, sources: { contextWindow: "unknown", modelMaxTokens: "unknown" },
+        local: { modelContextTokens: 8192, reservedOutputTokens: 1024, estimatedWindow: true, estimatedOutput: true },
+      });
+      const threadModel = { ...binding, modelId: alternate.id };
+      const selected = resolveMainModel(1, { threadModel, maxTokens: 512 });
+      expect(selected.sourceModel).toMatchObject({ id: alternate.id, contextWindow: 32768, maxTokens: 512 });
+      expect(selected.budget).toMatchObject({
+        contextWindow: 32768, modelMaxTokens: 1024, requestedMaxTokens: 512, maxTokens: 512,
+        sources: { contextWindow: "discovered", modelMaxTokens: "manual", maxTokens: "request" },
+      });
+      expect(() => resolveMainModel(1, { threadModel, maxTokens: null })).toThrow(/positive safe integer/);
+      for (const model of [alternate, manual]) {
+        const update = await app.inject({
+          method: "PUT", url: path + "/" + provider.id, payload: { ...input, models: [main, model] },
+        });
+        expect(update.statusCode).toBe(200);
+        const settings = (await app.inject({ url: path + "?resolved=1" })).json().data[0].resolved[model.id];
+        const { budget, sourceModel } = resolveMainModel(1, { threadModel, maxTokens: 8192 });
+        expect(budget).toMatchObject({
+          modelMaxTokens: settings.maxTokens, maxTokens: settings.maxTokens, requestedMaxTokens: 8192,
+          sources: { contextWindow: settings.sources.contextWindow, modelMaxTokens: settings.sources.maxTokens,
+            maxTokens: settings.sources.maxTokens },
+        });
+        expect(sourceModel.maxTokens).toBe(model === manual ? 1024 : 4096);
+      }
+      expect(resolveMainModel(1).budget).toStrictEqual(original.budget);
+      expect(network).not.toHaveBeenCalled();
+    } finally { network.mockRestore(); }
   });
 
   it("persists independent main and utility selections without fallback and protects bound models", async () => {
