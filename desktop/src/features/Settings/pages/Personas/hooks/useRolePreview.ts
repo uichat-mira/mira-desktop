@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  closePreviewSession, getPreviewModel, openPreviewSession, sendPreview, stopPreviewSession,
+  type TrialDraft, type TrialModel, type TrialReply, type TrialSession,
+} from "@/shared/api/rolePreview";
+import { ApiError } from "@/shared/lib/request";
+import { message } from "@/shared/ui/Message";
+import i18n from "@/shared/i18n";
+
+function failure(error: unknown) {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "ROLE_PREVIEW_UNAVAILABLE": return "unavailable";
+      case "ROLE_PREVIEW_TIMEOUT": return "timeout";
+      case "ROLE_PREVIEW_CANCELLED": return "cancelled";
+      case "ROLE_PREVIEW_LIMIT": return "limit";
+      case "ROLE_PREVIEW_CONFLICT": return "conflict";
+      case "ROLE_PREVIEW_EXPIRED": return "expired";
+      case "NOT_FOUND":
+      case "VALIDATION_ERROR": return "invalid";
+    }
+  }
+  return "failed";
+}
+
+type Turn = { question: string; reply: TrialReply };
+type Attempt = { question: string; retry: boolean; stopping?: boolean; error?: ReturnType<typeof failure> };
+
+function release(id: string) {
+  void closePreviewSession(id).catch(() => message.warning(i18n.t("roles:preview.closeFailed")));
+}
+
+export function useRolePreview() {
+  const [model, setModel] = useState<TrialModel | null>();
+  const [reload, setReload] = useState(0);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [attempt, setAttempt] = useState<Attempt>();
+  const pending = useRef<{ controller: AbortController; stopping: boolean } | null>(null);
+  const session = useRef<TrialSession | null>(null);
+  const busy = !!attempt && !attempt.error;
+  const blocked = attempt?.error === "expired" || attempt?.error === "limit" || attempt?.error === "conflict";
+
+  useEffect(() => {
+    const request = new AbortController();
+    setModel(undefined);
+    getPreviewModel(request.signal).then(value => {
+      if (!request.signal.aborted) setModel(value);
+    }).catch(() => {
+      if (!request.signal.aborted) setModel(null);
+    });
+    return () => request.abort();
+  }, [reload]);
+
+  const dispose = useCallback(() => {
+    pending.current?.controller.abort();
+    pending.current = null;
+    if (session.current) release(session.current.id);
+    session.current = null;
+  }, []);
+
+  useEffect(() => dispose, [dispose]);
+
+  function clear() {
+    dispose();
+    setTurns([]);
+    setAttempt(undefined);
+  }
+
+  async function stop() {
+    const request = pending.current;
+    if (!request || request.stopping) return;
+    const cursor = session.current;
+    if (!cursor) {
+      request.controller.abort();
+      pending.current = null;
+      setAttempt(old => old && { ...old, error: "cancelled" });
+      return;
+    }
+
+    // A transport disconnect destroys the session. Claim the next cursor with
+    // Stop instead, and ignore the previous POST even if it completes first.
+    request.stopping = true;
+    setAttempt(old => old && { ...old, stopping: true });
+    try {
+      const next = await stopPreviewSession(cursor, request.controller.signal);
+      if (pending.current !== request) return;
+      if (next.id !== cursor.id || next.revision <= cursor.revision || next.turns !== cursor.turns) {
+        throw Error("Unexpected preview cursor");
+      }
+      session.current = next;
+      pending.current = null;
+      setAttempt(old => old && { ...old, stopping: false, error: "cancelled" });
+    } catch {
+      if (pending.current !== request) return;
+      dispose();
+      setAttempt(old => old && { ...old, stopping: false, error: "conflict" });
+    }
+  }
+
+  async function ask(draft: TrialDraft, question: string, continuous: boolean, retry = false) {
+    if (!model || pending.current || blocked || !question || !draft.name.trim()) return false;
+    const request = { controller: new AbortController(), stopping: false };
+    pending.current = request;
+    setAttempt({ question, retry });
+    if (!continuous) setTurns([]);
+    try {
+      if (continuous && !session.current) {
+        // Opening is local only. Await its handle even after Stop so it can be released.
+        const created = await openPreviewSession(draft);
+        if (pending.current !== request) {
+          release(created.id);
+          return false;
+        }
+        session.current = created;
+      }
+      const cursor = session.current;
+      const reply = await sendPreview({
+        ...draft, question,
+        ...(cursor && { session: { id: cursor.id, revision: cursor.revision, ...(retry && { retry: true as const }) } }),
+      }, request.controller.signal);
+      if (pending.current !== request || request.stopping) return false;
+      if (continuous) {
+        if (!reply.session || reply.session.id !== cursor?.id) {
+          setAttempt({ question, retry, error: "conflict" });
+          return false;
+        }
+        session.current = reply.session;
+      }
+      // A failed or cancelled retry leaves the last committed answer intact.
+      setTurns(old => [...(retry ? old.slice(0, -1) : old), { question, reply }]);
+      setAttempt(undefined);
+      setModel({ modelId: reply.modelId, effort: reply.effort });
+      return true;
+    } catch (error) {
+      if (pending.current !== request || request.stopping) return false;
+      const reason = failure(error);
+      if (reason === "unavailable") setModel(null);
+      setAttempt({ question, retry, error: reason });
+      return false;
+    } finally {
+      if (pending.current === request && !request.stopping) pending.current = null;
+    }
+  }
+
+  return { model, turns, attempt, busy, blocked, clear, stop, ask, reload: () => setReload(n => n + 1) };
+}

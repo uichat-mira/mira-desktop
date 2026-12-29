@@ -12,6 +12,8 @@ interface RolePreviewDrawerProps {
   roleName: string;
   roleAvatarSrc?: string | null;
   roleId?: string;
+  revisionId?: string;
+  revisionLabel?: string;
   prompt: RoleDraft;
   onClose: () => void;
 }
@@ -32,23 +34,25 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
         <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <MessagesSquare className="size-4 shrink-0 text-icon-secondary" />
           <span className="truncate">{roleName}</span>
+          {props.revisionLabel && <span className="shrink-0 text-xs text-text-secondary">{props.revisionLabel}</span>}
         </div>
       }
     >
-      <div className="space-y-5">
+      <div className="flex h-full min-h-0 flex-col items-start gap-4">
         <SegmentedTabs<"chat" | "settings"> value={mode} onChange={setMode} items={[
           { value: "chat", label: t("preview.chat") },
           { value: "settings", label: t("preview.local") },
         ]} />
         {open && (
-          <div hidden={mode !== "chat"}>
-            <RolePreviewChat key={JSON.stringify([roleId, roleName, prompt])}
+          <div hidden={mode !== "chat"} className="min-h-0 w-full flex-1">
+            <RolePreviewChat key={JSON.stringify([roleId, props.revisionId, roleName, prompt])}
+              revisionId={props.revisionId}
               roleId={roleId} roleName={roleName} roleAvatarSrc={props.roleAvatarSrc ?? null}
               prompt={prompt} lastQuestion={lastQuestion} rememberQuestion={setLastQuestion} />
           </div>
         )}
         {mode === "settings" && (
-          <div className="space-y-5">
+          <div className="w-full space-y-5">
             <p className="text-xs leading-5 text-text-secondary">{t("preview.localHint")}</p>
             {fields.length === 0 && <p>{t("preview.empty")}</p>}
             {fields.map(key => (

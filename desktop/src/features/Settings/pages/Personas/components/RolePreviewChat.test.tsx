@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/shared/i18n";
-import { getPreviewModel, sendPreview, type TrialReply } from "@/shared/api/rolePreview";
+import { closePreviewSession, getPreviewModel, openPreviewSession, sendPreview, stopPreviewSession, type TrialReply } from "@/shared/api/rolePreview";
 import { ApiError } from "@/shared/lib/request";
 import "../i18n";
 import RolePreviewDrawer from "./RolePreviewDrawer";
 
-vi.mock("@/shared/api/rolePreview", () => ({ getPreviewModel: vi.fn(), sendPreview: vi.fn() }));
+vi.mock("@/shared/api/rolePreview", () => ({
+  getPreviewModel: vi.fn(), sendPreview: vi.fn(), openPreviewSession: vi.fn(), closePreviewSession: vi.fn(), stopPreviewSession: vi.fn(),
+}));
 vi.mock("@/app/providers/ThemeProvider", () => ({
   useThemePreferences: () => ({ colorTheme: "warm-neutral" }),
 }));
@@ -33,6 +35,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   await i18n.changeLanguage("zh-CN");
   vi.mocked(getPreviewModel).mockResolvedValue(model);
+  vi.mocked(closePreviewSession).mockResolvedValue({ closed: true });
   vi.mocked(sendPreview).mockResolvedValue(reply);
 });
 afterEach(cleanup);
@@ -106,4 +109,222 @@ it("distinguishes unavailable configuration, timeout and failure without automat
   await waitFor(() => expect(screen.getByText(/模型未能/)).toBeTruthy());
   expect(screen.queryByText(/private provider body/)).toBeNull();
   expect(sendPreview).toHaveBeenCalledTimes(2);
+});
+
+const start = { id: "isolated", revision: 0, turns: 0 };
+const answered = (text: string, revision: number, turns = revision): TrialReply => ({
+  ...reply, text, session: { ...start, revision, turns },
+});
+const apiError = (code: string) =>
+  new ApiError({ success: false, message: "provider-private", code, timestamp: "" });
+
+it("only advances the server cursor on success and replaces just the last answer on regeneration", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview)
+    .mockResolvedValueOnce(answered("第一答", 1))
+    .mockResolvedValueOnce(answered("第二答", 2))
+    .mockRejectedValueOnce(apiError("ROLE_PREVIEW_TIMEOUT"))
+    .mockResolvedValueOnce(answered("替换答", 3, 2))
+    .mockResolvedValueOnce(answered("后续答", 4, 3));
+  render(<RolePreviewDrawer {...props} revisionId="v1" />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("第一问");
+  expect(openPreviewSession).not.toHaveBeenCalled();
+  click("发送");
+  await screen.findByText("第一答");
+  expect(openPreviewSession).toHaveBeenCalledWith({ name: "草稿", prompt, revisionId: "v1" });
+  expect(screen.getByText(/无前文/)).toBeTruthy();
+  type("第二问");
+  click("发送");
+  await screen.findByText("第二答");
+  expect(screen.getByText(/带入前 1 轮/)).toBeTruthy();
+  click("重新回答");
+  await screen.findByText(/试聊超时/);
+  expect(screen.getByText("第二答")).toBeTruthy();
+  expect(screen.queryByText("provider-private")).toBeNull();
+  click("重新回答");
+  await screen.findByText("替换答");
+  expect(screen.queryByText("第二答")).toBeNull();
+  expect(screen.getByText("第一答")).toBeTruthy();
+  type("追问");
+  click("发送");
+  await screen.findByText("后续答");
+  expect(screen.getByText(/带入前 2 轮/)).toBeTruthy();
+  const outgoing = vi.mocked(sendPreview).mock.calls.map(([input]) => input);
+  expect(outgoing.map(m => m.session)).toEqual([
+    { id: start.id, revision: 0 }, { id: start.id, revision: 1 },
+    { id: start.id, revision: 2, retry: true }, { id: start.id, revision: 2, retry: true },
+    { id: start.id, revision: 3 },
+  ]);
+  expect(outgoing.map(m => m.question)).toEqual(["第一问", "第二问", "第二问", "第二问", "追问"]);
+  for (const input of outgoing) expect(Object.keys(input).sort()).toEqual(["name", "prompt", "question", "revisionId", "session"]);
+  expect(openPreviewSession).toHaveBeenCalledTimes(1);
+  click("清空");
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  expect(screen.queryByText("第一问")).toBeNull();
+  expect(screen.queryByText("后续答")).toBeNull();
+});
+
+it("closes a late-opened handle after switching modes without ever sending that question", async () => {
+  const opened = Promise.withResolvers<typeof start>();
+  vi.mocked(openPreviewSession).mockReturnValueOnce(opened.promise);
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("迟到的问题");
+  click("发送");
+  click("单题");
+  expect(screen.queryByText("迟到的问题")).toBeNull();
+  opened.resolve(start);
+  await waitFor(() => expect(closePreviewSession).toHaveBeenCalledWith(start.id));
+  expect(sendPreview).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  click("填入上次问题");
+  click("同题重试");
+  await screen.findByText(reply.text);
+  expect(vi.mocked(sendPreview).mock.calls[0][0]).toEqual({ name: props.roleName, prompt, question: "迟到的问题" });
+});
+
+it("waits for Stop to advance the cursor, discards stale answers, and releases consent after changes", async () => {
+  const delayed = Promise.withResolvers<TrialReply>();
+  const stopping = Promise.withResolvers<typeof start>();
+  vi.mocked(stopPreviewSession).mockReturnValueOnce(stopping.promise);
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview)
+    .mockResolvedValueOnce(answered("上文", 1))
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(answered("有效回复", 3, 2));
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  fireEvent.click(screen.getByRole("checkbox"));
+  type("摘要");
+  click("发送");
+  await screen.findByText("上文");
+  expect(openPreviewSession).toHaveBeenCalledWith({ name: props.roleName, prompt, preferencesRoleId: "one" });
+  type("下一问");
+  click("发送");
+  click("停止");
+  expect(vi.mocked(sendPreview).mock.calls[1][1].aborted).toBe(false);
+  expect(screen.getByRole("button", { name: "正在停止…" })).toBeDisabled();
+  expect(vi.mocked(stopPreviewSession).mock.calls[0][0]).toEqual({ ...start, revision: 1, turns: 1 });
+  stopping.resolve({ ...start, revision: 2, turns: 1 });
+  await screen.findByText("已停止试聊");
+  expect(screen.getByText("上文")).toBeTruthy();
+  expect(closePreviewSession).not.toHaveBeenCalled();
+  click("同题重试");
+  await screen.findByText("有效回复");
+  expect(vi.mocked(sendPreview).mock.calls[2][0]).toEqual({
+    ...vi.mocked(sendPreview).mock.calls[1][0], session: { id: start.id, revision: 2 },
+  });
+  delayed.resolve(answered("过期答复", 2));
+  await delayed.promise;
+  expect(screen.queryByText("过期答复")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  expect(screen.queryByText("有效回复")).toBeNull();
+  expect(openPreviewSession).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("textbox")).toHaveValue("");
+});
+
+it("does not resume after stop failure or a late answer racing with Stop", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  const pending = Promise.withResolvers<TrialReply>();
+  const stopping = Promise.withResolvers<typeof start>();
+  vi.mocked(sendPreview).mockReturnValueOnce(pending.promise);
+  vi.mocked(stopPreviewSession).mockReturnValueOnce(stopping.promise);
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("中断");
+  click("发送");
+  await waitFor(() => expect(sendPreview).toHaveBeenCalledTimes(1));
+  click("停止");
+  pending.resolve(answered("迟到", 1));
+  await pending.promise;
+  stopping.reject(apiError("ROLE_PREVIEW_CONFLICT"));
+  await screen.findByText(/试聊进度已变化/);
+  expect(screen.queryByText("迟到")).toBeNull();
+  expect(screen.getByRole("textbox")).toBeDisabled();
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  expect(sendPreview).toHaveBeenCalledTimes(1);
+});
+
+it("separates identical drafts across revisions and releases each continuous preview when closed", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValueOnce(start).mockResolvedValueOnce({ ...start, id: "another" });
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("旧版本回答", 1)).mockResolvedValueOnce({
+    ...reply, session: { id: "another", revision: 1, turns: 1 },
+  });
+  const view = render(<RolePreviewDrawer {...props} revisionId="v1" />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("前文");
+  click("发送");
+  await screen.findByText("旧版本回答");
+  view.rerender(<RolePreviewDrawer {...props} revisionId="v2" />);
+  await screen.findByText(/sample-main/);
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  expect(screen.queryByText("旧版本回答")).toBeNull();
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  click("连续试聊");
+  click("填入上次问题");
+  click("发送");
+  await screen.findByText(reply.text);
+  expect(openPreviewSession).toHaveBeenLastCalledWith({ name: props.roleName, prompt, revisionId: "v2" });
+  view.rerender(<RolePreviewDrawer {...props} revisionId="v2" open={false} />);
+  expect(closePreviewSession).toHaveBeenLastCalledWith("another");
+  expect(closePreviewSession).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["ROLE_PREVIEW_EXPIRED", /试聊已失效/],
+  ["ROLE_PREVIEW_CONFLICT", /试聊进度已变化/],
+  ["ROLE_PREVIEW_LIMIT", /已达到试聊上限/],
+] as const)("blocks silent context loss after %s until reset", async (code, text) => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("第一答", 1)).mockRejectedValueOnce(apiError(code));
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("起始");
+  click("发送");
+  await screen.findByText("第一答");
+  type("继续");
+  click("发送");
+  await screen.findByText(text);
+  expect(screen.getByText("第一答")).toBeTruthy();
+  expect(screen.getByRole("textbox")).toBeDisabled();
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+  expect(openPreviewSession).toHaveBeenCalledTimes(1);
+  click("清空");
+  expect(screen.getByRole("textbox")).toBeEnabled();
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+});
+
+it("reports actual budget decisions in English independently of the full local editor", async () => {
+  await i18n.changeLanguage("en-US");
+  vi.mocked(sendPreview).mockResolvedValueOnce({
+    ...reply,
+    coverage: { ...reply.coverage, fields: {
+      ...reply.coverage.fields, persona: { status: "shortened", reason: "budget" },
+      worldview: { status: "omitted", reason: "budget" },
+      exampleDialogues: { status: "full" }, preferences: { status: "full" },
+    } },
+  });
+  render(<RolePreviewDrawer {...props} prompt={{ ...prompt, worldview: "Draft world", exampleDialogues: "Draft dialogue" }} />);
+  await screen.findByText(/sample-main/);
+  fireEvent.click(screen.getByRole("checkbox"));
+  type("Example");
+  click("Send");
+  await screen.findByText("Model reply");
+  expect(screen.getByText(/Shortened to fit · Persona/)).toBeTruthy();
+  expect(screen.getByText(/Omitted to fit · Worldview/)).toBeTruthy();
+  fireEvent.click(screen.getByText(/Sent this turn/));
+  expect(screen.getByText(/Sent in full · Name · Example Dialogues/)).toBeVisible();
+  expect(screen.getByText(/310 \/ 1200 tokens/)).toBeVisible();
+  expect(screen.getByText("Persona preferences included")).toBeVisible();
+  click("View settings");
+  expect(screen.getByText("Draft world")).toBeVisible();
+  expect(sendPreview).toHaveBeenCalledTimes(1);
 });

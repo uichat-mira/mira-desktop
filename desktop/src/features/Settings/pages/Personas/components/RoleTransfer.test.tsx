@@ -51,6 +51,14 @@ test("previews external settings and tests only the imported prompt, without loc
   vi.mocked(get).mockResolvedValueOnce([]).mockResolvedValue({ modelId: "test-model", effort: "low" });
   vi.mocked(post).mockResolvedValueOnce(preview).mockResolvedValueOnce({
     text: "Model response", usage: { totalTokens: 40 }, modelId: "test-model", effort: "low",
+    coverage: {
+      budgetTokens: 1200, estimatedTokens: 230,
+      fields: {
+        name: { status: "full" }, persona: { status: "full" },
+        ...Object.fromEntries(["instructions", "preferences", "description", "style", "constraints",
+          "worldview", "scenario", "exampleDialogues"].map(key => [key, { status: "omitted", reason: "empty" }])),
+      },
+    },
   });
   show("import");
   choose();
@@ -71,6 +79,39 @@ test("previews external settings and tests only the imported prompt, without loc
   click("Cancel");
   expect(changed).not.toHaveBeenCalled();
   expect(post).toHaveBeenCalledTimes(2);
+});
+
+test("starts an imported conversation only on send and closes it without ever sending local preferences", async () => {
+  const session = { id: "trial", revision: 0, turns: 0 };
+  const draft = { name: "New", prompt: { ...role.prompt, persona: pkg.soul } };
+  const response = Promise.withResolvers<unknown>();
+  vi.mocked(get).mockResolvedValueOnce([]).mockResolvedValue({ modelId: "test-model", effort: "low" });
+  vi.mocked(del).mockResolvedValue({ closed: true });
+  vi.mocked(post).mockResolvedValueOnce(preview).mockResolvedValueOnce(session)
+    .mockReturnValueOnce(response.promise).mockResolvedValueOnce({ ...session, revision: 1 });
+  show("import");
+  choose();
+  await screen.findByText("New instructions");
+  click("Try chat");
+  await screen.findByText(/test-model/);
+  click("Conversation");
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(post).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Test question"), { target: { value: "Imported" } });
+  click("Send");
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+  expect(post).toHaveBeenNthCalledWith(2, "/roles/preview/sessions", draft);
+  expect(post).toHaveBeenNthCalledWith(3, "/roles/preview/chat", {
+    ...draft, question: "Imported", session: { id: "trial", revision: 0 },
+  }, expect.anything());
+  click("Stop");
+  await screen.findByText("Preview stopped");
+  expect(post).toHaveBeenNthCalledWith(4, "/roles/preview/sessions/trial/stop", { revision: 0 }, expect.anything());
+  response.resolve(undefined);
+  click("Close preview");
+  expect(del).toHaveBeenCalledWith("/roles/preview/sessions/trial");
+  expect(post).toHaveBeenCalledTimes(4);
+  expect(changed).not.toHaveBeenCalled();
 });
 
 test("new install never selects an existing target until explicitly chosen and confirms a fresh read", async () => {

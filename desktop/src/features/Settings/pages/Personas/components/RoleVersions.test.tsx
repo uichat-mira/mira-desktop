@@ -47,7 +47,7 @@ test("compares changed fields and keeps try, clone and restore independent", asy
   expect(screen.getByText("Current persona")).toBeInTheDocument();
   expect(screen.queryByText("Weekly report")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try this version" }));
-  expect(actions.onPreview).toHaveBeenCalledWith(old);
+  expect(actions.onPreview).toHaveBeenCalledWith(old, "old");
   fireEvent.click(screen.getByRole("button", { name: "Clone as draft" }));
   expect(actions.onClone).toHaveBeenCalledWith("old");
   expect(actions.onRestore).not.toHaveBeenCalled();

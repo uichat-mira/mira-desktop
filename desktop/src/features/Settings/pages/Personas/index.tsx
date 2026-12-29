@@ -35,17 +35,18 @@ function PersonaManager() {
   const transferTarget = labeled.find(role => role.id === selectedRole?.id);
   const [transfer, openTransfer] = useState<Transfer>();
   const [versions, showVersions] = useState(false);
-  const [sample, setSample] = useState<RoleContent>();
+  const [sample, setSample] = useState<{ content: RoleContent; revisionId: string }>();
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
   const avatarSrcMap = useMemo(() => new Map(avatarOptions.map(option => [option.id, option.src])), [avatarOptions]);
   const image = usePersonaAvatar(draft?.avatarId);
-  const preview = sample ?? draft;
-  const previewImage = usePersonaAvatar(sample?.avatarId);
+  const preview = sample?.content ?? draft;
+  const previewRevision = sample?.revisionId ?? (isEdited || history?.draft ? undefined : history?.currentRevisionId ?? undefined);
+  const previewImage = usePersonaAvatar(sample?.content.avatarId);
   const active = selectedRole && history?.currentRevisionId;
   const modified = !!history?.draft || isEdited;
 
-  function previewDraft(content?: RoleContent) {
-    setSample(content);
+  function previewDraft(content?: RoleContent, revisionId?: string) {
+    setSample(content && revisionId ? { content, revisionId } : undefined);
     showVersions(false);
     manager.setPreviewOpen(true);
   }
@@ -132,6 +133,8 @@ function PersonaManager() {
       )}
       {preview && <RolePreviewDrawer open={manager.previewOpen} roleName={preview.name}
         roleAvatarSrc={sample ? previewImage : image} roleId={enabled ? selectedRole?.id : undefined}
+        revisionId={previewRevision}
+        revisionLabel={history && previewRevision ? versionName(history, previewRevision) : t("status.draft")}
         prompt={preview.prompt} onClose={() => manager.setPreviewOpen(false)} />}
       <RoleFieldDrawer activeField={manager.activeField} selectedRoleId={manager.selectedRoleId}
         fieldEditorValue={manager.fieldEditorValue} fieldEditorKey={manager.fieldEditorKey}

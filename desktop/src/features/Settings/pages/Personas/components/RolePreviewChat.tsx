@@ -1,177 +1,173 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, RotateCcw, Square } from "lucide-react";
-import { getPreviewModel, sendPreview, type TrialModel, type TrialReply } from "@/shared/api/rolePreview";
-import { ApiError } from "@/shared/lib/request";
 import { Button } from "@/shared/ui/Button";
 import { TextArea } from "@/shared/ui/Input";
+import SegmentedTabs from "@/shared/ui/SegmentedTabs";
 import {
   UChatAssistantAvatar,
   UChatAssistantBubbleShell,
   UChatUserBubbleShell,
 } from "@/shared/uchat/ui/UChatMessageBubbleShells";
+import { useRolePreview } from "../hooks/useRolePreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft } from "../types";
+import RolePreviewCoverage from "./RolePreviewCoverage";
 
 interface RolePreviewChatProps {
   roleName: string;
   roleAvatarSrc: string | null;
   roleId?: string;
+  revisionId?: string;
   prompt: RoleDraft;
   lastQuestion: string;
   rememberQuestion: (question: string) => void;
 }
 
-type Attempt = {
-  question: string;
-  reply?: TrialReply;
-  error?: "cancelled" | "failed" | "invalid" | "unavailable" | "timeout";
-};
+type Mode = "single" | "continuous";
 
-function failure(error: unknown): Attempt["error"] {
-  if (error instanceof ApiError) {
-    switch (error.code) {
-      case "ROLE_PREVIEW_UNAVAILABLE": return "unavailable";
-      case "ROLE_PREVIEW_TIMEOUT": return "timeout";
-      case "NOT_FOUND":
-      case "BAD_REQUEST": return "invalid";
-    }
-  }
-  return "failed";
+function UserQuestion({ text }: { text: string }) {
+  return (
+    <UChatUserBubbleShell>
+      <div className="whitespace-pre-wrap break-words">{text}</div>
+    </UChatUserBubbleShell>
+  );
 }
 
 export default function RolePreviewChat({
-  roleName, roleAvatarSrc, roleId, prompt, lastQuestion, rememberQuestion,
+  roleName, roleAvatarSrc, roleId, revisionId, prompt, lastQuestion, rememberQuestion,
 }: RolePreviewChatProps) {
   const t = useRoleTranslation();
-  const [model, setModel] = useState<TrialModel | null>();
-  const [reload, setReload] = useState(0);
+  const [mode, setMode] = useState<Mode>("single");
   const [question, setQuestion] = useState("");
   const [include, setInclude] = useState(false);
-  const [attempt, setAttempt] = useState<Attempt>();
-  const pending = useRef<AbortController | null>(null);
-  const busy = !!attempt && !attempt.reply && !attempt.error;
+  const { model, turns, attempt, busy, blocked, ask, clear, stop, reload } = useRolePreview();
+  const transcript = useRef<HTMLDivElement>(null);
+  const continuous = mode === "continuous";
+  const last = turns.at(-1);
+  const retry = !!lastQuestion && lastQuestion === question.trim() && (!continuous || !!attempt?.error);
 
-  useEffect(() => {
-    const request = new AbortController();
-    setModel(undefined);
-    getPreviewModel(request.signal).then(value => {
-      if (!request.signal.aborted) setModel(value);
-    }).catch(() => {
-      if (!request.signal.aborted) setModel(null);
-    });
-    return () => request.abort();
-  }, [reload]);
+  useLayoutEffect(() => {
+    const list = transcript.current;
+    if (!list) return;
+    // Keep long answers readable from their beginning. Only this panel scrolls.
+    const latest = list.lastElementChild as HTMLElement | null;
+    if (latest) list.scrollTop = latest.offsetTop;
+  }, [turns, attempt]);
 
-  useEffect(() => () => pending.current?.abort(), []);
-
-  function stop() {
-    pending.current?.abort();
-    pending.current = null;
-    setAttempt(old => old && { question: old.question, error: "cancelled" });
-  }
-
-  async function ask() {
-    const text = question.trim();
-    if (!text || !model || pending.current) return;
-    const request = new AbortController();
-    pending.current = request;
-    setAttempt({ question: text });
+  async function send(regenerate = false) {
+    const text = regenerate ? last?.question : question.trim();
+    if (!text || busy || !model || blocked) return;
     rememberQuestion(text);
-    try {
-      const reply = await sendPreview({
-        name: roleName, prompt, question: text,
-        ...(include && roleId ? { preferencesRoleId: roleId } : {}),
-      }, request.signal);
-      if (request.signal.aborted) return;
-      setAttempt({ question: text, reply });
-      setModel({ modelId: reply.modelId, effort: reply.effort });
-    } catch (error) {
-      if (request.signal.aborted) return;
-      const reason = failure(error);
-      if (reason === "unavailable") setModel(null);
-      setAttempt({ question: text, error: reason });
-    } finally {
-      if (pending.current === request) pending.current = null;
-    }
+    const done = await ask({
+      name: roleName, prompt,
+      ...(include && roleId ? { preferencesRoleId: roleId } : {}),
+      ...(continuous && revisionId ? { revisionId } : {}),
+    }, text, continuous, regenerate);
+    if (done && continuous && !regenerate) setQuestion("");
   }
 
-  function clear() {
-    stop();
-    setAttempt(undefined);
+  function reset(next: Mode) {
+    clear();
+    setMode(next);
     setQuestion("");
-    rememberQuestion("");
     setInclude(false);
   }
 
-  const retry = !!lastQuestion && lastQuestion === question.trim();
-  const total = attempt?.reply?.usage.totalTokens;
-
   return (
-    <div className="space-y-5">
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          {model === undefined ? t("preview.loading") : model === null ? (
-            <>
-              <span role="alert">{t("preview.unavailable")}</span>
-              <Button variant="secondary" size="sm" onClick={() => setReload(n => n + 1)}>{t("preview.reload")}</Button>
-            </>
-          ) : <span className="break-all">{model.modelId}{model.effort !== "off" && " · " + model.effort}</span>}
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedTabs<Mode> value={mode} size="sm" onChange={next => { if (next !== mode) reset(next); }}
+            items={[
+              { value: "single", label: t("preview.single") },
+              { value: "continuous", label: t("preview.continuous") },
+            ]} />
+          <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+            {model === undefined ? t("preview.loading") : model === null ? (
+              <>
+                <span role="alert">{t("preview.unavailable")}</span>
+                <Button variant="secondary" size="sm" onClick={reload}>{t("preview.reload")}</Button>
+              </>
+            ) : <span className="break-all">{model.modelId}{model.effort !== "off" && " · " + model.effort}</span>}
+          </div>
         </div>
-        <p className="text-xs leading-5 text-text-secondary">{t("preview.hint")}</p>
+        <p className="text-xs leading-5 text-text-secondary">
+          {t(continuous ? "preview.continuousHint" : "preview.hint")}
+        </p>
       </div>
 
-      <div aria-live="polite" className="space-y-5">
-        {attempt && (
-          <>
-            <div className="flex justify-end">
-              <UChatUserBubbleShell>
-                <div className="whitespace-pre-wrap break-words">{attempt.question}</div>
-              </UChatUserBubbleShell>
-            </div>
-            <div className="flex items-start gap-3">
-              <UChatAssistantAvatar src={roleAvatarSrc} name={roleName} />
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  {roleName}
-                  {attempt.reply && <span className="text-xs text-text-secondary">{t("preview.answer")}</span>}
-                </div>
-                {attempt.reply ? (
+      {(last || attempt) && (
+        <div ref={transcript} role="log" aria-label={t("preview.chat")}
+          className="relative min-h-28 flex-1 space-y-5 overflow-y-auto overscroll-contain pr-1">
+          {turns.map(({ question: text, reply }, index) => (
+            <section className="space-y-4" key={reply.session?.revision ?? index}>
+              <UserQuestion text={text} />
+              <div className="flex items-start gap-3">
+                <UChatAssistantAvatar src={roleAvatarSrc} name={roleName} />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <span className="truncate">{roleName}</span>
+                    <span className="shrink-0 text-xs text-text-secondary">{t("preview.answer")}</span>
+                  </div>
                   <UChatAssistantBubbleShell>
-                    <div className="whitespace-pre-wrap break-words px-3 py-0.5">{attempt.reply.text}</div>
+                    <div className="whitespace-pre-wrap break-words px-3 py-0.5">{reply.text}</div>
                   </UChatAssistantBubbleShell>
-                ) : attempt.error ? (
-                  attempt.error !== "unavailable" && <p role="status" className="text-sm">{t("preview." + attempt.error)}</p>
-                ) : <p className="text-sm text-text-secondary">{t("preview.thinking")}</p>}
-                {!!total && <p className="text-xs text-text-secondary">{t("preview.tokens", { count: total })}</p>}
+                  <RolePreviewCoverage reply={reply} />
+                </div>
               </div>
+            </section>
+          ))}
+          {attempt && (
+            <div className="space-y-3">
+              {!attempt.retry && <UserQuestion text={attempt.question} />}
+              {!attempt.stopping && attempt.error !== "unavailable" && (
+                <p role="status" className="text-sm text-text-secondary">
+                  {t("preview." + (attempt.error ?? "thinking"))}
+                </p>
+              )}
             </div>
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      <div className="space-y-3 border-t border-border pt-4">
-        <TextArea label={t("preview.question")} rows={3} value={question}
-          placeholder={t("preview.placeholder")} disabled={busy} onChange={setQuestion} />
+      <div className="space-y-3 border-t border-border pt-3">
+        <TextArea label={t("preview.question")} compact rows={3} value={question}
+          placeholder={t("preview.placeholder")} disabled={busy || blocked} onChange={setQuestion} />
         {roleId && (
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={include} disabled={busy}
-              onChange={event => setInclude(event.target.checked)} />
+            <input type="checkbox" checked={include}
+              onChange={event => {
+                clear();
+                setInclude(event.target.checked);
+                if (continuous) setQuestion("");
+              }} />
             {t("preview.include")}
           </label>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={clear}>{t("preview.clear")}</Button>
-          {lastQuestion && !retry && !busy && (
+          <Button variant="secondary" size="sm" onClick={() => { reset(mode); rememberQuestion(""); }}>
+            {t("preview.clear")}
+          </Button>
+          {lastQuestion && !retry && !busy && !blocked && !question && (
             <Button variant="secondary" size="sm" onClick={() => setQuestion(lastQuestion)}>{t("preview.reuse")}</Button>
           )}
           <div className="flex-1" />
           {busy ? (
-            <Button size="sm" onClick={stop}><Square className="size-3" />{t("preview.stop")}</Button>
-          ) : (
-            <Button size="sm" disabled={!model || !question.trim() || !roleName.trim()} onClick={ask}>
-              {retry ? <RotateCcw className="size-4" /> : <ArrowUp className="size-4" />}
-              {t(retry ? "preview.retry" : "preview.send")}
+            <Button size="sm" disabled={attempt?.stopping} onClick={stop}>
+              <Square className="size-3" />{t(attempt?.stopping ? "preview.stopping" : "preview.stop")}
             </Button>
+          ) : (
+            <>
+              {continuous && last && !blocked && !question && (
+                <Button variant="secondary" size="sm" disabled={!model} onClick={() => send(true)}>
+                  <RotateCcw className="size-4" />{t("preview.regenerate")}
+                </Button>
+              )}
+              <Button size="sm" disabled={!model || !question.trim() || !roleName.trim() || blocked} onClick={() => send()}>
+                {retry ? <RotateCcw className="size-4" /> : <ArrowUp className="size-4" />}
+                {t(retry ? "preview.retry" : "preview.send")}
+              </Button>
+            </>
           )}
         </div>
       </div>

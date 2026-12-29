@@ -14,7 +14,7 @@ type Props = {
   onClose: () => void;
   onRestore: (revisionId: string) => void;
   onClone: (revisionId: string) => void;
-  onPreview: (content: RoleContent) => void;
+  onPreview: (content: RoleContent, revisionId: string) => void;
 };
 
 export function versionName(history: RoleHistory, id: string) {
@@ -69,7 +69,7 @@ export default function RoleVersions({ history, draft, isEdited, busy,
       footer={selected && (
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
           {isEdited && <span className="w-full text-xs text-text-secondary">{t("versions.saveBefore")}</span>}
-          <Button variant="ghost" size="sm" onClick={() => onPreview(selected.content)}>{t("versions.viewChat")}</Button>
+          <Button variant="ghost" size="sm" onClick={() => onPreview(selected.content, selected.revisionId)}>{t("versions.viewChat")}</Button>
           <Button variant="secondary" size="sm" disabled={busy || isEdited} onClick={() => onClone(id)}>{t("versions.clone")}</Button>
           {selected.status === "active" && id !== history.currentRevisionId && (
             <Button size="sm" disabled={busy || isEdited} onClick={restore}>{t("versions.rollback")}</Button>
