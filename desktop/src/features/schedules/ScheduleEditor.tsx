@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Button } from "@/shared/ui/Button";
 import { TextArea, TextInput } from "@/shared/ui/Input";
 import { SchedulePanel } from "./SchedulePanel";
-import { Select } from "@/shared/ui/Select";
+import { purposes, visual } from "./schedulePresentation";
 import { Switch } from "@/shared/ui/Switch";
 import { preview, save, type Definition, type Plan, type Preview, type Purpose } from "./api";
 import type { ProposalTarget } from "./proposal-events";
@@ -16,6 +16,8 @@ import { ScheduleSource } from "./ScheduleSource";
 type Props = {
   onClose: () => void;
   onSaved: (plan: Plan) => void;
+  initialPurpose?: Purpose;
+  initialDate?: number;
   onReload?: () => void;
   proposal?: ProposalTarget;
   requiresFile?: boolean;
@@ -24,12 +26,12 @@ type Props = {
   | { editing?: never; draft?: Definition; requestId?: string }
 );
 
-const purposes: Purpose[] = ["reminder", "report", "morning", "monitor"];
-
 // Both the management entry and a conversation proposal start in edit
 // mode. Only an explicit second action can submit the exact server preview.
 export function ScheduleEditor({
   editing,
+  initialPurpose,
+  initialDate,
   draft,
   requestId,
   onClose,
@@ -40,12 +42,22 @@ export function ScheduleEditor({
 }: Props) {
   const initial = editing?.definition ?? draft;
   const [key] = useState(() => requestId ?? crypto.randomUUID());
-  const [purpose, setPurpose] = useState<Purpose>(initial?.purpose ?? "reminder");
+  const [purpose, setPurpose] = useState<Purpose>(initial?.purpose ?? initialPurpose ?? "reminder");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [instructions, setInstructions] = useState(initial?.instructions ?? "");
   const [workspace, setWorkspace] = useState(initial?.workspace);
   const [model, setModel] = useState(initial?.model);
-  const [timing, setTiming] = useState(() => makeTiming(initial));
+  const [timing, setTiming] = useState(() => {
+    const value = makeTiming(initial);
+    if (initial) return value;
+    if (purpose === "morning" || purpose === "monitor") value.frequency = "DAILY";
+    if (initialDate !== undefined && initialDate > Date.now()) {
+      const date = new Date(initialDate);
+      const part = (n: number) => String(n).padStart(2, "0");
+      value.start = `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}T09:00`;
+    }
+    return value;
+  });
   const [notify, setNotify] = useState(initial?.notification !== "silent");
   const [review, setReview] = useState<Preview>();
   const { busy, problem, setProblem, submit } = useScheduleAction();
@@ -56,8 +68,7 @@ export function ScheduleEditor({
   const fileRequired = purpose === "monitor" || (!reminder && !!requiresFile);
   function check() {
     if (!title.trim() || !instructions.trim()) return setProblem({ message: l.missing });
-    if (title.trim().length > 160 || instructions.trim().length > 16000)
-      return setProblem({ message: l.tooLong });
+    if (title.trim().length > 160 || instructions.trim().length > 16000) return setProblem({ message: l.tooLong });
     if (fileRequired && !workspace) return setProblem({ message: l.needsFile });
     let definition: Definition;
     try {
@@ -133,72 +144,91 @@ export function ScheduleEditor({
       }
     >
       {review ? (
-        <div className="max-w-3xl">
+        <div className="mx-auto max-w-5xl">
           <ScheduleReview value={review} paused={editing?.state === "paused"} />
         </div>
       ) : (
         <form
-          id={form} className="max-w-3xl"
+          id={form}
+          className="mx-auto w-full max-w-5xl"
           onSubmit={(event) => {
             event.preventDefault();
             check();
           }}
         >
-          <fieldset disabled={busy} className="min-w-0 space-y-3">
-            {proposal && <p className="text-xs text-text-secondary">{l.proposalHint}</p>}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
-              <Select
+          <fieldset disabled={busy} className="grid min-w-0 gap-5 lg:grid-cols-[1.25fr_1fr]">
+            <div className="min-w-0 space-y-4">
+              {proposal && <p className="text-xs text-text-secondary">{l.proposalHint}</p>}
+              <div className="space-y-4">
+                <fieldset className="flex flex-wrap gap-1.5">
+                  <legend className="mb-2 text-xs font-medium text-text-secondary">{l.subject}</legend>
+                  {purposes.map((p) => {
+                    const { icon: Icon, ink } = visual[p];
+                    return (
+                      <Button
+                        key={p}
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        aria-pressed={purpose === p}
+                        onClick={() => setPurpose(p)}
+                        className={purpose === p ? "border-primary bg-primary/5" : ""}
+                      >
+                        <Icon className={"size-4 " + ink} />
+                        {l[p]}
+                      </Button>
+                    );
+                  })}
+                </fieldset>
+                <TextInput
+                  compact
+                  autoFocus
+                  label={l.name}
+                  value={title}
+                  onChange={setTitle}
+                  placeholder={reminder ? l.reminderExample : l.example}
+                />
+              </div>
+              <TextArea
                 compact
-                label={l.subject}
-                value={purpose}
-                onChange={(p) => setPurpose(p as Purpose)}
-                options={purposes.map((value) => ({ value, label: l[value] }))}
+                rows={4}
+                label={reminder ? l.body : l.instructions}
+                value={instructions}
+                onChange={setInstructions}
+                placeholder={reminder ? l.reminderExample : l.actionHint}
               />
-              <TextInput
-                compact
-                autoFocus
-                label={l.name}
-                value={title}
-                onChange={setTitle}
-                placeholder={reminder ? l.reminderExample : l.example}
-              />
+              {!reminder && (
+                <div className="space-y-1">
+                  <ScheduleSource value={workspace} onChange={setWorkspace} required={fileRequired} />
+                  {editing && workspace && <p className="text-xs text-text-tertiary">{l.renew}</p>}
+                  {model && (
+                    <p className="text-xs text-text-secondary">
+                      {model}{" "}
+                      <Button variant="link" size="xs" onClick={() => setModel(undefined)}>
+                        {l.reselect}
+                      </Button>
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
-            <TextArea
-              compact
-              rows={2}
-              label={reminder ? l.body : l.instructions}
-              value={instructions}
-              onChange={setInstructions}
-              placeholder={reminder ? l.reminderExample : l.actionHint}
-            />
-            {!reminder && (
-              <div className="space-y-1">
-                <ScheduleSource value={workspace} onChange={setWorkspace} required={fileRequired} />
-                {editing && workspace && <p className="text-xs text-text-tertiary">{l.renew}</p>}
-                {model && (
-                  <p className="text-xs text-text-secondary">
-                    {model}{" "}
-                    <Button variant="link" size="xs" onClick={() => setModel(undefined)}>
-                      {l.reselect}
-                    </Button>
+            <div className="min-w-0 space-y-4 border-t border-border pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+              <div className="space-y-3 border-b border-border pb-4">
+                <h3 className="text-sm font-medium">{l.timing}</h3>
+                <ScheduleTiming value={timing} onChange={setTiming} />
+                {purpose === "monitor" && timing.frequency === "once" && (
+                  <p role="status" className="mt-2 text-xs text-warning-text">
+                    {l.onceMonitor}
                   </p>
                 )}
               </div>
-            )}
-            <div className="border-y border-border py-3">
-              <ScheduleTiming value={timing} onChange={setTiming} />
-              {purpose === "monitor" && timing.frequency === "once" && (
-                <p role="status" className="mt-2 text-xs text-warning-text">
-                  {l.onceMonitor}
-                </p>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-medium">{l.notify}</p>
-                <p className="text-xs text-text-secondary">{notify ? l.private : l.silent}</p>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="font-medium">{l.notify}</p>
+                  <p className="text-xs text-text-secondary">{notify ? l.private : l.silent}</p>
+                </div>
+                <Switch checked={notify} onChange={() => setNotify(!notify)} ariaLabel={l.notify} size="sm" />
               </div>
-              <Switch checked={notify} onChange={() => setNotify(!notify)} ariaLabel={l.notify} size="sm" />
             </div>
           </fieldset>
         </form>

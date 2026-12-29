@@ -34,6 +34,14 @@ export type Plan = {
   latest?: ScheduleResult;
   pending?: ScheduleResult;
 };
+export type AgendaItem = { planId: string; at: number } & (
+  | { id: string; status: string; title?: string; manual: boolean }
+  | { id?: never; status?: never; title?: never; manual?: never }
+);
+export type AgendaPage = { items: AgendaItem[]; truncated: boolean };
+export const agenda = (from: number, to: number, signal: AbortSignal) =>
+  get<AgendaPage>("/schedules/agenda", { params: { from, to }, signal });
+
 export type Preview = { definition: Definition; upcoming: number[]; sourceKey?: string; reviewId?: string };
 export type Action = "pause" | "resume" | "skip" | "end" | "run-now";
 const path = (id: string) => "/schedules/" + encodeURIComponent(id);

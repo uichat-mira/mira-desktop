@@ -37,10 +37,11 @@ async function load(
   filter: Filter,
   signal: AbortSignal,
   cursor?: string,
+  limit = 30,
 ): Promise<Page> {
   if (target) return { results: [await readOccurrence(target, signal)] };
   if (!planId) return get<Page>("/schedules/results", { signal });
-  const page = await get<Page>(path(planId), { signal, params: { filter, limit: 30, cursor } });
+  const page = await get<Page>(path(planId), { signal, params: { filter, limit, cursor } });
   if (page.results.some((item) => item.planId !== planId)) throw Error("Mismatched schedule history");
   return page;
 }
@@ -51,6 +52,7 @@ export function useScheduleHistory(
   planId: string | undefined,
   target: ScheduleTarget | undefined,
   filter: Filter,
+  limit = 30,
 ) {
   const [page, setPage] = useState<Page>();
   const [failed, setFailed] = useState(false);
@@ -63,7 +65,7 @@ export function useScheduleHistory(
       active.current = controller;
       setFailed(false);
       setBusy(true);
-      void load(planId, target, filter, controller.signal, cursor)
+      void load(planId, target, filter, controller.signal, cursor, limit)
         .then(
           (next) => {
             if (controller.signal.aborted) return;
@@ -82,7 +84,7 @@ export function useScheduleHistory(
           }
         });
     },
-    [planId, target, filter],
+    [planId, target, filter, limit],
   );
   useEffect(() => {
     request();

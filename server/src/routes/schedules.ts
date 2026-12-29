@@ -58,6 +58,18 @@ const schedules: FastifyPluginAsync<{ scheduler?: ScheduleHost }> = async (app, 
     }),
   );
   app.get(
+    "/schedules/agenda",
+    routeHandler("Read schedule agenda", async (req) => {
+      const owner = localOwner(req);
+      const instant = z.coerce.number().int().min(0).max(8640000000000000);
+      const { from, to } = input(z.object({ from: instant, to: instant }).strict(), req.query);
+      // Local weeks can include a clock change.
+      if (to <= from || to - from > 8 * 86400_000) throw badRequest("Invalid agenda range");
+      const [{ repo }, { scheduleAgenda }] = await Promise.all([management(), import("@/schedules/agenda")]);
+      return success(await scheduleAgenda(repo, owner, from, to));
+    }),
+  );
+  app.get(
     "/schedules/results",
     routeHandler("List recent schedule results", async (req) => {
       const owner = localOwner(req);

@@ -7,6 +7,7 @@ import { ScheduleEditor } from "./ScheduleEditor";
 import ScheduleManager from "./ScheduleManager";
 import type { Definition, Plan } from "./api";
 
+vi.mock("./useScheduleThread", () => ({ useScheduleThread: () => vi.fn() }));
 vi.mock("@/app/providers/RoleModelConfigProvider", () => ({
   useRoleModelConfigs: () => ({ loaded: true, mainModel: { name: "测试模型" } }),
 }));
@@ -186,10 +187,7 @@ it("binds a chat preview to a single confirmation and locates its plan from the 
   const view = render(<ScheduleManager proposal={target} onClose={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "预览计划" }));
   expect(await screen.findByText("确认计划")).toBeInTheDocument();
-  expect(reply.mock.calls.map((c) => c[0])).toEqual([
-    "/schedules/proposals/open",
-    "/schedules/proposals/preview",
-  ]);
+  expect(reply.mock.calls.map((c) => c[0])).toEqual(["/schedules/proposals/open", "/schedules/proposals/preview"]);
   click("确认创建");
   fireEvent.click(await screen.findByRole("button", { name: "管理此计划" }));
   const match = await screen.findByRole("button", { name: "周报" });
@@ -221,9 +219,15 @@ it("keeps a proposed file access pending until selection and cancels without cre
   ]);
 });
 
-it("selects a plan and keeps its list alongside the page editor without opening a dialog", async () => {
-  const other = { ...plan, id: "other", definition: { ...definition, title: "晨间提醒", instructions: "查看今日行程" } };
-  reply.mockResolvedValueOnce(ok([plan, other])).mockResolvedValueOnce(ok({ definition: other.definition, upcoming }));
+it("selects a plan and locks the list during full-page editing without opening a dialog", async () => {
+  const other = {
+    ...plan,
+    id: "other",
+    definition: { ...definition, title: "晨间提醒", instructions: "查看今日行程" },
+  };
+  reply
+    .mockResolvedValueOnce(ok([plan, other]))
+    .mockResolvedValueOnce(ok({ definition: other.definition, upcoming }));
   render(<ScheduleManager onClose={vi.fn()} />);
   const first = await screen.findByRole("button", { name: "周报" });
   expect(first).toHaveAttribute("aria-pressed", "true");
@@ -236,9 +240,110 @@ it("selects a plan and keeps its list alongside the page editor without opening 
   click("编辑");
   expect(screen.getByRole("heading", { name: "编辑计划" })).toBeInTheDocument();
   expect(second).toBeDisabled();
+  expect(second).not.toBeVisible();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   click("预览计划");
   await screen.findByRole("button", { name: "确认修改" });
   expect(reply).toHaveBeenLastCalledWith("/schedules/preview", other.definition, { planId: other.id });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps calendar preference per account and opens the exact historical occurrence, never a forecast", async () => {
+  const id = "second-report";
+  const at = new Date();
+  at.setHours(12, 0, 0, 0);
+  const result = { planId: plan.id, id, at: at.getTime(), status: "completed", title: "原版周报", manual: false };
+  const forecast = { planId: plan.id, at: at.getTime() + 3600000 };
+  const url = "/schedules/weekly/occurrences/" + id;
+  reply.mockImplementation((path) => {
+    if (path === "/schedules") return ok([plan]);
+    if (path === "/schedules/agenda") return ok({ items: [result, forecast], truncated: false });
+    if (path === url)
+      return ok({ ...result, scheduledAt: result.at, recordedAt: result.at + 10, threadId: null, runId: null });
+    throw new Error("Unexpected path " + path);
+  });
+  const first = render(<ScheduleManager accountKey="one" onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "周报" });
+  click("日历");
+  fireEvent.click(await screen.findByText("原版周报"));
+  await screen.findByText("本次记录");
+  fireEvent.click(screen.getByRole("button", { name: /已完成$/, exact: false }));
+  await waitFor(() => expect(reply.mock.calls.some(([p]) => p === url)).toBe(true));
+  click("返回计划列表");
+  await screen.findByText("本次记录");
+  fireEvent.click(screen.getByRole("button", { name: /预计.*周报/ }));
+  await screen.findByText("预计运行");
+  expect(reply.mock.calls.filter(([p]) => p.includes("/occurrences/"))).toHaveLength(1);
+  first.unmount();
+  const next = render(<ScheduleManager accountKey="one" onClose={vi.fn()} />);
+  await screen.findByText("原版周报");
+  next.unmount();
+  render(<ScheduleManager accountKey="two" onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "周报" });
+  expect(screen.queryByText("原版周报")).toBeNull();
+  localStorage.removeItem("mira.schedules.view.one");
+});
+
+it("starts an empty calendar with the selected purpose and does not write on cancel", async () => {
+  reply.mockResolvedValue(ok([]));
+  render(<ScheduleManager accountKey="empty" onClose={vi.fn()} />);
+  await screen.findByText("还没有计划");
+  click("日历");
+  fireEvent.click(screen.getByRole("button", { name: /变化监测/ }));
+  expect(screen.getByRole("button", { name: "变化监测" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("combobox", { name: "重复频率" })).toHaveTextContent("每天");
+  click("取消");
+  await waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
+  expect(reply.mock.calls.every(([url]) => url === "/schedules")).toBe(true);
+  click("列表");
+});
+
+it("ignores a late week and aborts the previous range when navigating", async () => {
+  let resolveOld!: (value: unknown) => void;
+  reply
+    .mockResolvedValueOnce(ok([plan]))
+    .mockReturnValueOnce(
+      new Promise((r) => {
+        resolveOld = r;
+      }),
+    )
+    .mockResolvedValueOnce(ok({ items: [], truncated: false }));
+  render(<ScheduleManager accountKey="late" onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "周报" });
+  click("日历");
+  await waitFor(() => expect(reply.mock.calls).toHaveLength(2));
+  click("下一周");
+  await screen.findByText("本周没有安排");
+  const previous = reply.mock.calls[1][2] as { from: number; to: number };
+  const current = reply.mock.calls[2][2] as { from: number; to: number };
+  expect(previous.to).toEqual(current.from);
+  await act(async () => resolveOld(ok({ items: [{ planId: plan.id, at: current.from }], truncated: true })));
+  expect(screen.getByText("本周没有安排")).toBeVisible();
+  expect(screen.queryByText(/仅显示部分/)).toBeNull();
+  click("列表");
+});
+
+it("filters plans using the outstanding approval and submits the shared versioned pause from the calendar", async () => {
+  const waiting = { id: "approval", planId: "weekly", status: "waiting_approval", recordedAt: 1 };
+  const other = { ...plan, id: "another", definition: { ...definition, title: "其他计划" } };
+  const at = Date.now();
+  reply.mockImplementation((path) => {
+    if (path === "/schedules") return ok([{ ...plan, pending: waiting }, other]);
+    if (path === "/schedules/agenda") return ok({ items: [{ at, planId: plan.id }], truncated: false });
+    if (path === "/schedules/weekly/pause") return ok({});
+    throw new Error(path);
+  });
+  render(<ScheduleManager accountKey="filters" onClose={vi.fn()} />);
+  await screen.findByRole("button", { name: "其他计划" });
+  fireEvent.click(screen.getByRole("button", { name: /待处理/ }));
+  expect(screen.queryByRole("button", { name: "其他计划" })).toBeNull();
+  click("日历");
+  fireEvent.click(await screen.findByRole("button", { name: /预计.*周报/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: "暂停 周报" }));
+  await waitFor(() =>
+    expect(reply.mock.calls.filter(([url]) => url.endsWith("/pause"))).toEqual([
+      ["/schedules/weekly/pause", { version: 3 }, undefined],
+    ]),
+  );
+  click("列表");
 });

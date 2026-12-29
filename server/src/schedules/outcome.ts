@@ -23,7 +23,7 @@ export async function scheduleOverview(owner: number, plans: Plan[]) {
     )
     .all(owner, owner, owner) as Row[];
   const summaries = new Map<string, { latest: ReturnType<typeof result>; pending?: ReturnType<typeof result> }>();
-  for (const item of await project(owner, rows)) {
+  for (const item of await projectResults(owner, rows)) {
     const summary = summaries.get(item.planId);
     if (!summary) summaries.set(item.planId, { latest: item });
     else if (!summary.pending && ["waiting_approval", "waiting_user", "needs_recovery"].includes(item.status))
@@ -38,10 +38,10 @@ export async function recentScheduleResults(owner: number, planId?: string) {
   const rows = getSqlite()
     .prepare(`${select()} AND ${filter} ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 50`)
     .all(...(planId ? [owner, planId] : [owner])) as Row[];
-  return project(owner, rows);
+  return projectResults(owner, rows);
 }
 
 // Only an unsettled Run needs its live projection. Never open a driver.
-function project(owner: number, rows: Row[]) {
+export function projectResults(owner: number, rows: Row[]) {
   return Promise.all(rows.map(row => row.status === "running" ? resolveExecution(owner, row) : result(row)));
 }

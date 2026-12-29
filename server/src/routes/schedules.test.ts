@@ -106,6 +106,50 @@ it("previews without persistence, binds local ownership and preserves the cursor
   });
   expect(getSqlite().pragma("foreign_key_check")).toEqual([]);
 });
+it("reads a bounded, owner-only agenda without advancing the clock or replaying a skip", async () => {
+  const plan = (await send()).json().data;
+  const at = plan.nextAt;
+  const day = 86400_000;
+  const query = (from: number, to: number) => "/agenda?from=" + from + "&to=" + to;
+  const range = query(at, at + 7 * day);
+  const snapshot = async () => (await read(range)).json().data;
+  expect((await app.inject({ url: "/schedules" + range })).statusCode).toBe(401);
+  expect((await read(query(at, at))).statusCode).toBe(400);
+  expect((await read(query(at, at + 9 * day))).statusCode).toBe(400);
+  expect((await read(range, b)).json().data.items).toEqual([]);
+  expect(await snapshot()).toEqual({ items: [{ planId: plan.id, at }], truncated: false });
+  expect((await read("/" + plan.id)).json().data).toEqual(plan);
+  const url = "/" + plan.id;
+  const skipped = (await send(url + "/skip", { version: 1 })).json().data;
+  const first = await snapshot();
+  expect(first.items).toEqual([expect.objectContaining({ planId: plan.id, at, status: "skipped" })]);
+  expect((await read(url + "/occurrences/" + first.items[0].id)).json().data.id).toEqual(first.items[0].id);
+  const future = query(skipped.nextAt, skipped.nextAt + day);
+  expect((await read(future)).json().data.items).toHaveLength(1);
+  await send(url + "/pause", { version: skipped.version });
+  expect((await read(future)).json().data.items).toEqual([]);
+  expect(await snapshot()).toEqual(first);
+});
+
+it("limits dense forecasts and preserves manual and quiet records without reminder bodies", async () => {
+  const start = definition.rule.start;
+  const at = Date.parse(start);
+  const rule = { kind: "interval", start, zone: "Asia/Shanghai", everyMs: 60000 };
+  const plan = (await send("", { ...create, definition: { ...definition, rule } })).json().data;
+  const insert = getSqlite().prepare(`INSERT INTO schedule_occurrences
+    (id,owner,plan_id,version,scheduled_at,recorded_at,decision,reminder,request_id)
+    VALUES(?,?,?,1,?,?,?,?,?)`);
+  insert.run(randomUUID(), a.id, plan.id, at, at + 1000, "unchanged", "private snapshot", null);
+  insert.run(randomUUID(), a.id, plan.id, null, at + 2000, "reminder", "private snapshot", randomUUID());
+  const data = (await read("/agenda?from=" + at + "&to=" + (at + 86400000))).json().data;
+  expect(data.truncated).toBe(true);
+  expect(data.items[0]).toMatchObject({ at, manual: false, status: "unchanged" });
+  expect(data.items[1]).toMatchObject({ at: at + 2000, manual: true });
+  expect(data.items[2]).toEqual({ planId: plan.id, at: at + 60000 });
+  expect(data.items.length).toBeLessThan(1440);
+  expect(JSON.stringify(data)).not.toContain("private snapshot");
+});
+
 it("handles competing edits, pause, resume, irreversible end and old clients", async () => {
   const url = "/" + (await send()).json().data.id;
   const edits = await Promise.all(

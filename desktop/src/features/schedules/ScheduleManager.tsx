@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import type { ScheduleTarget } from "@/shared/platform/desktopRuntime";
 import ConfirmDialog from "@/shared/ui/ConfirmDialog";
-import { change, type Action, type Plan } from "./api";
+import { change, type Action, type Plan, type Purpose } from "./api";
 import { useScheduleLabels } from "./labels";
 import type { ProposalTarget } from "./proposal-events";
 import ScheduleProposal from "./ScheduleProposal";
 import { ScheduleEditor } from "./ScheduleEditor";
-import { ScheduleList } from "./ScheduleList";
+import { ScheduleFrame, ScheduleList } from "./ScheduleList";
 import ScheduleResults from "./ScheduleResults";
 import { SchedulePanel } from "./SchedulePanel";
 import { useScheduleAction } from "./useScheduleAction";
@@ -14,16 +14,18 @@ import { useScheduleAction } from "./useScheduleAction";
 type View =
   | { kind: "list"; notice?: string; focusId?: string }
   | { kind: "proposal"; target: ProposalTarget }
-  | { kind: "edit"; plan?: Plan }
+  | { kind: "edit"; plan?: Plan; purpose?: Purpose; date?: number }
   | { kind: "results"; target?: ScheduleTarget; plan?: Plan }
   | { kind: "confirm"; plan: Plan; action: "skip" | "run-now" | "end"; requestId: string };
 
 export default function ScheduleManager({
+  accountKey,
   target,
   recent,
   proposal,
   onClose,
 }: {
+  accountKey?: string;
   target?: ScheduleTarget;
   recent?: boolean;
   proposal?: ProposalTarget;
@@ -36,8 +38,8 @@ export default function ScheduleManager({
         ? { kind: "results", target }
         : { kind: "list" },
   );
-  // Direct links keep their on-demand read contract. Once entered from the
-  // manager, the plan list remains alongside the active detail/editor.
+  // Direct links only load their target. Once opened, the workspace keeps its
+  // selection and active range while a full-page editor or result is visible.
   const [hasList, setHasList] = useState(view.kind === "list");
   const [selectedId, setSelectedId] = useState(target?.planId);
   const [revision, setRevision] = useState(0);
@@ -65,12 +67,22 @@ export default function ScheduleManager({
     panel = (
       <ScheduleEditor
         editing={view.plan}
+        initialPurpose={view.purpose}
+        initialDate={view.date}
         onClose={() => list()}
         onSaved={(plan) => list(view.plan ? l.saved : l.added, plan.id)}
       />
     );
   } else if (view.kind === "results") {
-    panel = <ScheduleResults key={view.target ? view.target.planId + "/" + view.target.occurrenceId : view.plan?.id ?? "recent"} target={view.target} plan={view.plan} onClose={onClose} onBack={() => list()} />;
+    panel = (
+      <ScheduleResults
+        key={view.target ? view.target.planId + "/" + view.target.occurrenceId : (view.plan?.id ?? "recent")}
+        target={view.target}
+        plan={view.plan}
+        onClose={onClose}
+        onBack={() => list()}
+      />
+    );
   } else if (view.kind === "confirm") {
     const { action, plan, requestId } = view;
     const description =
@@ -101,12 +113,19 @@ export default function ScheduleManager({
     );
   }
 
-  if (!hasList) return <div className="min-h-0 flex-1">{panel}</div>;
+  if (!hasList) return <ScheduleFrame>{panel}</ScheduleFrame>;
 
   return (
     <ScheduleList
-      key={revision}
-      selectedId={view.kind === "edit" ? view.plan?.id : view.kind === "results" ? view.plan?.id ?? view.target?.planId : selectedId}
+      revision={revision}
+      accountKey={accountKey}
+      selectedId={
+        view.kind === "edit"
+          ? view.plan?.id
+          : view.kind === "results"
+            ? (view.plan?.id ?? view.target?.planId)
+            : selectedId
+      }
       panel={panel}
       lockSelection={view.kind === "edit" || view.kind === "confirm" || view.kind === "proposal"}
       onSelect={(id) => {
@@ -119,9 +138,9 @@ export default function ScheduleManager({
       notice={view.kind === "list" ? view.notice : undefined}
       focusId={view.kind === "list" ? view.focusId : undefined}
       error={view.kind === "list" ? problem?.message : undefined}
-      edit={(plan) => {
+      edit={(plan, purpose, date) => {
         if (plan) setSelectedId(plan.id);
-        setView({ kind: "edit", plan });
+        setView({ kind: "edit", plan, purpose, date });
       }}
       results={(plan, item) => {
         if (plan) setSelectedId(plan.id);
