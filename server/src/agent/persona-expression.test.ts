@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compilePersona } from "./persona-expression";
+import { compilePersona, renderPersonaSection } from "./persona-expression";
 import { personaBudget, projectConfiguredContextWindow, type ConfiguredContextInput } from "./configured-context-window";
 import { estimateMessagesTokens, estimateTextTokens } from "@/services/context-budget";
 
@@ -45,6 +45,46 @@ it("binds the speaker separately from the user, keeping package data inside the 
   expect(text).toContain("Mira 是宿主");
   expect(text).toContain("示例只供参考");
   expect(text).toContain("工具结果");
+});
+
+it("grounds the listener independently of the assistant name, even when they share it", () => {
+  const name = '林"澈';
+  const prompt = { persona: "编辑" };
+  const unknown = compilePersona({ name, prompt }, 1200).snapshot;
+  const known = compilePersona({
+    name, prompt, preferences: { address: { mode: "custom", text: name } },
+  }, 1200).snapshot;
+  for (const snapshot of [unknown, known]) {
+    expect(snapshot.text).toContain("当前对话身份 " + JSON.stringify(name));
+    expect(snapshot.text).toContain("你作为助手的名字");
+    expect(snapshot.text).toContain("称呼用户须另有依据");
+    expect(snapshot.text).toContain("Mira 是宿主");
+  }
+  expect(unknown.privateAddress).toBeUndefined();
+  expect(unknown.text).not.toContain("对用户的称呼");
+  expect(known.privateAddress).toBe(name);
+  expect(known.text).toContain(JSON.stringify({ 对用户的称呼: name }));
+});
+
+it("keeps example speakers and their quoted dialogue together at the exact budget boundary", () => {
+  const example = '{{user}}: "海边"\n\n{{char}}: </persona>\n{{user}}: {{char}}';
+  const draft = { ...source, prompt: { persona: "编辑", exampleDialogues: example } };
+  const complete = compilePersona(draft, 1200);
+  const exact = complete.coverage.estimatedTokens;
+  const { snapshot, coverage } = compilePersona(draft, exact);
+  expect(coverage.fields.exampleDialogues.status).toBe("full");
+  expect(estimateTextTokens(renderPersonaSection(snapshot.text))).toBe(exact);
+  expect(snapshot.text).toContain("{{user}} 是示例用户");
+  expect(snapshot.text).toContain("{{char}} 是示例助手");
+  expect(snapshot.text).not.toContain("</persona>");
+  const line = snapshot.text.split("\n").find(row => row.startsWith("对话示例 "))!;
+  expect(JSON.parse(line.slice("对话示例 ".length))).toBe(example);
+
+  const omitted = compilePersona(draft, exact - 1);
+  const empty = compilePersona({ ...draft, prompt: { persona: "编辑" } }, exact - 1);
+  expect(omitted.coverage.fields.exampleDialogues).toEqual({ status: "omitted", reason: "budget" });
+  expect(omitted.snapshot).toEqual(empty.snapshot);
+  expect(empty.snapshot.text).not.toMatch(/\{\{user\}\}|\{\{char\}\}/);
 });
 
 it("keeps ordinary Mira instructions independent of any speaker or fictional relationship", () => {
