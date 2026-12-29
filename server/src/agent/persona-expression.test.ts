@@ -71,6 +71,7 @@ it("keeps example speakers and their quoted dialogue together at the exact budge
   const draft = { ...source, prompt: { persona: "编辑", exampleDialogues: example } };
   const complete = compilePersona(draft, 1200);
   const exact = complete.coverage.estimatedTokens;
+  expect(exact).toBeLessThanOrEqual(307); // Same draft on the pre-change compiler.
   const { snapshot, coverage } = compilePersona(draft, exact);
   expect(coverage.fields.exampleDialogues.status).toBe("full");
   expect(estimateTextTokens(renderPersonaSection(snapshot.text))).toBe(exact);
@@ -85,6 +86,42 @@ it("keeps example speakers and their quoted dialogue together at the exact budge
   expect(omitted.coverage.fields.exampleDialogues).toEqual({ status: "omitted", reason: "budget" });
   expect(omitted.snapshot).toEqual(empty.snapshot);
   expect(empty.snapshot.text).not.toMatch(/\{\{user\}\}|\{\{char\}\}/);
+});
+
+it("retains a complete short example when a grapheme leaves room in a shortened core", () => {
+  const prompt = { persona: "Amy姐👩🏿‍❤️‍💋‍👨🏼爱X", description: "设计师兼写作者A", exampleDialogues: "👍" };
+  // The previous compiler fit the description and example together at this limit.
+  const { snapshot, coverage } = compilePersona({ name: "AB", prompt }, 294);
+  expect(coverage.fields.description.status).toBe("full");
+  expect(coverage.fields.exampleDialogues.status).toBe("full");
+  expect(snapshot.text).toContain(JSON.stringify(prompt.exampleDialogues));
+  expect(coverage.estimatedTokens).toBe(estimateTextTokens(renderPersonaSection(snapshot.text)));
+  expect(coverage.estimatedTokens).toBeLessThanOrEqual(294);
+});
+
+it("does not shorten a complete core field when reclaiming space from unused example speakers", () => {
+  const prompt = {
+    persona: "Amy的情感咨询师专谈伴侣与亲子关系", description: "主要话题有👨‍👩‍👧‍👦亲子相处与沟通。",
+    style: "聊感情👩🏿‍❤️‍💋‍👨🏼先共情，后答", constraints: "不要虚构客户A的任何真实经历。",
+  };
+  const { snapshot, coverage } = compilePersona({ name: "An", prompt }, 319);
+  expect(coverage.fields.constraints.status).toBe("full");
+  expect(snapshot.text).toContain(JSON.stringify(prompt.constraints));
+  expect(coverage.estimatedTokens).toBeLessThanOrEqual(319);
+});
+
+it("reclaims speaker space for an intact core before any optional scenery", () => {
+  const prompt = { persona: "字".repeat(46) };
+  const draft = { name: "A", prompt };
+  const complete = compilePersona(draft, 1200);
+  const limit = complete.coverage.estimatedTokens;
+  const { snapshot, coverage } = compilePersona({
+    ...draft, prompt: { ...prompt, scenario: "天", worldview: "海" },
+  }, limit);
+  expect(snapshot).toEqual(complete.snapshot);
+  expect(coverage.fields.persona.status).toBe("full");
+  expect(coverage.fields.scenario).toEqual({ status: "omitted", reason: "budget" });
+  expect(coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
 });
 
 it("keeps ordinary Mira instructions independent of any speaker or fictional relationship", () => {

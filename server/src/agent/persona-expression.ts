@@ -60,13 +60,15 @@ function fittingPrefix(value: string, fits: (part: string) => boolean) {
     if (fits(value.slice(0, ends[n - 1]))) low = n;
     else high = n - 1;
   }
-  if (!low) throw tooLarge();
-  return value.slice(0, ends[low - 1]);
+  return low ? value.slice(0, ends[low - 1]) : undefined;
 }
 
-function packDraft(header: string, prompt: PersonaSource["prompt"], fields: PersonaCoverage["fields"], budget: number) {
+function allocateDraft(
+  header: string, coreHeader: string, prompt: PersonaSource["prompt"], initial: PersonaCoverage["fields"], budget: number,
+) {
   const cost = (text: string) => estimateTextTokens(renderPersonaSection(text));
-  if (cost(header) > budget) throw tooLarge();
+  if (cost(coreHeader) > budget) return;
+  const fields = { ...initial };
 
   const required = core.flatMap(key => {
     const value = prompt[key]?.trim();
@@ -74,27 +76,28 @@ function packDraft(header: string, prompt: PersonaSource["prompt"], fields: Pers
     fields[key] = full;
     return [{ key, value, line: labels[key] + " " + quoteDraft(value) }];
   });
-  const renderCore = () => [header, ...required.map(field => field.line)].join("\n");
+  const renderCore = (base: string) => [base, ...required.map(field => field.line)].join("\n");
 
   // Estimates round up. Only split a section if it doesn't already fit.
   // Allocate short fields first, but retain the original rendering order.
-  let text = renderCore();
-  if (cost(text) > budget) {
+  if (cost(renderCore(coreHeader)) > budget) {
     const ordered = [...required].sort((a, b) => estimateTextTokens(a.line) - estimateTextTokens(b.line));
-    let allocated = header;
+    let allocated = coreHeader;
     for (const [i, field] of ordered.entries()) {
       const used = cost(allocated);
       const limit = used + Math.floor((budget - used) / (ordered.length - i));
       const fits = (line: string) => cost(allocated + "\n" + line) <= limit;
       if (!fits(field.line)) {
         const prefix = (part: string) => labels[field.key] + " " + quoteDraft(part + "…");
-        field.line = prefix(fittingPrefix(field.value, part => fits(prefix(part))));
+        const part = fittingPrefix(field.value, value => fits(prefix(value)));
+        if (!part) return;
+        field.line = prefix(part);
         fields[field.key] = { status: "shortened", reason: "budget" };
       }
       allocated += "\n" + field.line;
     }
-    text = renderCore();
   }
+  let text = renderCore(header);
 
   // Keep examples whole. An oversized field never excludes a later one.
   for (const key of optional) {
@@ -111,7 +114,25 @@ function packDraft(header: string, prompt: PersonaSource["prompt"], fields: Pers
       fields[key] = { status: "omitted", reason: "budget" };
     }
   }
-  return { text, estimatedTokens: cost(text) };
+  return { text, fields, estimatedTokens: cost(text) };
+}
+
+// Reserve the speaker declaration before dividing a tight budget. Otherwise
+// one extra grapheme in an early field can displace a later field or example.
+function packDraft(header: string, prompt: PersonaSource["prompt"], initial: PersonaCoverage["fields"], budget: number) {
+  const reserved = initial.name.status === "full"
+    ? allocateDraft(header, header + "\n" + exampleSpeakers, prompt, initial, budget)
+    : undefined;
+  if (reserved && (reserved.fields.exampleDialogues.status === "full" ||
+    !core.some(key => reserved.fields[key].status === "shortened"))) return reserved;
+
+  // Reclaim unused space without losing a complete core field. Lower-priority
+  // scenery must not veto a longer core.
+  const expanded = allocateDraft(header, header, prompt, initial, budget);
+  if (reserved && (!expanded || core.some(key =>
+    reserved.fields[key].status === "full" && expanded.fields[key].status !== "full"))) return reserved;
+  if (!expanded) throw tooLarge();
+  return expanded;
 }
 
 // The compiler takes plain values and has no database, runtime or tool access.
@@ -133,12 +154,12 @@ export function compilePersona(source: PersonaSource, budget: number) {
     parts.push("本人填写的通用指令 " + JSON.stringify(text));
     terms.push(text, ...text.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
   }
-  const fields: PersonaCoverage["fields"] = {
+  const initial: PersonaCoverage["fields"] = {
     name: name ? full : empty, preferences: hasSettings ? full : empty, instructions: source.instructions ? full : empty,
     persona: empty, description: empty, style: empty, constraints: empty,
     worldview: empty, scenario: empty, exampleDialogues: empty,
   };
-  const { text, estimatedTokens } = packDraft(parts.join("\n"), prompt, fields, budget);
+  const { text, fields, estimatedTokens } = packDraft(parts.join("\n"), prompt, initial, budget);
   return {
     snapshot: {
       text,
