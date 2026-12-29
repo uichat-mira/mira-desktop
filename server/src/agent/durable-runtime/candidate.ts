@@ -22,6 +22,7 @@ import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-contr
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
 import { messageText } from "../configured-context-window";
+import { durableContextReserve } from "./context-reserve";
 import { hasMemoryPreface, memoryModels, projectMemoryContext } from "./memory-models";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
@@ -144,9 +145,7 @@ export async function openPreparedDurableMain(
   if (options.approval && !source) prepareCloudTurn(state);
   const registry = createRegistry();
   const {contextWindow, maxTokens} = binding.sourceModel;
-  // Keep Pi defaults when they fit. On small windows leave room for a retained tail
-  // and avoid a negative threshold that launches compaction on every turn.
-  const reserveTokens = Math.max(maxTokens, Math.min(DEFAULT_COMPACTION_POLICY.reserveTokens, Math.floor(contextWindow / 2)));
+  const reserveTokens = durableContextReserve(contextWindow, maxTokens);
   const inputRoom = contextWindow - reserveTokens;
   const keepRecentTokens = Math.min(DEFAULT_COMPACTION_POLICY.keepRecentTokens, Math.floor(inputRoom / 2));
   const backgroundTokens = inputRoom > keepRecentTokens + DEFAULT_COMPACTION_POLICY.backgroundTokens

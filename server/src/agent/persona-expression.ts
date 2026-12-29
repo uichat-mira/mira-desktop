@@ -1,3 +1,4 @@
+import { estimateTextTokens as estimatePiTextTokens } from "pi-ai-durable/utils/estimate";
 import type { PersonaCoverage } from "@ui-chat-mira/core";
 import { estimateTextTokens } from "@/services/context-budget";
 import type { RolePromptResponse } from "@/services/role.service";
@@ -40,6 +41,14 @@ const instruction = [
 
 export const renderPersonaSection = (text: string) => "<persona>\n" + text + "\n</persona>";
 
+// Use Mira's CJK-aware estimate without undercounting long Latin text or
+// whitespace that Pi also charges against its context.
+function measure(text: string) {
+  return Math.max(estimateTextTokens(text), estimatePiTextTokens(text));
+}
+
+export const estimatePersonaTokens = (text: string) => measure(renderPersonaSection(text));
+
 const labels = {
   persona: "人设", description: "描述", style: "表达风格", constraints: "表达约束",
   worldview: "世界观", scenario: "场景", exampleDialogues: "对话示例",
@@ -48,7 +57,11 @@ const core = ["persona", "description", "style", "constraints"] as const;
 const optional = ["exampleDialogues", "scenario", "worldview"] as const;
 const empty = { status: "omitted", reason: "empty" } as const;
 const full = { status: "full" } as const;
-const tooLarge = () => Error("Persona settings exceed the model window.");
+export class PersonaBudgetError extends Error {
+  constructor() {
+    super("Persona settings exceed the model window.");
+  }
+}
 
 // Measure quoted prefixes, but only slice the original string at grapheme boundaries.
 function fittingPrefix(value: string, fits: (part: string) => boolean) {
@@ -65,8 +78,9 @@ function fittingPrefix(value: string, fits: (part: string) => boolean) {
 
 function allocateDraft(
   header: string, coreHeader: string, prompt: PersonaSource["prompt"], initial: PersonaCoverage["fields"], budget: number,
+  coreOnly = false,
 ) {
-  const cost = (text: string) => estimateTextTokens(renderPersonaSection(text));
+  const cost = estimatePersonaTokens;
   if (cost(coreHeader) > budget) return;
   const fields = { ...initial };
 
@@ -81,7 +95,7 @@ function allocateDraft(
   // Estimates round up. Only split a section if it doesn't already fit.
   // Allocate short fields first, but retain the original rendering order.
   if (cost(renderCore(coreHeader)) > budget) {
-    const ordered = [...required].sort((a, b) => estimateTextTokens(a.line) - estimateTextTokens(b.line));
+    const ordered = [...required].sort((a, b) => measure(a.line) - measure(b.line));
     let allocated = coreHeader;
     for (const [i, field] of ordered.entries()) {
       const used = cost(allocated);
@@ -107,7 +121,7 @@ function allocateDraft(
     const field = labels[key] + " " + quoteDraft(value);
     const block = key === "exampleDialogues" ? exampleSpeakers + "\n" + field : field;
     const candidate = text + "\n" + block;
-    if (cost(candidate) <= budget) {
+    if (!coreOnly && cost(candidate) <= budget) {
       text = candidate;
       fields[key] = full;
     } else {
@@ -131,13 +145,27 @@ function packDraft(header: string, prompt: PersonaSource["prompt"], initial: Per
   const expanded = allocateDraft(header, header, prompt, initial, budget);
   if (reserved && (!expanded || core.some(key =>
     reserved.fields[key].status === "full" && expanded.fields[key].status !== "full"))) return reserved;
-  if (!expanded) throw tooLarge();
   return expanded;
+}
+
+// A full history can leave no room for even the speaker. Reclaim only
+// enough for the header and a viable share for each non-empty core field.
+// Match the equal shares, escaping and grapheme boundaries in allocateDraft.
+function coreReservation(header: string, prompt: PersonaSource["prompt"]) {
+  const segmenter = new Intl.Segmenter();
+  const shares = core.flatMap(key => {
+    const value = prompt[key]?.trim();
+    if (!value) return [];
+    const first = segmenter.segment(value).containing(0)!.segment;
+    const cost = (part: string) => measure("\n" + labels[key] + " " + quoteDraft(part));
+    return [Math.min(cost(value), cost(first + "…"))];
+  });
+  return estimatePersonaTokens(header) + shares.length * Math.max(0, ...shares);
 }
 
 // The compiler takes plain values and has no database, runtime or tool access.
 // Render fields individually so unknown package keys never become instructions.
-export function compilePersona(source: PersonaSource, budget: number) {
+export function compilePersona(source: PersonaSource, budget: number, ceiling = budget) {
   const { name, prompt, preferences } = source;
   const p = preferences ?? {};
   const nickname = p.address?.mode === "custom" ? p.address.text : undefined;
@@ -159,7 +187,15 @@ export function compilePersona(source: PersonaSource, budget: number) {
     persona: empty, description: empty, style: empty, constraints: empty,
     worldview: empty, scenario: empty, exampleDialogues: empty,
   };
-  const { text, fields, estimatedTokens } = packDraft(parts.join("\n"), prompt, initial, budget);
+  const header = parts.join("\n");
+  let packed = packDraft(header, prompt, initial, budget);
+  if (!packed && ceiling > budget) {
+    budget = Math.min(ceiling, coreReservation(header, prompt));
+    // Additional room is reserved for the core, never for optional scenery.
+    packed = allocateDraft(header, header, prompt, initial, budget, true);
+  }
+  if (!packed) throw new PersonaBudgetError();
+  const { text, fields, estimatedTokens } = packed;
   return {
     snapshot: {
       text,

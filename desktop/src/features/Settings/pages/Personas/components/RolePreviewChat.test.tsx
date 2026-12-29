@@ -4,9 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import i18n from "@/shared/i18n";
 import { closePreviewSession, getPreviewModel, openPreviewSession, sendPreview, stopPreviewSession, type TrialReply } from "@/shared/api/rolePreview";
 import { ApiError } from "@/shared/lib/request";
+import { getPersonaBudget, updatePersonaBudget } from "@/shared/api/personaBudget";
 import "../i18n";
 import RolePreviewDrawer from "./RolePreviewDrawer";
 
+vi.mock("@/app/providers/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: 1 } } }) }));
+vi.mock("@/shared/api/personaBudget", () => ({ getPersonaBudget: vi.fn(), updatePersonaBudget: vi.fn() }));
 vi.mock("@/shared/api/rolePreview", () => ({
   getPreviewModel: vi.fn(), sendPreview: vi.fn(), openPreviewSession: vi.fn(), closePreviewSession: vi.fn(), stopPreviewSession: vi.fn(),
 }));
@@ -300,6 +303,40 @@ it.each([
   click("清空");
   expect(screen.getByRole("textbox")).toBeEnabled();
   expect(sendPreview).toHaveBeenCalledTimes(2);
+});
+
+it("lets the user adjust the budget and explicitly retry without losing accepted turns", async () => {
+  vi.mocked(getPersonaBudget).mockResolvedValueOnce({ maxTokens: 100 });
+  vi.mocked(updatePersonaBudget).mockResolvedValueOnce({ maxTokens: null });
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  const next = answered("第二答", 2);
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("第一答", 1))
+    .mockRejectedValueOnce(apiError("PERSONA_BUDGET_EXCEEDED"))
+    .mockResolvedValueOnce({ ...next, coverage: { ...next.coverage, budgetTokens: 3517 } });
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  type("起始");
+  click("发送");
+  await screen.findByText("第一答");
+  type("继续");
+  click("发送");
+  await screen.findByText(/人格预算不足/);
+  click("人格预算");
+  fireEvent.click(await screen.findByRole("radio", { name: "自动" }));
+  click("保存");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(updatePersonaBudget).toHaveBeenCalledWith(null, expect.any(AbortSignal));
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("第一答")).toBeVisible();
+  click("同题重试");
+  await screen.findByText("第二答");
+  expect(openPreviewSession).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(sendPreview).mock.calls[2][0]).toEqual({
+    name: props.roleName, prompt, question: "继续", session: { id: start.id, revision: 1 },
+  });
+  fireEvent.click(screen.getByText(/带入前 1 轮/));
+  expect(screen.getByText(/310 \/ 3517 tokens/)).toBeVisible();
 });
 
 it("reports actual budget decisions in English independently of the full local editor", async () => {

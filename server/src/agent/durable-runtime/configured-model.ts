@@ -3,8 +3,9 @@ import type { ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { resolveMainModel } from "@/language-models/main-model";
 import { agentLanguageModelBindings } from "@/language-models/repository";
 import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
-import { personaBudget, type ConfiguredContextInput } from "../configured-context-window";
-import { compilePersona, type PersonaSource } from "../persona-expression";
+import { compileTurnPersona } from "@/services/turn-persona";
+import type { ConfiguredContextInput } from "../configured-context-window";
+import type { PersonaSource } from "../persona-expression";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
 export function resolveDurableMainModel(userId: number, includeChild = true, mainOverrides?: Record<string, unknown>) {
@@ -18,7 +19,7 @@ export async function preflightConfiguredDurableChat(input: ConfiguredContextInp
   const binding = resolveDurableMainModel(input.userId, true, input.params);
   const messages = await prepareDurableImageMessages(input.messages, binding.sourceModel);
   const compiled = input.personaSource
-    ? compilePersona(input.personaSource, personaBudget({ ...input, messages }, binding.sourceModel))
+    ? compileTurnPersona(input.userId, input.personaSource, { ...input, messages }, binding.sourceModel)
     : undefined;
   const persona = compiled?.snapshot ?? input.persona;
   projectDurableContext({ ...input, messages, persona }, binding.sourceModel);

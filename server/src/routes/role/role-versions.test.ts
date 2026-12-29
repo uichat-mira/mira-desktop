@@ -96,6 +96,7 @@ it("atomically upgrades legacy roles, including bound drafts, after an interrupt
   expect(reopened.prepare("SELECT name FROM sqlite_master WHERE name='role_revisions'").get()).toBeUndefined();
   reopened.exec("DROP TRIGGER fail_upgrade");
   initializeRoleDatabase();
+  expect(await read("/roles/persona-budget")).toEqual({ maxTokens: null });
   const first = await read("/roles/active/versions");
   expect(first).toMatchObject({ personaId: "active", draft: null, generation: 1 });
   expect(first.versions[0].revisionId).toBe(first.currentRevisionId);

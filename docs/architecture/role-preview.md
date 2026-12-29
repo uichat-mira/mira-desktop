@@ -8,6 +8,7 @@
 
 | 请求 | 行为 |
 | --- | --- |
+| `GET /roles/persona-budget`、`PUT /roles/persona-budget` | 读取或保存[本机账号的人格上限](persona-expression.md)。`{ maxTokens: null }` 恢复自动，指定正安全整数则限制人格段 |
 | `GET /roles/preview/model` | 在本机解析当前主模型及可用的账号推理强度，返回 `modelId` 和 `effort`。不发起推理 |
 | `POST /roles/preview/sessions` | 只交底稿，创建本机内存会话，返回 `{ id, revision: 0, turns: 0 }`。不发起推理 |
 | `POST /roles/preview/chat` | 交底稿、问题和可选的 `session`。返回 `modelId`、`effort`、`text`、`usage`、`coverage`，连续模式增加 `session`。用量取自 Pi 的 `input`、`output` 和 `totalTokens` |
@@ -39,7 +40,8 @@
 
 | HTTP 状态 | 处理方式 |
 | --- | --- |
-| 400 / 404 | 检查输入、单题预算或可用的相处设置 |
+| 400 / 404 | 检查输入或可用的相处设置 |
+| 400 `PERSONA_BUDGET_EXCEEDED` | 必要设定放不下。可调高个人上限、恢复自动、缩短输入或换用更大窗口的模型，再手动发送 |
 | 409 `ROLE_PREVIEW_CONFLICT` | 仍在生成、序号过期或重答题目不符。拒绝提交 |
 | 409 `ROLE_PREVIEW_EXPIRED` | 会话不可用或设定变化。重新开始 |
 | 409 `ROLE_PREVIEW_LIMIT` | 会话槽、轮次、尝试次数或上下文预算不足。释放旧会话后再试 |
@@ -47,6 +49,8 @@
 | 502 / 503 | 模型没有返回完整正文或主模型不可用。检查设置后手动重试 |
 
 ## 本轮实际保留的字段
+
+更改上限不会重置试聊。下一次提问或重答重新计算，已发出的请求保持原样。前文按实际带入的问答文本估算，避免把未带入下一轮的推理用量算作前文。因个人上限过小而发送失败时，可在试聊中直接打开「人格预算」，保存后手动重试。
 
 `coverage.budgetTokens` 是当前可用的人格预算，`coverage.estimatedTokens` 是[实际发出的人格段估算](persona-expression.md)。两者单位均为估算 token。实际请求用量仍以 `usage` 为准。
 

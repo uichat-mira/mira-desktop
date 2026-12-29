@@ -6,6 +6,7 @@ import http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
 import { getSqlite, resetDatabaseClients } from "@/db";
+import { savePersonaBudgetLimit } from "@/db/repositories/persona-budget";
 import { readRoleGrant, setRoleEnabled } from "@/db/role-lifecycle";
 import { roleLifecycle } from "@/services/role-lifecycle";
 import { rolePreferencesService } from "@/services/role-preferences.service";
@@ -232,7 +233,11 @@ it.each(["waiting", "uninstall", "before call", "after call", "reset", "reset be
       action: "create", kind: "fact", content: oldFact, operationId: "mailbox",
     });
     const thread = threadService.createThread({ userId, title: "Role fixture", roleId: role.id });
+    // Exercise a shortened snapshot explicitly. Returning to automatic while
+    // approval is pending must not expand what this run may send.
+    savePersonaBudgetLimit(userId, 900);
     const { run, settled, pending, events } = await waiting(thread.id);
+    savePersonaBudgetLimit(userId, null);
     const binding = {
       roleId: role.id, name: role.name, avatarId: role.avatarId,
       revisionId: role.revisionId, grant: readRoleGrant(userId, role.id),

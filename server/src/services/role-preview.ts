@@ -1,12 +1,12 @@
 import { resolveModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
-import { personaBudget } from "@/agent/configured-context-window";
-import { compilePersona, renderPersonaSection, type PersonaSource } from "@/agent/persona-expression";
+import { compileTurnPersona } from "./turn-persona";
+import { renderPersonaSection, type PersonaSource } from "@/agent/persona-expression";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { roleRepository } from "@/db/repositories/role.repository";
 import { readRoleGrant } from "@/db/role-lifecycle";
 import { resolveMainModel } from "@/language-models/main-model";
-import { badRequest, createRouteError, notFound } from "@/utils/route-errors";
+import { createRouteError, notFound } from "@/utils/route-errors";
 import { getContextBudgetPolicy } from "./context-budget";
 import { rolePreferencesService } from "./role-preferences.service";
 import { PreviewRuntime, type PreviewHead } from "./role-preview-runtime";
@@ -60,30 +60,22 @@ function selectedTurn(userId: number, draft: Draft, identity?: string) {
   return selected;
 }
 
-function compileTurn(draft: Preview, selected: ReturnType<typeof select>, parent?: PreviewHead) {
-  const { sourceModel } = selected.binding;
-  const messages = [{ role: "user" as const, content: draft.question }];
-  const model = { ...sourceModel };
-  if (parent) {
-    const policy = getContextBudgetPolicy({ name: "plain-chat", model: model.id, params: { maxTokens: model.maxTokens } });
-    if (parent.historyTokens > policy.historyMaxTokens) throw previewLimit();
-    model.contextWindow = (model.contextWindow || policy.modelContextTokens) - parent.historyTokens;
-    model.maxTokens = policy.reservedOutputTokens;
-    if (model.contextWindow <= model.maxTokens) throw previewLimit();
+function compileTurn(userId: number, draft: Preview, selected: ReturnType<typeof select>, parent?: PreviewHead) {
+  const model = selected.binding.sourceModel;
+  if (parent && parent.historyTokens > getContextBudgetPolicy({ name: "plain-chat", model: model.id }).historyMaxTokens) {
+    throw previewLimit();
   }
-  const budget = personaBudget({ messages }, model);
-  try {
-    return compilePersona({ name: draft.name, prompt: draft.prompt, preferences: selected.preferences }, budget);
-  } catch {
-    if (parent) throw previewLimit();
-    throw badRequest("当前模型窗口无法容纳人格设定和本次问题，请缩短内容或切换模型。");
-  }
+  return compileTurnPersona(
+    userId, { name: draft.name, prompt: draft.prompt, preferences: selected.preferences },
+    { messages: [{ role: "user", content: draft.question }] }, model,
+    parent && { tokens: parent.historyTokens, overflow: previewLimit },
+  );
 }
 
 export async function runPreviewTurn(userId: number, draft: Preview, signal: AbortSignal, runtime: PreviewRuntime,
   identity?: string, parent?: PreviewHead) {
   const selected = selectedTurn(userId, draft, identity);
-  const { snapshot, coverage } = compileTurn(draft, selected, parent);
+  const { snapshot, coverage } = compileTurn(userId, draft, selected, parent);
   const timeout = AbortSignal.timeout(120_000);
   const stop = AbortSignal.any([signal, timeout]);
   // Recheck at the actual outgoing fetch and before releasing the answer.

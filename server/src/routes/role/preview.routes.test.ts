@@ -5,9 +5,11 @@ import { preflightConfiguredDurableChat } from "@/agent/durable-runtime/configur
 import { getSqlite } from "@/db";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository";
+import { savePersonaBudgetLimit } from "@/db/repositories/persona-budget";
 import { messageRepository } from "@/db/repositories/thread.repository";
 import { agentLanguageModelBindings, languageModelProviders } from "@/language-models/repository";
 import { attachCloudServices, cloudToolsFor } from "@/mcp/cloud-services";
+import { estimateMessagesTokens } from "@/services/context-budget";
 import { rolePreferencesService } from "@/services/role-preferences.service";
 import { roleService } from "@/services/role.service";
 import { fixtureMainModel } from "@/test-support/language-model-fixture";
@@ -22,6 +24,7 @@ const draft = {
   prompt: { persona: "谨慎的校对员", style: "先打开邮箱，再从正式工作区读取约定。" },
 };
 let fixture: Awaited<ReturnType<typeof openMemoryRoutes>>;
+let completionTokens: number;
 let mode: "answer" | "error" | "park" | "tool";
 let parked: PromiseWithResolvers<http.ServerResponse>;
 let provider: http.Server;
@@ -34,6 +37,7 @@ const operations: string[] = [];
 beforeEach(async () => {
   requests.length = operations.length = 0;
   mode = "answer";
+  completionTokens = 4;
   parked = Promise.withResolvers<http.ServerResponse>();
   fixture = await openMemoryRoutes("persona-preview");
   generalSettingsRepository.initialize();
@@ -67,7 +71,7 @@ beforeEach(async () => {
     } : { content: "隔离回答" + requests.length };
     packet([{ index: 0, delta: { role: "assistant", ...content }, finish_reason: null }]);
     packet([{ index: 0, delta: {}, finish_reason: mode === "tool" ? "tool_calls" : "stop" }]);
-    packet([], { prompt_tokens: 24, completion_tokens: 4, total_tokens: 28 });
+    packet([], { prompt_tokens: 24, completion_tokens: completionTokens, total_tokens: 24 + completionTokens });
     res.end("data: [DONE]\n\n");
   });
   provider.listen(0, "127.0.0.1");
@@ -112,6 +116,14 @@ function send(payload?: object, extra?: Record<string, string>) {
     method: payload ? "POST" : "GET", url: payload ? chat : model, payload,
     headers: { ...fixture.user.headers, ...extra },
   });
+}
+
+async function setPersonaBudget(maxTokens: number | null) {
+  const result = await fixture.app.inject({
+    method: "PUT", url: "/roles/persona-budget", headers: fixture.user.headers, payload: { maxTokens },
+  });
+  expect(result.statusCode, result.body).toBe(200);
+  expect(result.json().data).toEqual({ maxTokens });
 }
 
 const writes = () => getSqlite().prepare("SELECT total_changes() AS n").get();
@@ -169,8 +181,9 @@ it.each([false, true])("uses the same compiler with no host capabilities, cloud 
   expect(await service.getOverview(owner)).toEqual(memory);
 });
 
-it("reports only the actual field coverage of the final Pi request", async () => {
+it("reports only fields sent to Pi under a personal limit and rejects an oversized identity before dispatch", async () => {
   fixtureMainModel(fixture.owner, base, "gpt-4o");
+  await setPersonaBudget(900);
   const prompt = {
     ...draft.prompt, worldview: "雾镇的报刊亭全年营业。".repeat(100),
     scenario: "下班后", exampleDialogues: "甲：收工？乙：走吧。",
@@ -181,6 +194,7 @@ it("reports only the actual field coverage of the final Pi request", async () =>
   const formal = await preflightConfiguredDurableChat({
     userId: fixture.owner, messages: [{ role: "user", content: draft.question }], personaSource: { ...draft, prompt },
   });
+  expect(coverage.budgetTokens).toBe(900);
   expect(coverage).toEqual(formal.personaCoverage);
   const full = { status: "full" }, empty = { status: "omitted", reason: "empty" };
   expect(coverage.fields).toEqual({
@@ -191,12 +205,38 @@ it("reports only the actual field coverage of the final Pi request", async () =>
   expect(requests[0].messages[0].content).toContain(formal.persona!.text);
   expect(requests[0].messages[0].content).toContain(prompt.exampleDialogues);
   expect(requests[0].messages[0].content).toContain(prompt.scenario);
-  expect(requests[0].messages[0].content).not.toMatch(/报刊亭|budgetTokens|estimatedTokens/);
+  expect(requests[0].messages[0].content).not.toMatch(/报刊亭|budgetTokens|estimatedTokens|maxTokens|fixture-only/);
   expect(requests[0].messages[1]).toEqual({ role: "user", content: draft.question });
   const overflow = await send({ ...draft, name: "过长".repeat(1000) });
   expect(overflow.statusCode).toBe(400);
-  expect(overflow.body).toContain("缩短内容或切换模型");
+  expect(overflow.json().code).toBe("PERSONA_BUDGET_EXCEEDED");
+  expect(overflow.body).toContain("调高上限或恢复自动");
   expect(requests).toHaveLength(1);
+});
+
+it("reports a tight fallback window separately from a configured account limit", async () => {
+  fixtureMainModel(fixture.owner, base, "unlisted");
+  const noRoom = await send({ ...draft, question: "长".repeat(8000) });
+  expect(noRoom.statusCode).toBe(400);
+  expect(noRoom.json().code).toBe("PERSONA_BUDGET_EXCEEDED");
+  expect(noRoom.body).toContain("缩短内容或切换模型");
+  expect(requests).toHaveLength(0);
+});
+
+it("leaves general instructions intact when no persona is selected", async () => {
+  fixtureMainModel(fixture.owner, base, "gpt-4o");
+  const instructions = { text: "先给结论，再分条列出依据。", revision: 2 };
+  const preflight = () => preflightConfiguredDurableChat({
+    userId: fixture.owner, messages: [{ role: "user", content: draft.question }],
+    personaSource: { prompt: {}, instructions },
+  });
+  const automatic = await preflight();
+  await setPersonaBudget(1);
+  const limited = await preflight();
+  expect(limited.persona!.text).toContain(instructions.text);
+  expect(limited.persona).toEqual(automatic.persona);
+  expect(limited.personaCoverage).toEqual(automatic.personaCoverage);
+  expect(limited.personaCoverage!.fields.instructions.status).toBe("full");
 });
 
 it("uses the current account effort when the main model supports it", async () => {
@@ -524,24 +564,62 @@ it("revalidates a preference change between admission and the provider fetch", a
   }
 });
 
-it("recompiles the fork within its remaining window and reports only fields on the wire", async () => {
+it("charges accepted history once and applies an in-flight budget change only to the next retry", async () => {
   const { owner } = fixture;
   const modelId = "small-window";
-  const provider = languageModelProviders.create(owner, {
+  const connection = languageModelProviders.create(owner, {
     name: "Small window", endpoint: base, protocol: "openai-completions", apiKey: "fixture-only",
-    models: [{ id: modelId, name: modelId, contextWindow: 1536, maxTokens: 256 }],
+    models: [{ id: modelId, name: modelId, contextWindow: 16384, maxTokens: 1024 }],
   });
-  agentLanguageModelBindings.set(owner, "main", { binding: { providerId: provider.id, modelId } });
-  const worldview = "潮".repeat(440);
-  const profile = { ...settings, prompt: { ...settings.prompt, worldview } };
-  const first = await accept(await start(profile), "甲".repeat(320), false, profile);
+  agentLanguageModelBindings.set(owner, "main", { binding: { providerId: connection.id, modelId } });
+  const worldview = "潮".repeat(440), scenario = "海边".repeat(80);
+  const profile = { ...settings, prompt: { ...settings.prompt, worldview, scenario } };
+  // Billed output can include tokens that are absent from the replayed text.
+  completionTokens = 180;
+  const firstQuestion = "甲".repeat(4000), nextQuestion = "乙".repeat(3500);
+  const first = await accept(await start(profile), firstQuestion, false, profile);
   expect(requests[0].messages[0].content).toContain(worldview);
-  const response = await send(input(first, "乙".repeat(300), false, profile));
+  const response = await send(input(first, nextQuestion, false, profile));
   expect(response.statusCode, response.body).toBe(200);
-  expect(response.json().data.coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
+  const { session, coverage } = response.json().data;
+  const messages = [
+    { role: "user" as const, content: firstQuestion },
+    { role: "assistant" as const, content: "隔离回答1" },
+    { role: "user" as const, content: nextQuestion },
+  ];
+  // The 16K window shares Pi's 8K reserve, which already covers 1K of output.
+  expect(coverage.budgetTokens).toBe(8192 - estimateMessagesTokens(messages));
+  expect(coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
+  const formal = await preflightConfiguredDurableChat({ userId: owner, messages, personaSource: profile });
+  expect(coverage).toEqual(formal.personaCoverage);
+  expect(requests[1].messages[0].content).toContain(formal.persona!.text);
   expect(requests[1].messages[0].content).toContain(profile.prompt.persona);
+  expect(requests[1].messages[0].content).toContain(scenario);
   expect(requests[1].messages[0].content).not.toContain(worldview);
-  expect(transcript(1)).toEqual([...transcript(0), ["assistant", "隔离回答1"], ["user", "乙".repeat(300)]]);
+  expect(requests[1].messages.slice(1)).toEqual(messages);
+
+  const overflow = await send(input(session, "丙".repeat(600), false, profile));
+  expect(overflow.statusCode, overflow.body).toBe(409);
+  expect(overflow.json().code).toBe("ROLE_PREVIEW_LIMIT");
+  await setPersonaBudget(1);
+  const blocked = await send(input(session, nextQuestion, true, profile));
+  expect(blocked.statusCode, blocked.body).toBe(400);
+  expect(blocked.json().code).toBe("PERSONA_BUDGET_EXCEEDED");
+  expect(requests).toHaveLength(2);
+
+  // Reset while Pi is waiting for the response. Only the following retry should see it.
+  await setPersonaBudget(400);
+  provider.once("request", () => savePersonaBudgetLimit(owner, null));
+  const limited = await send(input(session, nextQuestion, true, profile));
+  expect(limited.statusCode, limited.body).toBe(200);
+  expect(limited.json().data.coverage.budgetTokens).toBe(400);
+  expect(limited.json().data.coverage.fields.scenario).toEqual({ status: "omitted", reason: "budget" });
+  expect(requests[2].messages[0].content).not.toContain("海边");
+  expect(requests[2].messages.slice(1)).toEqual(messages);
+  const reset = await send(input(limited.json().data.session, nextQuestion, true, profile));
+  expect(reset.statusCode, reset.body).toBe(200);
+  expect(reset.json().data.coverage).toEqual(coverage);
+  expect(requests[3].messages).toEqual(requests[1].messages);
 });
 
 it("can replace turn twenty but rejects an extra turn before sending it", async () => {

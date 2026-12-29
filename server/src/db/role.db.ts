@@ -4,6 +4,7 @@ import { userRepository } from "@/db/repositories";
 import { initializeRoleInstallations } from "./repositories/role-installations";
 import { initializeRoleLifecycle } from "./role-lifecycle";
 import { initializeGeneralInstructions } from "./repositories/general-instructions";
+import { initializePersonaBudget } from "./repositories/persona-budget";
 import { initializeRolePreferences } from "./repositories/role-preferences";
 import { initializeRoleVersions } from "./repositories/role-versions";
 import { hasSqliteTable } from "@/db/sqlite-utils";
@@ -168,6 +169,7 @@ export const initializeRoleDatabase = () => {
       initializeRoleVersions();
       initializeRolePreferences();
       initializeGeneralInstructions();
+      initializePersonaBudget();
       initializeRoleLifecycle();
       initializeRoleInstallations();
     }).immediate();

@@ -10,6 +10,7 @@ import i18n from "@/shared/i18n";
 function failure(error: unknown) {
   if (error instanceof ApiError) {
     switch (error.code) {
+      case "PERSONA_BUDGET_EXCEEDED": return "budgetExceeded";
       case "ROLE_PREVIEW_UNAVAILABLE": return "unavailable";
       case "ROLE_PREVIEW_TIMEOUT": return "timeout";
       case "ROLE_PREVIEW_CANCELLED": return "cancelled";

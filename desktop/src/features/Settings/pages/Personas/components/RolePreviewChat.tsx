@@ -11,6 +11,7 @@ import {
 import { useRolePreview } from "../hooks/useRolePreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft } from "../types";
+import PersonaBudgetSettings from "./PersonaBudgetSettings";
 import RolePreviewCoverage from "./RolePreviewCoverage";
 
 interface RolePreviewChatProps {
@@ -125,6 +126,7 @@ export default function RolePreviewChat({
                   {t("preview." + (attempt.error ?? "thinking"))}
                 </p>
               )}
+              {attempt.error === "budgetExceeded" && <PersonaBudgetSettings />}
             </div>
           )}
         </div>

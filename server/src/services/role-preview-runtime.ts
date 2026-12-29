@@ -3,7 +3,7 @@ import { createRegistry, Harness, MemoryStorage, type AgentChange, type Conversa
 import type { Models } from "pi-ai-durable";
 import { readNativeAnswer } from "@/agent/durable-runtime/native-answer";
 import { assertModelSend, beforeModelSend } from "@/language-models/request-guard";
-import { estimateMessageTokens } from "./context-budget";
+import { estimateMessagesTokens } from "./context-budget";
 
 export type PreviewHead = {
   conversation: Conversation;
@@ -81,8 +81,10 @@ export class PreviewRuntime {
       const { text } = readNativeAnswer(entry);
       if (!message || message.stopReason !== "stop" || !text.trim()) throw Error("Incomplete answer");
       const { input, output, totalTokens } = message.usage;
-      const historyTokens = (parent?.historyTokens ?? 0) + estimateMessageTokens({ role: "user", content: question })
-        + Math.max(output, estimateMessageTokens({ role: "assistant", content: text }));
+      // Match formal history. Provider usage may include non-replayed reasoning.
+      const historyTokens = (parent?.historyTokens ?? 0) + estimateMessagesTokens([
+        { role: "user", content: question }, { role: "assistant", content: text },
+      ]);
       return { head: { conversation, answer, historyTokens }, reply: { text, usage: { input, output, totalTokens } } };
     } finally {
       this.activeModels = undefined;

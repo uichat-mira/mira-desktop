@@ -69,8 +69,9 @@ vi.mock("./hooks/useRoles", () => ({
     handleSaveLlmProfile: vi.fn(),
   }),
 }));
+vi.mock("@/app/providers/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: 1 } } }) }));
 vi.mock("../../components/SettingsPageLayout", () => ({
-  default: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+  default: ({ slot, children }: { slot: React.ReactNode; children: React.ReactNode }) => <main>{slot}{children}</main>,
 }));
 vi.mock("./components/RoleList", () => ({
   default: ({ onNewRole, onSelectRoleId }: { onNewRole: () => void; onSelectRoleId: (id: string) => void }) => (
@@ -110,6 +111,7 @@ describe("RoleSettings", () => {
     const user = userEvent.setup();
     render(<RoleSettings />);
 
+    expect(screen.getByRole("button", { name: "budget.title" })).toBeEnabled();
     expect(screen.getByText("preview drawer")).toBeInTheDocument();
     expect(screen.getByText("field drawer")).toBeInTheDocument();
     expect(screen.getByText("model drawer")).toBeInTheDocument();

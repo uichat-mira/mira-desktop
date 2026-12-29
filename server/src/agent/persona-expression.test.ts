@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
-import { compilePersona, renderPersonaSection } from "./persona-expression";
-import { personaBudget, projectConfiguredContextWindow, type ConfiguredContextInput } from "./configured-context-window";
+import { compilePersona, estimatePersonaTokens, renderPersonaSection } from "./persona-expression";
+import { planPersonaWindow, projectConfiguredContextWindow, type ConfiguredContextInput } from "./configured-context-window";
 import { estimateMessagesTokens, estimateTextTokens } from "@/services/context-budget";
+
+const personaBudget = (...args: Parameters<typeof planPersonaWindow>) => planPersonaWindow(...args).available;
 
 const source = {
   name: "A",
@@ -132,7 +134,7 @@ it("keeps ordinary Mira instructions independent of any speaker or fictional rel
   expect(plain.instructionRevision).toBe(8);
 });
 
-it("keeps live memory and the question whole, fitting the separate expression before trimming history", () => {
+it("reserves live memory, retained history and the question before fitting a long persona", () => {
   const state: ConfiguredContextInput = {
     requestContextMessages: [
       { role: "system", memoryProjection: "summary", content: "旧摘要".repeat(600) },
@@ -141,14 +143,16 @@ it("keeps live memory and the question whole, fitting the separate expression be
     messages: [{ role: "assistant", content: "旧".repeat(1000) }, { role: "user", content: "这次请用正式公文" }],
   };
   const model = { id: "test", contextWindow: 2000, maxTokens: 256 };
-  const budget = personaBudget(state, model);
+  const plan = planPersonaWindow(state, model);
   const prompt = { ...source.prompt, persona: "核心💡".repeat(2000), exampleDialogues: "示例".repeat(3000) };
-  const persona = compilePersona({ ...source, prompt }, budget).snapshot;
+  const { snapshot: persona, coverage } = compilePersona({ ...source, prompt }, plan.available, plan.ceiling);
+  expect(coverage.budgetTokens).toBeLessThanOrEqual(plan.ceiling);
   const { history, latest, systemPrompt } = projectConfiguredContextWindow({ ...state, persona }, model);
   expect(persona.text).toContain("核心");
   expect(persona.text).not.toContain("�");
   expect(persona.text).not.toContain("示例示例");
-  expect(estimateTextTokens(persona.text)).toBeLessThanOrEqual(budget);
+  expect(estimatePersonaTokens(persona.text)).toBeLessThanOrEqual(coverage.budgetTokens);
+  expect(history).toEqual(state.messages.slice(0, -1));
   expect(systemPrompt).toContain("共享周报约定");
   expect(systemPrompt).not.toContain("核心");
   expect(systemPrompt).not.toContain("旧摘要");
@@ -161,7 +165,9 @@ it("keeps live memory and the question whole, fitting the separate expression be
   expect(() => projectConfiguredContextWindow({ ...state, persona }, { ...model, contextWindow: 500 }))
     .toThrow(/exceeds/);
   expect(() => compilePersona(source, 20)).toThrow(/exceed/);
-  expect(personaBudget(state, { ...model, contextWindow: 0 })).toBe(1200);
+  expect(personaBudget(state, { ...model, contextWindow: 0 })).toBe(
+    8192 - model.maxTokens - estimateMessagesTokens(state.messages) - estimateMessagesTokens([state.requestContextMessages![1]]),
+  );
 });
 
 const longDraft = {
@@ -173,13 +179,22 @@ const longDraft = {
   },
 };
 
-it.each([8192, 128000])("retains a short example and scene beside a rejected 1100-character background at %i", contextWindow => {
+it.each([[8192, 4096], [128000, 16384]])("respects Pi's input threshold and the user's limit at %i", (contextWindow, reserve) => {
   const state: ConfiguredContextInput = {
     messages: [{ role: "user", content: "你是谁？" }],
     requestContextMessages: [{ role: "system", memoryProjection: "memory", content: "完整的实时约定" }],
   };
   const model = { id: "test", contextWindow, maxTokens: 1024 };
-  const budget = personaBudget(state, model);
+  const automatic = personaBudget(state, model);
+  expect(automatic).toBe(contextWindow - reserve - estimateMessagesTokens(state.messages)
+    - estimateMessagesTokens(state.requestContextMessages!));
+  const wide = compilePersona(longDraft, automatic);
+  expect(wide.coverage.estimatedTokens).toBeGreaterThan(1200);
+  expect(wide.snapshot.text).toContain(longDraft.prompt.worldview);
+  expect(wide.coverage.fields.worldview).toEqual({ status: "full" });
+  expect(personaBudget(state, model, { limit: contextWindow })).toBe(automatic);
+
+  const budget = personaBudget(state, model, { limit: 1200 });
   expect(budget).toBe(1200);
   expect(longDraft.prompt.worldview).toHaveLength(1100);
   const { snapshot, coverage } = compilePersona(longDraft, budget);
@@ -197,6 +212,77 @@ it.each([8192, 128000])("retains a short example and scene beside a rejected 110
   const actual = projectConfiguredContextWindow({ ...state, persona: snapshot }, model);
   expect(actual.latest).toEqual(state.messages[0]);
   expect(actual.systemPrompt).toBe("完整的实时约定");
+});
+
+it("fits long Latin text against both Pi and Mira, including whitespace inside the draft", () => {
+  const worldview = "Glance at the clock.    ".repeat(1300);
+  const draft = { name: "Lee", prompt: { worldview } };
+  const state: ConfiguredContextInput = { messages: [{ role: "user", content: "Ready?" }] };
+  const model = { id: "local", contextWindow: 16384, maxTokens: 1024 };
+  const budget = personaBudget(state, model);
+  const wide = compilePersona(draft, personaBudget(state, { ...model, contextWindow: 128000 }));
+  expect(estimateTextTokens(renderPersonaSection(wide.snapshot.text))).toBeLessThan(budget);
+  expect(wide.coverage.estimatedTokens).toBeGreaterThan(budget);
+  expect(wide.coverage.fields.worldview.status).toBe("full");
+  expect(compilePersona(draft, budget).coverage.fields.worldview.status).toBe("omitted");
+});
+
+it("accounts for a missing window and output estimate locally without inventing model metadata", () => {
+  const model = { id: "unlisted", contextWindow: 0, maxTokens: 0 };
+  const state: ConfiguredContextInput = { messages: [{ role: "user", content: "你是谁？" }] };
+  const input = estimateMessagesTokens(state.messages);
+  expect(personaBudget(state, model)).toBe(8192 - 1024 - input);
+  expect(personaBudget(state, { ...model, contextWindow: 32768 })).toBe(32768 - 16384 - input);
+  expect(personaBudget(state, { ...model, contextWindow: 32768, maxTokens: 21000 })).toBe(32768 - 21000 - input);
+  expect(personaBudget(state, { ...model, contextWindow: 4096, maxTokens: 2048 })).toBe(2048 - input);
+  expect(personaBudget(state, { ...model, contextWindow: 1024 })).toBe(0);
+  expect(model).toEqual({ id: "unlisted", contextWindow: 0, maxTokens: 0 });
+});
+
+it("counts the retained tail once and excludes old attachments and execution-only context", () => {
+  const model = { id: "small", contextWindow: 8192, maxTokens: 1024 };
+  const question = { role: "user" as const, content: "换成红色" };
+  const first = personaBudget({ messages: [question] }, model);
+  const old = { role: "user" as const, content: "色样" };
+  const state: ConfiguredContextInput = {
+    messages: [
+      { ...old, parts: [{ type: "text", text: old.content }, { type: "image", image: "old" }] },
+      { role: "system", content: "ignored", requestContextScope: "agent-execution" }, question,
+    ],
+  };
+  const historyTokens = estimateMessagesTokens([old]);
+  expect(personaBudget(state, model)).toBe(first - historyTokens);
+  expect(personaBudget({ messages: [question] }, model, { historyTokens })).toBe(first - historyTokens);
+  expect(personaBudget({ messages: [question] }, model, { historyTokens, limit: 700 })).toBe(700);
+  const long = { messages: [{ ...old, content: "界".repeat(9000) }, question] };
+  expect(personaBudget(long, model)).toBe(0);
+  const wide = { ...model, contextWindow: 32768 };
+  expect(personaBudget(long, wide)).toBe(personaBudget({ messages: [question] }, wide) - 6000);
+});
+
+it("preserves the speaker and recent turns even when history fills a narrow window", () => {
+  const model = { id: "narrow", contextWindow: 1536, maxTokens: 256 };
+  const recent = { role: "assistant" as const, content: "刚才说到灯塔" };
+  const question = { role: "user" as const, content: "接着说" };
+  const state: ConfiguredContextInput = {
+    messages: [{ role: "user", content: "远".repeat(2000) }, recent, question],
+  };
+  const { available, ceiling } = planPersonaWindow(state, model);
+  expect(available).toBe(0);
+  const draft = { ...source, prompt: { ...source.prompt, persona: "👩🏾‍🚀".repeat(300) } };
+  const { snapshot, coverage } = compilePersona(draft, available, ceiling);
+  const { history } = projectConfiguredContextWindow({ ...state, persona: snapshot }, model);
+  expect(history.at(-1)).toEqual(recent);
+  expect(history[0].content.length).toBeGreaterThan(500);
+  expect(snapshot.text).toContain('当前对话身份 "A"');
+  expect(snapshot.text).toContain("👩🏾‍🚀");
+  expect(coverage.fields.persona.status).toBe("shortened");
+  expect(coverage.estimatedTokens + estimateMessagesTokens([...history, question]) + model.maxTokens)
+    .toBeLessThanOrEqual(model.contextWindow);
+  for (const options of [{ limit: 1 }, { historyTokens: ceiling }]) {
+    const plan = planPersonaWindow(state, model, options);
+    expect(() => compilePersona(draft, plan.available, plan.ceiling)).toThrow(/exceed/);
+  }
 });
 
 it("uses the whole section's estimate before dividing a tight budget among short fields", () => {
@@ -222,10 +308,11 @@ it("charges the same tagged section when reserving the last available space for 
   const contextWindow = maxTokens + estimateMessagesTokens(state.messages) +
     estimateMessagesTokens(state.requestContextMessages!) + coverage.estimatedTokens;
   const model = { id: "test", contextWindow, maxTokens };
-  const budget = personaBudget(state, model);
-  expect(budget).toBe(coverage.estimatedTokens);
-  expect(compilePersona(fixed, budget).snapshot).toEqual(snapshot);
-  expect(() => compilePersona(fixed, personaBudget(state, { ...model, contextWindow: contextWindow - 1 }))).toThrow(/exceed/);
+  const plan = planPersonaWindow(state, model);
+  expect(plan.ceiling).toBe(coverage.estimatedTokens);
+  expect(compilePersona(fixed, plan.available, plan.ceiling).snapshot).toEqual(snapshot);
+  const smaller = planPersonaWindow(state, { ...model, contextWindow: contextWindow - 1 });
+  expect(() => compilePersona(fixed, smaller.available, smaller.ceiling)).toThrow(/exceed/);
   const projected = projectConfiguredContextWindow({ ...state, persona: snapshot }, model);
   expect(projected.prefaceBudget).toBe(estimateMessagesTokens(state.requestContextMessages!));
   expect(projected.systemPrompt).toBe("完整的实时约定");

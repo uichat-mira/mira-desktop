@@ -1,3 +1,4 @@
+import { isAppError } from "@/utils/errors.js";
 import { readGeneralInstructions, instructionsStillAllowed } from "@/db/repositories/general-instructions";
 import { captureRole } from "@/services/role-admission";
 import type { PersonaSource } from "@/agent/persona-expression";
@@ -130,9 +131,7 @@ async function preflightHostChat(input: ConfiguredContextInput & { userId: numbe
   try {
     return await preflightConfiguredDurableChat(input);
   } catch (error) {
-    if (error instanceof Error && error.message === "Persona settings exceed the model window.") {
-      throw badRequest("当前模型窗口无法容纳通用指令、人格设定和本次问题，请缩短内容或切换模型。");
-    }
+    if (isAppError(error) && error.code === "PERSONA_BUDGET_EXCEEDED") throw error;
     const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
     throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
   }

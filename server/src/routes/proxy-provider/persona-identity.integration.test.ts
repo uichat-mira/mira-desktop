@@ -4,7 +4,8 @@ import http from "node:http";
 import { text } from "node:stream/consumers";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
-import { personaBudget } from "@/agent/configured-context-window";
+import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import { planPersonaWindow } from "@/agent/configured-context-window";
 import { hasActiveDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
 import { requireAuth } from "@/db/auth.db";
@@ -12,11 +13,11 @@ import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { initializeHarnessRuntime, resetHarnessRuntime } from "@/harness/runtime";
 import { initializeChannelTables } from "@/integrations/pi-channel/bindings";
 import { resolveMainModel } from "@/language-models/main-model";
+import { agentLanguageModelBindings, languageModelProviders } from "@/language-models/repository";
 import roleRoute from "@/routes/role";
-import { estimateTextTokens } from "@/services/context-budget";
+import { estimateMessageTokens, estimateMessagesTokens, estimateTextTokens } from "@/services/context-budget";
 import { roleService } from "@/services/role.service";
 import { threadService } from "@/services/thread.service";
-import { fixtureMainModel } from "@/test-support/language-model-fixture";
 import { account, openMemoryService } from "@/test-support/memory-routes";
 import { sendRouteError } from "@/utils/route-errors";
 import proxyProviderRoute from "./index";
@@ -87,21 +88,33 @@ it.each([
     provider.listen(0, "127.0.0.1");
     await once(provider, "listening");
     const { port } = provider.address() as { port: number };
-    fixtureMainModel(owner, "http://127.0.0.1:" + port + "/v1", "gpt-4o");
+    // Leave Pi room for host-only tools and its output safety margin.
+    const model = { id: "gpt-4o", name: "Wide window", contextWindow: 128000, maxTokens: 1024 };
+    const connection = languageModelProviders.create(owner, {
+      name: "Isolated fixture", endpoint: "http://127.0.0.1:" + port + "/v1",
+      protocol: "openai-completions", apiKey: "fixture-only", models: [model],
+    });
+    agentLanguageModelBindings.set(owner, "main", { binding: { providerId: connection.id, modelId: model.id } });
+    const setBudget = async (maxTokens: number | null) => {
+      const result = await app.inject({ method: "PUT", url: "/roles/persona-budget", headers, payload: { maxTokens } });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json().data).toEqual({ maxTokens });
+    };
+    const worldview = "潮汐剧场每晚开放。".repeat(160);
     const create = (name: string, persona: string) => roleService.createRole({
       userId: owner, name, status: "active",
-      prompt: { persona, exampleDialogues: "{{user}}: FAKE-TOWN\n{{char}}: FAKE-REPLY" },
+      prompt: { persona, worldview, exampleDialogues: "{{user}}: FAKE-TOWN\n{{char}}: FAKE-REPLY" },
     });
     const a = create(first, "DRAFT-ONE"), b = create(second, "DRAFT-TWO");
     const { id } = threadService.createThread({ userId: owner, title: "Identity" });
     const dialogue: Message[] = [];
     const turns = [
-      { role: a, question: "排练定在周三。", answer: "我是" + a.name + "，记下了周三。" },
-      { role: b, question: "我是" + b.name + "。改到周六。", answer: "我叫" + b.name + "，以周六为准。" },
-      { role: a, question: "转述一下刚才确认的改动。", answer: "已改为周六。" },
+      { role: a, limit: undefined, question: "排练定在周三。", answer: "我是" + a.name + "，记下了周三。" },
+      { role: b, limit: 900, question: "我是" + b.name + "。改到周六。", answer: "我叫" + b.name + "，以周六为准。" },
+      { role: a, limit: null, question: "转述一下刚才确认的改动。", answer: "已改为周六。" },
     ];
 
-    for (const [i, { role, question, answer }] of turns.entries()) {
+    for (const [i, { role, question, answer, limit }] of turns.entries()) {
       const { name, prompt, revisionId, avatarId } = role;
       const expected = { name, roleId: role.id, revisionId, avatarId };
       const label = "turn " + (i + 1) + " " + name + " " + prompt.persona;
@@ -113,13 +126,23 @@ it.each([
       const history = threadService.getMessages(id, owner);
       const messageId = randomUUID();
       reply = answer;
-      const desktop = await app.inject({
+      const submit = () => app.inject({
         method: "POST", url: "/proxy/chat/default", headers,
         payload: { id, messageId, clientRequestId: randomUUID(), messages: [
           ...history.map(m => ({ id: m.id, role: m.role, parts: [{ type: "text", text: m.content }] })),
           { id: messageId, role: "user", parts: [{ type: "text", text: question }] },
         ] },
       });
+      if (typeof limit === "number") {
+        await setBudget(1);
+        const blocked = await submit();
+        expect(blocked.statusCode, blocked.body).toBe(400);
+        expect(blocked.json().code).toBe("PERSONA_BUDGET_EXCEEDED");
+        expect(threadService.getMessages(id, owner)).toEqual(history);
+        expect(requests).toHaveLength(0);
+      }
+      if (limit !== undefined) await setBudget(limit);
+      const desktop = await submit();
       expect(desktop.statusCode, label).toBe(200);
       await vi.waitFor(() => expect(hasActiveDurableChat(id, owner)).toBe(false));
       const events = desktop.body.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
@@ -151,10 +174,26 @@ it.each([
       expect(section(trial, label + " preview") === persona, label + " persona parity").toBe(true);
       expect(persona === "<persona>\n" + admitted.persona!.text + "\n</persona>", label + " projection").toBe(true);
       const { sourceModel } = resolveMainModel(owner, admitted.params);
-      expect(data.coverage.budgetTokens, label).toBe(personaBudget(admitted, sourceModel));
+      const current = { role: "user" as const, content: question };
+      const available = model.contextWindow - DEFAULT_COMPACTION_POLICY.reserveTokens - estimateMessageTokens(current);
+      // Only the host has prior dialogue. Both have ample room for the same fields.
+      expect(data.coverage.budgetTokens, label).toBe(limit ?? available);
+      expect(planPersonaWindow(admitted, sourceModel, { limit }).available, label)
+        .toBe(limit ?? available - estimateMessagesTokens(admitted.messages.slice(0, -1)));
+      if (typeof limit === "number") {
+        expect(data.coverage.estimatedTokens, label).toBeLessThanOrEqual(limit);
+        expect(data.coverage.fields.worldview, label).toEqual({ status: "omitted", reason: "budget" });
+        expect(persona, label).not.toContain("潮汐剧场");
+      } else {
+        expect(data.coverage.estimatedTokens, label).toBeGreaterThan(1200);
+        expect(data.coverage.fields.worldview, label).toEqual({ status: "full" });
+        expect(persona, label).toContain(worldview);
+      }
+      expect(persona, label).not.toMatch(/budgetTokens|estimatedTokens|maxTokens|fixture-only/);
       expect(data.coverage.estimatedTokens, label).toBe(estimateTextTokens(persona));
       expect(data.coverage.fields.exampleDialogues.status, label).toBe("full");
       expect(main.model, label).toBe("gpt-4o");
+      expect(main.max_completion_tokens, label).toBe(model.maxTokens);
       expect(data.effort, label).toBe(admitted.nativeEffort?.main);
       expect(parameters(trial), label).toEqual(parameters(main));
       expect(trial.tools ?? [], label).toEqual([]);
@@ -170,7 +209,6 @@ it.each([
           expect(wire.includes(token), label + " unexpected private field").toBe(false);
         }
       }
-      const current = { role: "user", content: question };
       const visible = (r: Request) => r.messages.filter(m => m.role !== "system");
       expect(visible(trial), label + " isolated trial").toEqual([current]);
       expect(visible(main), label + " conversation").toEqual([...dialogue, current]);

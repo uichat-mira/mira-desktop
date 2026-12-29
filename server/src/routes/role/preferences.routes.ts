@@ -4,6 +4,7 @@ import {
   rolePreferencesService, type InteractionPreferences,
 } from "@/services/role-preferences.service";
 import { readGeneralInstructions, saveGeneralInstructions } from "@/db/repositories/general-instructions";
+import { readPersonaBudgetLimit, savePersonaBudgetLimit } from "@/db/repositories/persona-budget";
 import { success } from "@/utils/index.js";
 import { badRequest, createRouteError, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 
@@ -39,6 +40,19 @@ export function registerRolePreferences(app: FastifyInstance) {
       statusCode: 409, code: "GENERAL_INSTRUCTIONS_CONFLICT", message: "General instructions changed",
     });
     return success(result);
+  }));
+
+  const budget = "/roles/persona-budget";
+  const budgetEdit = z.object({ maxTokens: z.number().int().positive().safe().nullable() }).strict();
+  app.get(budget, routeHandler("Failed to read persona budget", async request =>
+    success({ maxTokens: readPersonaBudgetLimit(localOwner(request)) }),
+  ));
+  app.put(budget, routeHandler("Failed to save persona budget", async request => {
+    const userId = localOwner(request);
+    const input = budgetEdit.safeParse(request.body);
+    if (!input.success) throw badRequest("Invalid persona budget");
+    savePersonaBudgetLimit(userId, input.data.maxTokens);
+    return success(input.data);
   }));
 
   app.get<Params>(path, routeHandler<Params>("Failed to read role preferences", async request =>

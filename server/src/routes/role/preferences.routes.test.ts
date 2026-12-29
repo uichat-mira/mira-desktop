@@ -150,3 +150,52 @@ it("keeps general instructions local, account-scoped and independent of memory",
   expect((await send({ text: "  ", expectedRevision: 1 })).json().data).toEqual({ text: "", revision: 2 });
   expect(await service.getOverview(owner)).toEqual(memory);
 });
+
+async function sendBudget(
+  payload?: object, status = 200, headers: Record<string, string> = fixture.user.headers,
+) {
+  const response = await fixture.app.inject({
+    method: payload === undefined ? "GET" : "PUT", url: "/roles/persona-budget", headers, payload,
+  });
+  expect(response.statusCode, response.body).toBe(status);
+  return response.json().data;
+}
+
+it("persists the persona budget per account across restarts and resets to automatic", async () => {
+  const otherUser = account().headers;
+  const automatic = { maxTokens: null };
+  const custom = { maxTokens: 4096 };
+  const maximum = { maxTokens: Number.MAX_SAFE_INTEGER };
+  expect(await sendBudget()).toEqual(automatic);
+  expect(await sendBudget({ maxTokens: 1 })).toEqual({ maxTokens: 1 });
+  expect(await sendBudget(custom)).toEqual(custom);
+  expect(await sendBudget(undefined, 200, otherUser)).toEqual(automatic);
+  expect(await sendBudget(maximum, 200, otherUser)).toEqual(maximum);
+
+  resetDatabaseClients();
+  initializeRoleDatabase();
+  expect(await sendBudget()).toEqual(custom);
+  expect(await sendBudget(automatic)).toEqual(automatic);
+  resetDatabaseClients();
+  initializeRoleDatabase();
+  expect(await sendBudget()).toEqual(automatic);
+  expect(await sendBudget(undefined, 200, otherUser)).toEqual(maximum);
+});
+
+it("rejects invalid or non-local persona budget requests without changing the saved limit", async () => {
+  const custom = { maxTokens: 3200 };
+  await sendBudget(custom);
+  for (const maxTokens of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "3200", true, [], {}]) {
+    await sendBudget({ maxTokens }, 400);
+  }
+  for (const payload of [{}, [], { maxTokens: null, userId: fixture.owner }]) {
+    await sendBudget(payload, 400);
+  }
+  for (const payload of [undefined, { maxTokens: null }]) {
+    await sendBudget(payload, 401, {});
+    for (const audience of ["cloud", "direct"]) {
+      await sendBudget(payload, 403, { ...fixture.user.headers, "x-test-audience": audience });
+    }
+  }
+  expect(await sendBudget()).toEqual(custom);
+});

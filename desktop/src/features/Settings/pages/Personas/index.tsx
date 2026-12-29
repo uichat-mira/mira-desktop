@@ -7,6 +7,7 @@ import { Button } from "@/shared/ui/Button";
 import Badge from "@/shared/ui/Badge";
 import { PersonaAvatarScope, usePersonaAvatar } from "@/features/chat/components/PersonaAvatar";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
+import PersonaBudgetSettings from "./components/PersonaBudgetSettings";
 import RoleEditor from "./components/RoleEditor";
 import RoleFieldDrawer from "./components/RoleFieldDrawer";
 import RoleList from "./components/RoleList";
@@ -58,7 +59,7 @@ function PersonaManager() {
   return (
     <>
       <SettingsPageLayout miniTitle={t("page.miniTitle")} title={t("page.title")}
-        description={t("page.description")} contentClassName="pt-4">
+        description={t("page.description")} slot={<PersonaBudgetSettings />} contentClassName="pt-4">
         <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(188px,27%)_minmax(0,1fr)] overflow-hidden rounded-ui-panel border border-border">
           <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
             avatarSrcMap={avatarSrcMap} onSelectRoleId={manager.setSelectedRoleId}
