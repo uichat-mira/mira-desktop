@@ -246,7 +246,7 @@ it("adds explicit instructions to ordinary desktop turns with and without a pers
   const plain = await admit(id, { hints: { instructions: "FORGED", persona: { text: "FORGED" } } });
   expect(plain.roleBinding).toBeUndefined();
   expect(plain.persona?.text).toContain(text);
-  expect(plain.persona?.text).not.toMatch(/FORGED|底稿名称/);
+  expect(plain.persona?.text).not.toMatch(/FORGED|当前对话身份/);
   expect(JSON.stringify(plain.requestContextMessages)).not.toContain(text);
   expect((await admit(id, { temporary: true })).persona).toBeUndefined();
   for (const name of ["A", "B"]) {
@@ -255,6 +255,7 @@ it("adds explicit instructions to ordinary desktop turns with and without a pers
     threadService.updateThread(id, userId, { roleId: role.id });
     const turn = await admit(id);
     expect(turn.persona?.text).toContain(text);
+    expect(turn.persona?.text).toContain("当前对话身份 " + JSON.stringify(name));
     expect(turn.persona?.text).toContain("TONE-" + name);
     expect(turn.persona?.text).not.toContain(name === "A" ? "TONE-B" : "TONE-A");
   }

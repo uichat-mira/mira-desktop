@@ -477,6 +477,7 @@ test.each(["correct", "reset", "tamper"])(
       assertCurrent(fixture.sent[1]);
       expect(fixture.sent[1]).toContain(correction);
       expect(fixture.sent[1]).toContain(address);
+      for (const request of fixture.sent) expect(request).toContain(JSON.stringify(role.persona.text).slice(1, -1));
       expect(fixture.sent[1]).not.toContain("UPDATED-TONE-781");
       expect(JSON.stringify(result.entries)).not.toContain(address);
       expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe("ONCE");
@@ -525,13 +526,14 @@ test("Main keeps its expression across delegation while Child receives neither t
   expect(sent).toHaveLength(5);
   expect(sent[1]).toContain("Omit private interaction settings");
   for (const request of [sent[0], sent[1], sent[4]]) {
+    expect(request).toContain("当前对话身份");
     expect(request).toContain(style);
     expect(request).toContain(address);
     expect(request).toContain(instructions.text);
   }
   for (const request of [sent[2], sent[3]]) {
     expect(request).toContain(task.goal);
-    for (const value of [instructions.text, address, style, "<persona>", "[[mira:persona:", signature]) {
+    for (const value of [instructions.text, address, style, "当前对话身份", "<persona>", "[[mira:persona:", signature]) {
       expect(request).not.toContain(value);
     }
   }
@@ -751,6 +753,7 @@ test.each([false, true])("only complete private records survive budgeting and a 
     fauxAssistantMessage("Closed."),
   ], { role });
   expect(sent).toHaveLength(2);
+  for (const request of sent) expect(request.includes("当前对话身份")).toBe(withRole);
   const seen = long.filter((_, i) => sent[0].includes("偏好起点" + i));
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.length).toBeLessThan(long.length);

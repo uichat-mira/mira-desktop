@@ -141,6 +141,7 @@ it.each([false, true])("uses the same compiler with no host capabilities, cloud 
   const formal = await preflightConfiguredDurableChat({
     userId: owner, messages: [{ role: "user", content: draft.question }], personaSource: draft,
   });
+  expect(formal.persona!.text).toContain('当前对话身份 "草稿 A"');
   expect(requests[0].messages).toEqual([
     { role: "system", content: "<instructions>\n<persona>\n" + formal.persona!.text + "\n</persona>\n</instructions>" },
     { role: "user", content: draft.question },
