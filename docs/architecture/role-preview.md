@@ -1,6 +1,6 @@
 # 人格试聊
 
-对应 [#787](https://github.com/uichat-mira/mira-desktop/issues/787)。查看设定是本机操作。手动发送时，当前主模型会收到测试问题、当前身份和预算内保留的底稿字段。选择附带当前人格的相处偏好时，称呼等设置也会发送给模型。远程提供方可能计费。停止不保证撤销已经发出的请求或费用。
+对应 [#787](https://github.com/uichat-mira/mira-desktop/issues/787)、[#823](https://github.com/uichat-mira/mira-desktop/issues/823) 和 [#824](https://github.com/uichat-mira/mira-desktop/issues/824)。查看设定只显示本机编辑稿。手动发送时，主模型会收到问题、当前身份、预算内保留的底稿字段和连续模式下本次试聊的有效前文。本人勾选后才会发送该人格的相处设置。远程提供方可能计费。停止不保证撤销已经发出的请求或费用。
 
 ## 接口
 
@@ -9,9 +9,12 @@
 | 请求 | 行为 |
 | --- | --- |
 | `GET /roles/preview/model` | 在本机解析当前主模型及可用的账号推理强度，返回 `modelId` 和 `effort`。不发起推理 |
-| `POST /roles/preview/chat` | 独立试聊一次，返回 `modelId`、`effort`、`text`、`usage` 和 `coverage`。用量字段为 Pi 报告的 `input`、`output` 和 `totalTokens` |
+| `POST /roles/preview/sessions` | 只交底稿，创建本机内存会话，返回 `{ id, revision: 0, turns: 0 }`。不发起推理 |
+| `POST /roles/preview/chat` | 交底稿、问题和可选的 `session`。返回 `modelId`、`effort`、`text`、`usage`、`coverage`，连续模式增加 `session`。用量取自 Pi 的 `input`、`output` 和 `totalTokens` |
+| `POST /roles/preview/sessions/:id/stop` | 提交 `{ revision }`，停止本次尝试，返回新的 `{ id, revision, turns }`。保留已成功的问答 |
+| `DELETE /roles/preview/sessions/:id` | 取消并释放本人的会话。重复关闭也返回 `{ closed: true }` |
 
-请求示例
+单题请求示例
 
 ```json
 {
@@ -21,7 +24,27 @@
 }
 ```
 
-`prompt` 只接受现有底稿的七个字符串字段，允许部分提供。仅在本次明确勾选后附加 `preferencesRoleId`，服务端按当前本机用户读取该实例的相处设置。请求不接受线程、历史、工具、模型或权限覆盖。模型配置不可用返回 503，输入或预算不合适返回 400，偏好不可读返回 404，模型失败或无完整正文返回 502，120 秒超时返回 504。客户端断开连接会中止推理。
+底稿包括 `name` 和 `prompt`。后者只接受现有七个字符串字段，可部分提供。试用指定版本时可以附加版本标识 `revisionId`。仅在本次明确勾选后附加 `preferencesRoleId`，服务端按当前本机用户读取启用中的人格实例。请求不接受线程、历史、工具、模型或权限覆盖。
+
+## 连续试聊的最短复验
+
+1. 用示例中去掉 `question` 的底稿创建会话。每次提问都发同一底稿、当前问题和 `session: { id, revision }`，只用最近一次成功返回的标识和序号。省略 `session` 时每题独立。
+2. 依次发送 A、B，在上次返回的 `session` 请求参数中加 `retry: true` 并重发 B，再正常发送 C。核对提供方收到 A 及回答、B 及替换后的回答、C，且没有被替换的回答。成功轮数依次为 1、2、2、3。
+3. 重答只允许最近一次成功的原题，首轮也能重答。失败或中止保留上次有效回答。失败的新问题按普通提问重新发送。请求执行中禁止并发提交。停止会递增序号，即使停止先于提问抵达，旧请求也无法再提交。意外断连会释放正在试聊的会话。
+4. 清空、关闭、切换模式、变更底稿、版本或相处授权时销毁旧会话。只有主动填入并发送才能复用上次的问题。未安装的导入预览没有相处设置入口。
+
+会话绑定当前用户、底稿、版本、模型连接及推理强度。附带相处设置时还绑定人格启用授权、当前修订和偏好版本。服务端在接收提问、发送给提供方之前和交付回答之前核对绑定，变更时释放会话。客户端不能指定 Pi 历史节点。
+
+每个账号最多 4 个会话，每个服务实例最多 16 个。每个会话最多 20 轮、40 次尝试，重答、失败与取消的尝试也占用额度。空闲 15 分钟后自动释放，服务关闭时全部释放。沿用 `plain-chat` 的历史预算（当前估算上限 6000 tokens），先为前文、当前问题及输出保留窗口，再编译人格。超限时要求清空或新开，不静默裁掉前文。
+
+| HTTP 状态 | 处理方式 |
+| --- | --- |
+| 400 / 404 | 检查输入、单题预算或可用的相处设置 |
+| 409 `ROLE_PREVIEW_CONFLICT` | 仍在生成、序号过期或重答题目不符。拒绝提交 |
+| 409 `ROLE_PREVIEW_EXPIRED` | 会话不可用或设定变化。重新开始 |
+| 409 `ROLE_PREVIEW_LIMIT` | 会话槽、轮次、尝试次数或上下文预算不足。释放旧会话后再试 |
+| 499 / 504 | 请求取消或超过 120 秒。未提交这轮回答 |
+| 502 / 503 | 模型没有返回完整正文或主模型不可用。检查设置后手动重试 |
 
 ## 本轮实际保留的字段
 
@@ -38,8 +61,12 @@
 
 ## 隔离方式
 
-试聊复用 [正式表达编译](persona-expression.md)、主模型解析、推理强度规则与网络代理。它不属于任何正式线程，按账号级配置解析。每次发送创建单独的 Pi Durable 内存会话，注册表为空。仅有一轮输入，关闭自动压缩、SDK 和 Durable 自动重试，结束时释放会话。同题重试只重发问题和当前设定。没有历史、长期记忆、本机答复、连接器、工具、审批、标题、通知或学习任务参与。
+试聊复用[正式表达编译](persona-expression.md)、主模型解析、推理强度规则与网络代理。单题结束即释放 Pi Durable 内存会话。连续模式使用独立的 Harness 和 MemoryStorage。追问从最近成功的回答分叉，重答从该轮之前的回答分叉。没有父节点时新建空对话。原始问答由 Pi 管理，失败和被替换的分支不会成为下一轮前文。
+
+注册表为空，关闭自动压缩、SDK 和 Durable 自动重试。试聊不读取正式线程、长期记忆或本机答复，不发现或调用连接器与工具，不触发审批、标题、通知或学习任务。
 
 ## 复验
 
-运行 `pnpm --dir server exec vitest run src/routes/role/preview.routes.test.ts`。在隔离 SQLite、合成登录和真实 Pi 下检查正式编译对照、提供方最终请求、账号推理档位、云端工具已授权和未授权两组、超时与客户端取消。检查试聊前后的 SQLite 写入计数和记忆快照，并让提供方返回错误或伪工具调用验证无自动重试。受控端点不能验证真实模型的语言风格。
+服务端运行 `pnpm --dir server exec vitest run src/services/role-preview-sessions.test.ts src/routes/role/preview.routes.test.ts src/agent/persona-expression.test.ts src/agent/durable-runtime/persona-projection.test.ts`。在隔离 SQLite、合成账号和真实 Pi 下检查编译结果、提供方最终请求、跨用户隔离、授权变化、重答、上限、超时、主动停止和断连。比较 SQLite 写入计数与记忆快照，并让受控端点返回错误和伪工具调用。
+
+桌面运行 `pnpm --dir desktop exec vitest run src/features/Settings/pages/Personas`。在隔离的 Electron 环境中用本机受控提供方核对新建、历史版本、导入、失败、关闭和重开。受控回执只能验证请求内容和交互行为，语言效果需另行盲评。

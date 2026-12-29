@@ -1,19 +1,19 @@
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { resolveModelEffort } from "@ui-chat-mira/core/agent-effort";
+import { createInvocationInputHash } from "@/agent/approval-fingerprint";
 import { personaBudget } from "@/agent/configured-context-window";
-import { readNativeAnswer } from "@/agent/durable-runtime/native-answer";
 import { compilePersona, renderPersonaSection, type PersonaSource } from "@/agent/persona-expression";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
+import { roleRepository } from "@/db/repositories/role.repository";
+import { readRoleGrant } from "@/db/role-lifecycle";
 import { resolveMainModel } from "@/language-models/main-model";
 import { badRequest, createRouteError, notFound } from "@/utils/route-errors";
+import { getContextBudgetPolicy } from "./context-budget";
 import { rolePreferencesService } from "./role-preferences.service";
+import { PreviewRuntime, type PreviewHead } from "./role-preview-runtime";
+import { expiredPreview, previewLimit } from "./role-preview-sessions";
 
-type Preview = Pick<PersonaSource, "name" | "prompt"> & {
-  question: string;
-  preferencesRoleId?: string;
-};
+type Draft = Pick<PersonaSource, "name" | "prompt"> & { preferencesRoleId?: string; revisionId?: string };
+type Preview = Draft & { question: string };
 
 function resolvePreview(userId: number) {
   try {
@@ -31,72 +31,83 @@ export function previewModel(userId: number) {
   return resolvePreview(userId).display;
 }
 
-// No host extensions, durable run admission, thread lookup or shared session.
-// A new click owns exactly one model turn, including retries of the same question.
-async function generate(
-  { binding, display }: ReturnType<typeof resolvePreview>,
-  instructions: string, question: string, signal: AbortSignal,
-) {
-  const storage = new MemoryStorage();
-  const harness = await Harness.open(storage, {
-    registry: createRegistry(),
-    models: binding.models,
-    settings: {
-      extensions: [], stream: { maxRetries: 0 }, retry: { enabled: false }, compaction: { enabled: false },
-    },
-  }, ctx);
+function select(userId: number, { name, prompt, preferencesRoleId, revisionId }: Draft) {
+  const { binding, display } = resolvePreview(userId);
+  const preferences = preferencesRoleId ? rolePreferencesService.get(preferencesRoleId, userId) : undefined;
+  const grant = preferencesRoleId ? readRoleGrant(userId, preferencesRoleId) : undefined;
+  if (preferences === null || grant === null) throw notFound("Persona preferences not found");
+  const current = preferencesRoleId ? roleRepository.findById(preferencesRoleId, userId)?.revisionId : undefined;
+  const identity = createInvocationInputHash({
+    name, prompt, revisionId, current, grant, preferencesRoleId, preferenceRevision: preferences?.revision,
+    model: binding.model, effort: display.effort,
+  });
+  return { binding, display, preferences, identity };
+}
+
+export function previewIdentity(userId: number, draft: Draft) {
+  return select(userId, draft).identity;
+}
+
+function selectedTurn(userId: number, draft: Draft, identity?: string) {
+  if (!identity) return select(userId, draft);
+  let selected: ReturnType<typeof select>;
   try {
-    const conversation = await harness.root(ctx, { agent: { model: binding.model } });
-    await conversation.configure({ instructions, maxTurns: 1, thinkingLevel: display.effort }, ctx);
-    signal.throwIfAborted();
-    const submission = await conversation.submit({ type: "input", content: question }, ctx);
-    let stopping: Promise<unknown> | undefined;
-    const stop = () => {
-      stopping = conversation.abort(ctx);
-      void stopping.catch(() => { /* awaited below */ });
-    };
-    signal.addEventListener("abort", stop, { once: true });
-    try {
-      if (signal.aborted) stop();
-      const result = await submission.wait(ctx);
-      if (result.status !== "done" || result.type !== "input" || !result.answer) throw Error("No answer");
-      const entry = (await storage.entry(result.answer, ctx))?.entry;
-      const message = entry?.model?.find(m => m.role === "assistant");
-      const { text } = readNativeAnswer(entry);
-      if (!message || message.stopReason !== "stop" || !text.trim()) throw Error("Incomplete answer");
-      const { input, output, totalTokens } = message.usage;
-      return { ...display, text, usage: { input, output, totalTokens } };
-    } finally {
-      signal.removeEventListener("abort", stop);
-      await stopping;
-    }
-  } finally {
-    await harness.close(ctx);
+    selected = select(userId, draft);
+  } catch {
+    throw expiredPreview();
+  }
+  if (selected.identity !== identity) throw expiredPreview();
+  return selected;
+}
+
+function compileTurn(draft: Preview, selected: ReturnType<typeof select>, parent?: PreviewHead) {
+  const { sourceModel } = selected.binding;
+  const messages = [{ role: "user" as const, content: draft.question }];
+  const model = { ...sourceModel };
+  if (parent) {
+    const policy = getContextBudgetPolicy({ name: "plain-chat", model: model.id, params: { maxTokens: model.maxTokens } });
+    if (parent.historyTokens > policy.historyMaxTokens) throw previewLimit();
+    model.contextWindow = (model.contextWindow || policy.modelContextTokens) - parent.historyTokens;
+    model.maxTokens = policy.reservedOutputTokens;
+    if (model.contextWindow <= model.maxTokens) throw previewLimit();
+  }
+  const budget = personaBudget({ messages }, model);
+  try {
+    return compilePersona({ name: draft.name, prompt: draft.prompt, preferences: selected.preferences }, budget);
+  } catch {
+    if (parent) throw previewLimit();
+    throw badRequest("当前模型窗口无法容纳人格设定和本次问题，请缩短内容或切换模型。");
   }
 }
 
-export async function previewRole(userId: number, draft: Preview, signal: AbortSignal) {
-  const selected = resolvePreview(userId);
-  const preferences = draft.preferencesRoleId
-    ? rolePreferencesService.get(draft.preferencesRoleId, userId) : undefined;
-  if (preferences === null) throw notFound("Persona preferences not found");
-  const messages = [{ role: "user" as const, content: draft.question }];
-  const budget = personaBudget({ messages }, selected.binding.sourceModel);
-  let compiled: ReturnType<typeof compilePersona>;
-  try {
-    compiled = compilePersona({ name: draft.name, prompt: draft.prompt, preferences }, budget);
-  } catch {
-    throw badRequest("当前模型窗口无法容纳人格设定和本次问题，请缩短内容或切换模型。");
-  }
-
+export async function runPreviewTurn(userId: number, draft: Preview, signal: AbortSignal, runtime: PreviewRuntime,
+  identity?: string, parent?: PreviewHead) {
+  const selected = selectedTurn(userId, draft, identity);
+  const { snapshot, coverage } = compileTurn(draft, selected, parent);
   const timeout = AbortSignal.timeout(120_000);
   const stop = AbortSignal.any([signal, timeout]);
-  try {
-    const reply = await generate(selected, renderPersonaSection(compiled.snapshot.text), draft.question, stop);
+  // Recheck at the actual outgoing fetch and before releasing the answer.
+  // The SDK can convert a denied send into a failed submission.
+  let stale = false;
+  const verify = () => {
     stop.throwIfAborted();
-    return { ...reply, coverage: compiled.coverage };
+    try {
+      selectedTurn(userId, draft, selected.identity);
+    } catch {
+      stale = true;
+      throw expiredPreview();
+    }
+  };
+  const { binding, display } = selected;
+  try {
+    const { head, reply } = await runtime.generate(binding.models, {
+      model: binding.model, instructions: renderPersonaSection(snapshot.text), thinkingLevel: display.effort,
+    }, draft.question, stop, verify, parent);
+    verify();
+    return { head, reply: { ...display, ...reply, coverage } };
   } catch {
     // Provider errors can contain the submitted draft. Never echo or log their bodies.
+    if (stale) throw expiredPreview();
     if (timeout.aborted) throw createRouteError({
       statusCode: 504, code: "ROLE_PREVIEW_TIMEOUT", message: "Preview timed out.",
     });
@@ -106,5 +117,14 @@ export async function previewRole(userId: number, draft: Preview, signal: AbortS
     throw createRouteError({
       statusCode: 502, code: "ROLE_PREVIEW_FAILED", message: "The model could not complete this preview.",
     });
+  }
+}
+
+export async function previewRole(userId: number, draft: Preview, signal: AbortSignal) {
+  const runtime = new PreviewRuntime();
+  try {
+    return (await runPreviewTurn(userId, draft, signal, runtime)).reply;
+  } finally {
+    await runtime.close();
   }
 }
