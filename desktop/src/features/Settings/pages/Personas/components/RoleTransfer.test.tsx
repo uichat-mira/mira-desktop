@@ -48,7 +48,7 @@ beforeEach(() => { vi.resetAllMocks(); vi.mocked(get).mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 test("previews external settings and tests only the imported prompt, without local preferences or enabling it", async () => {
-  vi.mocked(get).mockResolvedValueOnce([]).mockResolvedValue({ modelId: "test-model", effort: "low" });
+  vi.mocked(get).mockResolvedValue({ modelId: "test-model", effort: "low" });
   vi.mocked(post).mockResolvedValueOnce(preview).mockResolvedValueOnce({
     text: "Model response", usage: { totalTokens: 40 }, modelId: "test-model", effort: "low",
     coverage: {
@@ -85,7 +85,7 @@ test("starts an imported conversation only on send and closes it without ever se
   const session = { id: "trial", revision: 0, turns: 0 };
   const draft = { name: "New", prompt: { ...role.prompt, persona: pkg.soul } };
   const response = Promise.withResolvers<unknown>();
-  vi.mocked(get).mockResolvedValueOnce([]).mockResolvedValue({ modelId: "test-model", effort: "low" });
+  vi.mocked(get).mockResolvedValue({ modelId: "test-model", effort: "low" });
   vi.mocked(del).mockResolvedValue({ closed: true });
   vi.mocked(post).mockResolvedValueOnce(preview).mockResolvedValueOnce(session)
     .mockReturnValueOnce(response.promise).mockResolvedValueOnce({ ...session, revision: 1 });
@@ -224,16 +224,9 @@ test("an occupied target cannot consume an archive and archive deletion needs co
   expect(post).not.toHaveBeenCalled();
 });
 
-test("reviews a bundled persona through the file flow and can go back without installing", async () => {
-  const archiveBase64 = btoa("local package");
-  vi.mocked(get).mockResolvedValueOnce([{ name: "未央", identity: "夜雨", packageId: "test.weiyang", archiveBase64 }]);
-  vi.mocked(post).mockResolvedValueOnce(preview);
+test("keeps file imports separate from the built-in library", () => {
   show("import", { role: null, history: null });
-  fireEvent.click(await screen.findByText("未央"));
-  await screen.findByText("New instructions");
-  expect(post).toHaveBeenCalledWith("/roles/packages/preview", { archiveBase64, target: { kind: "install" } });
-  click("Back to built-ins");
-  expect(screen.getByText("夜雨")).toBeTruthy();
-  expect(post).toHaveBeenCalledTimes(1);
-  expect(changed).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Choose file", { selector: "input" })).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
 });

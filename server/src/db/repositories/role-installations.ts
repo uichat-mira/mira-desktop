@@ -38,6 +38,16 @@ export function recordRoleAssets(revisionId: string, details: string, avatar?: B
     .run(revisionId, details, avatar ?? null);
 }
 
+// Only current, owned revisions can represent a bundled edition in the library.
+export function currentRolePackages(userId: number) {
+  return getSqlite().prepare<[number], { personaId: string; revisionId: string; entries: string }>(`
+    SELECT r.id AS personaId, r.revision_id AS revisionId, a.details->'$.entries' AS entries
+    FROM roles r JOIN role_install_assets a ON a.revision_id = r.revision_id
+    WHERE r.user_id = ? AND r.status = 'active'
+    ORDER BY r.created_at, r.id
+  `).all(userId);
+}
+
 // Resolve the owner and revision together. Avatar identifiers alone cannot grant access.
 export function readRoleAssets(userId: number, personaId: string, revisionId: string) {
   return getSqlite().prepare<[number, string, string], { details: string; avatar: Buffer | null }>(`

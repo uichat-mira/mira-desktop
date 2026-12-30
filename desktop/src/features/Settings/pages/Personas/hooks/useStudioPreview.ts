@@ -23,14 +23,14 @@ export function useStudioPreview(
   const revision = edited || history?.draft ? undefined : history?.currentRevisionId ?? undefined;
 
   function startPreview(source = draft, revisionId = revision) {
-    if (!source || !history) return;
+    if (!source) return;
     setSnapshot({
       sequence: ++sequence.current,
       name: source.name,
       avatarId: source.avatarId,
       prompt: { ...source.prompt },
       revisionId,
-      version: revisionId ? versionName(history, revisionId) : undefined,
+      version: revisionId && history ? versionName(history, revisionId) : undefined,
       enabled,
     });
   }

@@ -1,5 +1,3 @@
-import { CircleUserRound } from "lucide-react";
-
 interface RoleAvatarProps {
   src?: string | null;
   name: string;
@@ -13,10 +11,10 @@ export default function RoleAvatar({
 }: RoleAvatarProps) {
   if (!src) {
     return (
-      <div
-        className={`flex items-center justify-center rounded-full border border-border bg-surface-secondary text-icon-secondary ${sizeClassName}`}
+      <div aria-hidden="true"
+        className={`flex items-center justify-center rounded-full bg-primary/10 font-serif font-semibold text-primary ${sizeClassName}`}
       >
-        <CircleUserRound className="h-5 w-5" />
+        {Array.from(name.trim())[0]}
       </div>
     );
   }
@@ -24,7 +22,7 @@ export default function RoleAvatar({
   return (
     <img
       src={src}
-      alt={name}
+      alt=""
       className={`rounded-full border border-border bg-surface-secondary object-cover ${sizeClassName}`}
       draggable={false}
     />

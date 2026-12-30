@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { builtinPersonas } from "@/persona-package/builtins";
 import { limits } from "@/persona-package/archive";
 import {
-  confirmRoleInstallation, previewRoleInstallation, readInstalledPackage,
+  builtinLibrary, confirmRoleInstallation, previewRoleInstallation, readInstalledPackage,
 } from "@/services/role-installation";
 import { success } from "@/utils/index.js";
 import { badRequest, forbidden, routeHandler } from "@/utils/route-errors.js";
@@ -45,8 +44,7 @@ function archive(text: string) {
 
 export function registerRoleInstallationRoutes(app: FastifyInstance) {
   app.get("/roles/packages/builtins", routeHandler("Failed to load built-in personas", async request => {
-    actor(request);
-    return success(await builtinPersonas());
+    return success(await builtinLibrary(actor(request).userId));
   }));
 
   const options = { bodyLimit: maxBase64 + 1024 };

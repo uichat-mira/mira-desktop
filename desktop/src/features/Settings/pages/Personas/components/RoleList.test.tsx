@@ -87,3 +87,17 @@ it("preserves the list on a local preference read failure and keeps the entry po
   expect(props.onNewRole).toHaveBeenCalledTimes(1);
   expect(props.onImport).toHaveBeenCalledTimes(1);
 });
+
+it("lists bundled personas next to local ones and keeps them searchable and favoritable", async () => {
+  const user = userEvent.setup();
+  const builtin = { ...first, id: "builtin:editor", name: "慕思", summary: "文学编辑" };
+  render(<RoleList {...props} builtins={[builtin]} />);
+  expect(screen.getByRole("heading", { name: "Mira 内置" })).toBeVisible();
+  await user.type(screen.getByRole("searchbox"), "文学");
+  expect(screen.queryByText("Ada")).toBeNull();
+  await user.click(button("收藏「慕思」"));
+  expect(screen.getAllByText("慕思")).toHaveLength(1);
+  expect(props.onSelectRoleId).not.toHaveBeenCalled();
+  await user.click(button("慕思"));
+  expect(props.onSelectRoleId).toHaveBeenCalledWith(builtin.id);
+});

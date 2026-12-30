@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { getBuiltinAvatarPack16Options } from "@/shared/avatars";
+import type { PersonaChoice } from "@/shared/api/personaSelection";
 import type { RoleContent } from "@/shared/api/roles";
 import { message } from "@/shared/ui/Message";
 import { Button } from "@/shared/ui/Button";
@@ -8,6 +9,7 @@ import Badge from "@/shared/ui/Badge";
 import { PersonaAvatarScope, usePersonaAvatar } from "@/features/chat/components/PersonaAvatar";
 import PersonaBudgetSettings from "./components/PersonaBudgetSettings";
 import StudioWorkspace from "./components/StudioWorkspace";
+import BuiltinPersonaView from "./components/BuiltinPersonaView";
 import RoleEditor from "./components/RoleEditor";
 import RoleFieldDrawer from "./components/RoleFieldDrawer";
 import RoleList from "./components/RoleList";
@@ -17,6 +19,7 @@ import RolePreviewDrawer from "./components/RolePreviewDrawer";
 import RoleTransfer from "./components/RoleTransfer";
 import RoleVersions from "./components/RoleVersions";
 import RolePlacement from "./components/RolePlacement";
+import { prepareBuiltin, useBuiltinLibrary } from "./hooks/useBuiltinLibrary";
 import { useRoles } from "./hooks/useRoles";
 import { useRoleTranslation } from "./i18n/useRoleTranslation";
 import { isCoreContentEmpty, localRoleLabels, versionName } from "./utils";
@@ -33,8 +36,15 @@ export default function RoleSettings() {
 function PersonaManager() {
   const t = useRoleTranslation();
   const manager = useRoles();
-  const { selectedRole, history, roles, draft, isEdited, isLoading, busy, enabled, failure } = manager;
+  const { selectedRole, history, roles, draft, isEdited, isLoading, enabled, failure } = manager;
+  const [applying, setApplying] = useState(false);
+  const busy = manager.busy || applying;
   const labeled = useMemo(() => localRoleLabels(roles), [roles]);
+  const library = useBuiltinLibrary(labeled, manager.selectedRoleId, isLoading);
+  const { builtin } = library;
+  const official = builtin && {
+    name: builtin.name, summary: builtin.identity, prompt: builtin.prompt, avatarId: null, tags: [],
+  };
   const transferTarget = labeled.find(role => role.id === selectedRole?.id);
   const [transfer, openTransfer] = useState<Transfer>();
   const [versions, showVersions] = useState(false);
@@ -42,10 +52,10 @@ function PersonaManager() {
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
   const avatarSrcMap = useMemo(() => new Map(avatarOptions.map(option => [option.id, option.src])), [avatarOptions]);
   const [previewRequest, requestPreview] = useState(0);
-  const preview = snapshot ?? draft;
+  const preview = snapshot ?? official ?? draft;
   const image = usePersonaAvatar(draft?.avatarId);
   const previewImage = usePersonaAvatar(preview?.avatarId);
-  const previewLabel = snapshot?.version || (snapshot
+  const previewLabel = official ? t("transfer.builtins") : snapshot?.version || (snapshot
     ? t("studio.snapshot", { number: snapshot.sequence })
     : t("status.draft"));
   const active = selectedRole && history?.currentRevisionId;
@@ -54,10 +64,26 @@ function PersonaManager() {
   function previewDraft(content?: RoleContent, revisionId?: string) {
     // Focusing a collapsed panel must not silently adopt edits.
     if (content && revisionId) manager.startPreview(content, revisionId);
-    else if (!snapshot) manager.startPreview();
+    else if (!snapshot) manager.startPreview(official);
     showVersions(false);
     requestPreview(n => n + 1);
   }
+  async function applyBuiltin(apply: (choice: PersonaChoice) => Promise<void>) {
+    if (!builtin || busy) return;
+    setApplying(true);
+    let id: string | undefined;
+    try {
+      const choice = await prepareBuiltin(builtin);
+      id = choice.roleId;
+      await apply(choice);
+    } catch {
+      message.error(t(id ? "library.applyFailed" : "transfer.confirmFailed"));
+    } finally {
+      setApplying(false);
+      if (id) manager.refresh(id);
+    }
+  }
+
   function openImport() {
     if (isEdited) return message.info(t("versions.saveBefore"));
     openTransfer("import");
@@ -68,14 +94,15 @@ function PersonaManager() {
       <StudioWorkspace actions={<PersonaBudgetSettings />} selectedId={manager.selectedRoleId} previewOpen={!!snapshot}
         previewRequest={previewRequest}
         library={returnToEditor => (
-          <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
+          <RoleList roles={library.personal} builtins={library.entries} builtinError={library.failed}
+            onRetryBuiltins={library.retry} isLoading={isLoading} selectedRoleId={library.selectedId}
             avatarSrcMap={avatarSrcMap} onSelectRoleId={id => {
-              if (id === manager.selectedRoleId) returnToEditor();
-              else manager.setSelectedRoleId(id);
+              if (id === library.selectedId) returnToEditor();
+              else manager.setSelectedRoleId(library.resolve(id));
             }}
             onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
         )}
-        preview={preview && (snapshot || history) && !isLoading && failure !== "load" && (
+        preview={preview && (snapshot || history || official) && !isLoading && failure !== "load" && (
           <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
             history={history} onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
             roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
@@ -91,6 +118,9 @@ function PersonaManager() {
             <p>{t("versions.failed")}</p>
             <Button size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
           </div>
+        ) : official ? (
+          <BuiltinPersonaView key={library.selectedId} content={official} busy={busy}
+            onPreview={() => previewDraft()} onCopy={() => manager.copyBuiltin(official)} onUse={applyBuiltin} />
         ) : selectedRole && draft && history ? (
           <RoleEditor key={selectedRole.id} onFieldChange={manager.setDraftField}
             draftAvatarId={draft.avatarId} draftName={draft.name} draftSummary={draft.summary}

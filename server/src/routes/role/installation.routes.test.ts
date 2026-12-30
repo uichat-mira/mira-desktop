@@ -334,8 +334,30 @@ it("offers six distinct packages for review and installs only the confirmed iden
   }
   expect(roleService.listRoles({ userId: owner })).toEqual(before);
   const { data, confirmation } = await preview(items[0].archiveBase64);
+  expect(items[0].prompt).toMatchObject({
+    persona: data.package.soul, description: data.package.identity, style: data.package.style,
+    exampleDialogues: data.package.examples[0].text,
+  });
   expect(data.package.soul).toContain("知薇");
   expect(data.package.soul).toContain("小薇");
   const { personaId } = await send(confirmUrl, confirmation);
   expect(roleService.listRoles({ userId: owner })).toContainEqual(expect.objectContaining({ id: personaId, name: "希尔薇" }));
+});
+
+it("links only matching published content in this account and never re-enables a disabled persona", async () => {
+  const url = "/roles/packages/builtins";
+  const [item] = await send(url);
+  const spoof = await exportPersonaPackage({
+    manifest: { ...manifest, packageId: item.packageId, files: { soul: "SOUL.md" } }, soul: "不同内容",
+  });
+  await send(confirmUrl, (await preview(spoof.toString("base64"))).confirmation);
+  expect((await send(url))[0].installed).toBeUndefined();
+  const { personaId, revisionId } = await send(confirmUrl, (await preview(item.archiveBase64)).confirmation);
+  expect((await send(url))[0].installed).toEqual({ personaId, revisionId });
+  expect((await send(url, undefined, 200, other))[0].installed).toBeUndefined();
+  setRoleEnabled(owner, personaId, 1, false);
+  expect((await send(url))[0].installed).toEqual({ personaId, revisionId });
+  expect(readRoleGrant(owner, personaId)).toBeNull();
+  roleService.updateRole(personaId, owner, { expectedGeneration: 2, prompt: { persona: "个人改写" } });
+  expect((await send(url))[0].installed).toBeUndefined();
 });

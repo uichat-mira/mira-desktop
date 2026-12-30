@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PanelLeft, PanelRight } from "lucide-react";
 import { IconButton } from "@/shared/ui/Button";
 import SegmentedTabs from "@/shared/ui/SegmentedTabs";
+import { PAGE_GUTTER_CLASS } from "@/app/Layouts/AppPageLayout";
 import SettingsPageLayout from "../../../components/SettingsPageLayout";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
@@ -66,12 +67,12 @@ export default function StudioWorkspace({ actions, library, children, preview, s
   );
 
   return (
-    <SettingsPageLayout contentMode="workspace" miniTitle={t("page.miniTitle")} title={t("page.title")}
+    <SettingsPageLayout contentMode="workspace" contentClassName={`${PAGE_GUTTER_CLASS} pt-4`} miniTitle={t("page.miniTitle")} title={t("page.title")}
       titleMeta={wide && <span className="text-xs text-text-tertiary">{t("page.description")}</span>}
       slot={controls}>
       <div ref={host} className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden [contain:inline-size]">
         {compact && (
-          <div className="shrink-0 overflow-x-auto border-b border-border px-3 py-1.5">
+          <div className="shrink-0 overflow-x-auto border-b border-border pb-2">
             <SegmentedTabs<Pane> size="sm" value={pane} onChange={setPane}
               items={[
                 { value: "library", label: t("library.title") },
@@ -81,7 +82,7 @@ export default function StudioWorkspace({ actions, library, children, preview, s
           </div>
         )}
         <div className="flex min-h-0 w-full min-w-0 flex-1">
-          <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[clamp(195px,20%,240px)] min-w-0 flex-none flex-col border-r border-border"}>
+          <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[clamp(208px,22%,260px)] min-w-0 flex-none flex-col border-r border-border"}>
             {library(() => setPane("editor"))}
           </div>
           <div className={withEditor ? "flex min-w-0 flex-1 flex-col" : "hidden"}>{children}</div>

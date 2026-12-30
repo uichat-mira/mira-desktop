@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronRight, FileUp } from "lucide-react";
+import { useRef, useState } from "react";
+import { FileUp } from "lucide-react";
 import { createRole } from "@/shared/api/roles";
 import {
-  builtinPersonaFile, listBuiltinPersonas, type BuiltinPersona,
   confirmPackage, previewPackage, previewSoul,
   type PackagePreview, type PackageTarget, type SoulDraft,
 } from "@/shared/api/rolePackages";
@@ -21,15 +20,6 @@ const newInstall = { kind: "install" } as const;
 export default function RoleImportDrawer({ role, history, onChanged, onClose }: TransferProps) {
   const t = useRoleTranslation();
   const input = useRef<HTMLInputElement>(null);
-  const [builtins, setBuiltins] = useState<BuiltinPersona[] | null>();
-  useEffect(() => {
-    let active = true;
-    void listBuiltinPersonas().then(
-      items => { if (active) setBuiltins(items); },
-      () => { if (active) setBuiltins(null); },
-    );
-    return () => { active = false; };
-  }, []);
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -145,32 +135,6 @@ export default function RoleImportDrawer({ role, history, onChanged, onClose }: 
               {busy ? t("transfer.working") : review?.file.name ?? ".mira-persona · SOUL.md"}
             </span>
           </div>
-          {review ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setReview(undefined); setError(""); }}>
-              {t("transfer.browse")}
-            </Button>
-          ) : (
-            <section>
-              <h3 className="mb-2 font-medium">{t("transfer.builtins")}</h3>
-              {builtins === null ? <p role="alert">{t("transfer.unavailable")}</p> : !builtins ? (
-                <p className="text-text-secondary">{t("transfer.working")}</p>
-              ) : (
-                <div className="border-y border-border [&>button+button]:border-t-border [&>button]:rounded-none">
-                  {builtins.map(item => (
-                    <Button key={item.packageId} variant="ghost" disabled={busy}
-                      className="h-auto w-full justify-between gap-3 whitespace-normal px-2 py-3 text-left"
-                      onClick={() => void inspect(builtinPersonaFile(item))}>
-                      <span className="min-w-0">
-                        <span className="block font-medium text-text-primary">{item.name}</span>
-                        <span className="mt-1 block text-xs font-normal leading-5 text-text-secondary">{item.identity}</span>
-                      </span>
-                      <ChevronRight className="size-4 shrink-0 text-text-tertiary" />
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
           {canUpdate && review && (
             <SegmentedTabs<PackageTarget["kind"]>
               value={updating ? "update" : "install"}

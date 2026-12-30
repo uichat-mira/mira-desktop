@@ -86,8 +86,8 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
   if (props.onStart) {
     return (
       <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={t("actions.preview")}>
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
-          {open ? header : <h3 className="py-1 text-sm font-semibold">{t("actions.preview")}</h3>}
+        <div className="flex shrink-0 items-center min-h-11 justify-between gap-2 border-b border-border px-4 pb-3">
+          {open ? header : <h3 className="flex h-8 items-center text-sm font-semibold">{t("actions.preview")}</h3>}
           {open && <IconButton size="sm" ariaLabel={t("preview.close")} onClick={onClose}>
             <X className="size-4" />
           </IconButton>}

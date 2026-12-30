@@ -73,6 +73,11 @@ describe("RoleEditor", () => {
     const user = userEvent.setup();
     const props = renderEditor();
 
+    const title = screen.getByRole("heading", { name: "Reviewer" });
+    for (const name of ["preferences.title", "actions.preview", "common.actions.reset", "versions.draft", "versions.publish"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
     await user.click(screen.getByRole("button", { name: "editorStudio.profile" }));
     fireEvent.change(screen.getByLabelText("form.name"), {
       target: { value: "New reviewer" },

@@ -376,9 +376,10 @@ it("lets the user adjust the budget and explicitly retry without losing accepted
   click("发送");
   await screen.findByText(/人格预算不足/);
   click("人格预算");
+  const budget = await screen.findByRole("dialog", { name: "人格预算" });
   fireEvent.click(await screen.findByRole("radio", { name: "自动" }));
   click("保存");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(budget).not.toBeInTheDocument());
   expect(updatePersonaBudget).toHaveBeenCalledWith(null, expect.any(AbortSignal));
   expect(sendPreview).toHaveBeenCalledTimes(2);
   expect(screen.getByText("第一答")).toBeVisible();

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useChatPersona, samePersona } from "@/features/chat/components/useChatPersona";
 import { useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { getThreadRunStatus } from "@/shared/uchat/core";
-import { getPersonaSelection, updatePersonaSelection, type PersonaSelection } from "@/shared/api/personaSelection";
+import { getPersonaSelection, updatePersonaSelection, type PersonaChoice, type PersonaSelection } from "@/shared/api/personaSelection";
 import { versionName } from "../utils";
 import type { RoleHistory, RoleSummary } from "@/shared/api/roles";
 import { Button } from "@/shared/ui/Button";
@@ -10,7 +10,11 @@ import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
 // Settings shares the live chat runtime. Applying a version must not reload
 // the transcript or interrupt a pending tool/approval.
-export default function RolePlacement({ role, history }: { role: RoleSummary; history: RoleHistory }) {
+type PlacementProps =
+  | { role: RoleSummary; history: RoleHistory; onUseBuiltin?: never }
+  | { role?: never; history?: never; onUseBuiltin: (apply: (choice: PersonaChoice) => Promise<void>) => Promise<void> };
+
+export default function RolePlacement({ role, history, onUseBuiltin }: PlacementProps) {
   const t = useRoleTranslation();
   const threadId = useChatRuntimeSelector(state => {
     const thread = state.threads.find(item => item.id === state.activeThreadId);
@@ -38,24 +42,30 @@ export default function RolePlacement({ role, history }: { role: RoleSummary; hi
     return () => { live = false; };
   }, [retry]);
 
-  const choice = { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: role.avatarId };
-  const isDefault = defaults && samePersona(defaults, choice);
-  const applied = here.current && samePersona(here.current, choice);
+  const choice = role && { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: role.avatarId };
+  const isDefault = choice && defaults && samePersona(defaults, choice);
+  const applied = choice && here.current && samePersona(here.current, choice);
 
   function describe(value: PersonaSelection | undefined, failed: boolean) {
     if (failed) return "—";
     if (!value) return t("versions.loading");
     if (!value.roleId) return "Mira";
-    const version = value.roleId === role.id && value.revisionId && versionName(history, value.revisionId);
+    const version = role && value.roleId === role.id && value.revisionId && versionName(history, value.revisionId);
     return [value.name, version].filter(Boolean).join(" · ");
   }
 
-  async function makeDefault() {
+  function apply(action: (target: PersonaChoice) => Promise<void>) {
+    if (choice) return action(choice);
+    return onUseBuiltin?.(action);
+  }
+
+  async function makeDefault(target: PersonaChoice) {
     if (!defaults || saving) return;
     setSaving(true);
     try {
-      setDefaults(await updatePersonaSelection(null, defaults.generation, choice));
-    } catch {
+      setDefaults(await updatePersonaSelection(null, defaults.generation, target));
+    } catch (reason) {
+      if (onUseBuiltin) throw reason;
       setError(true);
     } finally {
       setSaving(false);
@@ -71,14 +81,14 @@ export default function RolePlacement({ role, history }: { role: RoleSummary; hi
         <span role="status" title={newChats} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
           {newChats}
         </span>
-        <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={makeDefault}>
+        <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={() => void apply(makeDefault)}>
           {t(isDefault ? "versions.default" : "versions.useDefault")}
         </Button>
         <span role="status" title={thisChat} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
           {thisChat}
         </span>
         <Button variant="ghost" size="sm" disabled={!threadId || !here.current || applied || here.reading || here.busy || here.error}
-          title={!threadId ? t("versions.none") : undefined} onClick={() => void here.choose(choice)}>
+          title={!threadId ? t("versions.none") : undefined} onClick={() => void apply(here.choose)}>
           {t(applied ? "versions.applied" : "versions.useHere")}
         </Button>
       </div>

@@ -19,6 +19,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("./i18n/useRoleTranslation", () => ({
   useRoleTranslation: () => (key: string) => key,
 }));
+vi.mock("@/shared/api/rolePackages", () => ({ listBuiltinPersonas: async () => [] }));
 vi.mock("@/shared/avatars", () => ({
   getBuiltinAvatarPack16Options: () => [
     { id: "avatar-1", label: "A", src: "/avatar.png" },

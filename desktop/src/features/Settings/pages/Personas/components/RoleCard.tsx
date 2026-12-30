@@ -8,8 +8,10 @@ import type { RoleRecord } from "../types";
 import { getStatusLabel, isDraftStatus, statusTone } from "../utils";
 import RoleAvatar from "./RoleAvatar";
 
+export type LibraryRole = Pick<RoleRecord, "id" | "name" | "summary" | "tags" | "avatarId" | "status">;
+
 interface RoleCardProps {
-  role: RoleRecord;
+  role: LibraryRole;
   active: boolean;
   avatarSrc?: string | null;
   onSelect: () => void;
@@ -26,20 +28,16 @@ export default function RoleCard({
   const caption = role.summary || role.tags.join(" · ");
 
   return (
-    <div className={`mb-0.5 flex min-w-0 items-center rounded-ui-control pr-1 ${active ? "bg-primary/10" : "hover:bg-primary/5"}`}>
-      <button type="button" onClick={onSelect} aria-pressed={active}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-ui-control py-2.5 pl-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
-        <RoleAvatar src={avatarSrc ?? packageAvatar} name={role.name} sizeClassName="size-9 shrink-0" />
-        <div className="min-w-0 flex-1">
+    <div className={`flex min-w-0 items-center border-b border-b-border border-l-2 pr-1 transition-colors ${active ? "border-l-primary bg-surface-soft" : "border-l-transparent hover:bg-surface-secondary"}`}>
+      <button type="button" onClick={onSelect} aria-pressed={active} title={caption || role.name}
+        className="grid min-w-0 flex-1 grid-cols-[28px_minmax(0,1fr)] items-center gap-3 py-2.5 pl-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/30">
+        <RoleAvatar src={avatarSrc ?? packageAvatar} name={role.name} sizeClassName="size-7 shrink-0" />
+        <div className="flex min-w-0 items-center gap-1.5">
           <UChatOverflowTooltip text={role.name} placement="right">
             <div className="truncate text-sm font-medium text-text-primary">{role.name}</div>
           </UChatOverflowTooltip>
-          {isDraftStatus(role.status) ? (
+          {isDraftStatus(role.status) && (
             <Badge variant={statusTone(role.status)}>{getStatusLabel(t, role.status)}</Badge>
-          ) : caption && (
-            <UChatOverflowTooltip text={caption} placement="right">
-              <div className="truncate text-xs leading-5 text-text-secondary">{caption}</div>
-            </UChatOverflowTooltip>
           )}
         </div>
       </button>

@@ -213,6 +213,7 @@ export function useRoles() {
     setDraftSummary: (summary: string) => edit({ summary }),
     setDraftTags: (tags: string[]) => edit({ tags }),
     setDraftAvatarId: (avatarId: string | null) => edit({ avatarId }),
+    copyBuiltin: (source: RoleContent) => add(() => createRole({ ...source, status: "draft" })),
     handleNewRole: () => add(() => createRole({ name: t("defaults.newName"), status: "draft" })),
     handleSave: () => save(true),
     saveDraft: () => save(false),

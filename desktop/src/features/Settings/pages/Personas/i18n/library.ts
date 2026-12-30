@@ -1,5 +1,6 @@
 export const libraryZh = {
   title: "人格库",
+  applyFailed: "人格已就绪，但未能设为默认。请重试。",
   search: "搜索人格",
   favorites: "收藏",
   favorite: "收藏「{{name}}」",
@@ -10,6 +11,7 @@ export const libraryZh = {
 
 export const libraryEn: typeof libraryZh = {
   title: "Personas",
+  applyFailed: "Persona ready. Could not set it as default. Try again.",
   search: "Search personas",
   favorites: "Favorites",
   favorite: "Add {{name}} to favorites",

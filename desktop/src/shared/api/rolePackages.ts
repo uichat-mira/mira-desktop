@@ -1,9 +1,12 @@
+import type { RoleContent } from "./roles";
 import { get, post } from "../lib/request";
 
 export interface BuiltinPersona {
   packageId: string;
   name: string;
   identity: string;
+  prompt: RoleContent["prompt"];
+  installed?: { personaId: string; revisionId: string };
   archiveBase64: string;
 }
 
@@ -68,7 +71,7 @@ export async function previewPackage(file: File, target: PackageTarget) {
 
 export async function confirmPackage(file: File, preview: PackagePreview) {
   const { target, previewId } = preview;
-  return post<{ personaId: string }>("/roles/packages/confirm", {
+  return post<{ personaId: string; revisionId: string }>("/roles/packages/confirm", {
     archiveBase64: await encodeFile(file), target, previewId, sha256: preview.package.sha256, confirmed: true,
   });
 }

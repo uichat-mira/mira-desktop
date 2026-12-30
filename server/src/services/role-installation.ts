@@ -3,9 +3,10 @@ import { getSqlite } from "@/db";
 import { roleConflict, roleRepository } from "@/db/repositories/role.repository";
 import { readRoleDraft, readRoleRevision } from "@/db/repositories/role-versions";
 import {
-  consumeRolePreview, issueRolePreview, readRoleAssets, recordRoleAssets,
+  consumeRolePreview, currentRolePackages, issueRolePreview, readRoleAssets, recordRoleAssets,
 } from "@/db/repositories/role-installations";
 import { readRoleGrant } from "@/db/role-lifecycle";
+import { builtinPersonas } from "@/persona-package/builtins";
 import { inspectPersonaPackage } from "@/persona-package";
 import { createAppError } from "@/utils/errors";
 import type { RolePromptResponse } from "./role.service";
@@ -38,16 +39,34 @@ function view(pkg: Package) {
   return { ...content, avatarBase64: avatar?.toString("base64") };
 }
 
-function fields(pkg: Package) {
-  const prompt: RolePromptResponse = {
+function packagePrompt(pkg: Package): RolePromptResponse {
+  return {
     persona: pkg.soul, description: pkg.identity ?? "", style: pkg.style ?? "",
     exampleDialogues: pkg.examples?.map(item => item.text).join("\n\n") ?? "",
     worldview: "", scenario: "", constraints: "",
   };
+}
+
+export async function builtinLibrary(userId: number) {
+  const catalog = await builtinPersonas();
+  const current = currentRolePackages(userId);
+  return Promise.all(catalog.map(async item => {
+    const pkg = await inspectPersonaPackage(Buffer.from(item.archiveBase64, "base64"));
+    // ZIP timestamps vary. Compare all entries, including the manifest, never just a name or package ID.
+    const entries = JSON.stringify(pkg.entries);
+    const match = current.find(row => row.entries === entries);
+    return {
+      ...item, prompt: packagePrompt(pkg),
+      installed: match && { personaId: match.personaId, revisionId: match.revisionId },
+    };
+  }));
+}
+
+function fields(pkg: Package) {
   return {
     name: pkg.manifest.name,
     avatarId: pkg.avatar ? "package:" + pkg.sha256 : null,
-    promptJson: JSON.stringify(prompt),
+    promptJson: JSON.stringify(packagePrompt(pkg)),
     status: "active" as const,
   };
 }

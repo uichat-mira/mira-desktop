@@ -6,11 +6,14 @@ import { TextInput } from "@/shared/ui/Input";
 import { message } from "@/shared/ui/Message";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleRecord } from "../types";
-import RoleCard from "./RoleCard";
+import RoleCard, { type LibraryRole } from "./RoleCard";
 import RoleSectionTitle from "./RoleSectionTitle";
 
 interface RoleListProps {
   roles: RoleRecord[];
+  builtins?: LibraryRole[];
+  builtinError?: boolean;
+  onRetryBuiltins?: () => void;
   isLoading?: boolean;
   selectedRoleId: string;
   avatarSrcMap: Map<string, string>;
@@ -37,7 +40,7 @@ function readFavorites(key: string) {
 }
 
 function LibraryPane({
-  roles, isLoading, selectedRoleId, avatarSrcMap, onSelectRoleId,
+  roles, builtins = [], builtinError, onRetryBuiltins, isLoading, selectedRoleId, avatarSrcMap, onSelectRoleId,
   onNewRole, onImport, disabled, storageKey,
 }: RoleListProps & { storageKey: string }) {
   const t = useRoleTranslation();
@@ -63,36 +66,49 @@ function LibraryPane({
   }
 
   const needle = query.trim().toLowerCase();
-  const visible = needle ? roles.filter(role =>
+  const catalog = [...roles, ...builtins];
+  const visible = needle ? catalog.filter(role =>
     [role.name, role.summary, ...role.tags].some(value => value.toLowerCase().includes(needle)),
-  ) : roles;
+  ) : catalog;
+  const official = new Set(builtins.map(role => role.id));
+  const groups = ["library.favorites", "list.title", "transfer.builtins"] as const;
 
   return (
-    <fieldset disabled={disabled} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-surface-secondary px-2">
-      <div className="space-y-3 px-1 py-3">
-        <div className="flex items-center justify-between gap-2">
+    <fieldset disabled={disabled} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden pr-3">
+      <div className="pb-2">
+        <div className="mb-3 flex h-8 items-center justify-between gap-2">
           <RoleSectionTitle icon={Library} title={t("library.title")} />
-          <IconButton ariaLabel={t("actions.new")} title={t("actions.new")}
-            size="xs" styleType="outline" onClick={() => { setQuery(""); onNewRole(); }}>
-            <Plus className="size-4" />
-          </IconButton>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton ariaLabel={t("actions.import")} title={t("actions.import")}
+              size="xs" styleType="ghost" onClick={onImport}>
+              <Import className="size-4" />
+            </IconButton>
+            <IconButton ariaLabel={t("actions.new")} title={t("actions.new")}
+              size="xs" styleType="ghost" onClick={() => { setQuery(""); onNewRole(); }}>
+              <Plus className="size-4" />
+            </IconButton>
+          </div>
         </div>
         <TextInput type="search" compact ariaLabel={t("library.search")}
           placeholder={t("library.search")} value={query} onChange={setQuery} />
       </div>
-      <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto">
+      <div className="stable-scrollbar min-h-0 flex-1 overflow-y-auto pb-2">
         {!favorites && <p className="px-2 py-1 text-xs text-danger-text" role="alert">{t("library.failed")}</p>}
         {!isLoading && !visible.length && (
           <p className="px-2 py-6 text-center text-sm text-text-secondary" role="status">
-            {t(roles.length ? "library.noResults" : "list.empty")}
+            {t(catalog.length ? "library.noResults" : "list.empty")}
           </p>
         )}
-        {[true, false].flatMap(favorite => {
-          const group = visible.filter(role => !!favorites?.has(role.id) === favorite);
+        {groups.flatMap(key => {
+          const favorite = key === "library.favorites";
+          const group = visible.filter(role => {
+            if (favorites?.has(role.id)) return favorite;
+            return key === (official.has(role.id) ? "transfer.builtins" : "list.title");
+          });
           if (!group.length) return [];
           return [
-            <h3 key={"group:" + favorite} className="px-2 pb-1.5 pt-3 text-xs text-text-tertiary">
-              {t(favorite ? "library.favorites" : "list.title")}
+            <h3 key={key} className="px-3 pb-1.5 pt-3 text-xs text-text-tertiary">
+              {t(key)}
             </h3>,
             ...group.map(role => (
               <RoleCard key={role.id} role={role} active={role.id === selectedRoleId}
@@ -102,11 +118,12 @@ function LibraryPane({
             )),
           ];
         })}
-      </div>
-      <div className="border-t border-border py-2">
-        <Button variant="ghost" size="sm" className="max-w-full" onClick={onImport}>
-          <Import className="size-4 shrink-0" /><span className="truncate">{t("actions.import")}</span>
-        </Button>
+        {builtinError && (
+          <div role="alert" className="px-2 py-2 text-xs text-danger-text">
+            {t("transfer.unavailable")}
+            <Button variant="link" size="sm" onClick={onRetryBuiltins} className="ml-1">{t("transfer.reload")}</Button>
+          </div>
+        )}
       </div>
     </fieldset>
   );
