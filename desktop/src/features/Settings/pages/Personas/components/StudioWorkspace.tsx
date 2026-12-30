@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PanelLeft, PanelRight } from "lucide-react";
 import { IconButton } from "@/shared/ui/Button";
 import SegmentedTabs from "@/shared/ui/SegmentedTabs";
+import SettingsPageLayout from "../../../components/SettingsPageLayout";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
 type Pane = "library" | "editor" | "preview";
 interface Props {
+  actions?: ReactNode;
   library: (returnToEditor: () => void) => ReactNode;
   children: ReactNode;
   preview: ReactNode;
@@ -16,7 +18,7 @@ interface Props {
 
 // Measure only the available settings body. The app navigation and window
 // chrome can consume different amounts of the same viewport.
-export default function StudioWorkspace({ library, children, preview, selectedId, previewOpen, previewRequest }: Props) {
+export default function StudioWorkspace({ actions, library, children, preview, selectedId, previewOpen, previewRequest }: Props) {
   const t = useRoleTranslation();
   const host = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -40,40 +42,52 @@ export default function StudioWorkspace({ library, children, preview, selectedId
   const withLibrary = compact ? pane === "library" : !libraryHidden && (wide || !withPreview);
   const withEditor = !compact || (!withLibrary && !withPreview);
 
-  return (
-    <div ref={host} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-ui-panel border border-border">
-      <div className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border bg-surface-secondary px-2 py-1.5">
-        {compact ? (
-          <SegmentedTabs<Pane> size="sm" value={pane} onChange={setPane}
-            items={[
-              { value: "library", label: t("library.title") },
-              { value: "editor", label: t("studio.edit") },
-              ...(preview ? [{ value: "preview" as const, label: t("actions.preview") }] : []),
-            ]} />
-        ) : (
-          <>
-            <IconButton size="sm" styleType="ghost" aria-pressed={withLibrary} ariaLabel={t("studio.toggleLibrary")} title={t("studio.toggleLibrary")}
-              onClick={() => {
-                if (!wide && withPreview) hidePreview(true);
-                hideLibrary(withLibrary);
-              }}><PanelLeft className="size-4" /></IconButton>
-            <span className="truncate text-xs text-text-tertiary">{t("page.description")}</span>
-            {preview && (wide || previewOpen) && (
-              <IconButton size="sm" styleType="ghost" aria-pressed={withPreview} ariaLabel={t("studio.togglePreview")} title={t("studio.togglePreview")}
-                onClick={() => hidePreview(withPreview)}><PanelRight className="size-4" /></IconButton>
-            )}
-          </>
-        )}
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[21%] min-w-[195px] max-w-[260px] flex-col border-r border-border"}>
-          {library(() => setPane("editor"))}
-        </div>
-        <div className={withEditor ? "flex min-w-0 flex-1 flex-col" : "hidden"}>{children}</div>
-        <div className={!withPreview ? "hidden" : compact ? "flex min-w-0 flex-1 flex-col" : "flex w-[32%] min-w-[320px] max-w-[490px] flex-col border-l border-border bg-surface-secondary"}>
-          {preview}
-        </div>
-      </div>
+  const controls = (
+    <div className="flex items-center gap-2">
+      {!compact && (
+        <>
+          <IconButton size="sm" styleType="ghost" aria-pressed={withLibrary}
+            ariaLabel={t("studio.toggleLibrary")} title={t("studio.toggleLibrary")}
+            onClick={() => {
+              if (!wide && withPreview) hidePreview(true);
+              hideLibrary(withLibrary);
+            }}><PanelLeft className="size-4" /></IconButton>
+          {preview && (wide || previewOpen) && (
+            <IconButton size="sm" styleType="ghost" aria-pressed={withPreview}
+              ariaLabel={t("studio.togglePreview")} title={t("studio.togglePreview")}
+              onClick={() => hidePreview(withPreview)}><PanelRight className="size-4" /></IconButton>
+          )}
+        </>
+      )}
+      {actions}
     </div>
+  );
+
+  return (
+    <SettingsPageLayout contentMode="workspace" miniTitle={t("page.miniTitle")} title={t("page.title")}
+      titleMeta={wide && <span className="text-xs text-text-tertiary">{t("page.description")}</span>}
+      slot={controls}>
+      <div ref={host} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {compact && (
+          <div className="shrink-0 overflow-x-auto border-b border-border px-3 py-1.5">
+            <SegmentedTabs<Pane> size="sm" value={pane} onChange={setPane}
+              items={[
+                { value: "library", label: t("library.title") },
+                { value: "editor", label: t("studio.edit") },
+                ...(preview ? [{ value: "preview" as const, label: t("actions.preview") }] : []),
+              ]} />
+          </div>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[21%] min-w-[195px] max-w-[260px] flex-col border-r border-border"}>
+            {library(() => setPane("editor"))}
+          </div>
+          <div className={withEditor ? "flex min-w-0 flex-1 flex-col" : "hidden"}>{children}</div>
+          <div className={!withPreview ? "hidden" : compact ? "flex min-w-0 flex-1 flex-col" : "flex w-[32%] min-w-[320px] max-w-[490px] flex-col border-l border-border bg-surface-secondary"}>
+            {preview}
+          </div>
+        </div>
+      </div>
+    </SettingsPageLayout>
   );
 }

@@ -7,7 +7,6 @@ import { message } from "@/shared/ui/Message";
 import { Button } from "@/shared/ui/Button";
 import Badge from "@/shared/ui/Badge";
 import { PersonaAvatarScope, usePersonaAvatar } from "@/features/chat/components/PersonaAvatar";
-import SettingsPageLayout from "../../components/SettingsPageLayout";
 import PersonaBudgetSettings from "./components/PersonaBudgetSettings";
 import StudioWorkspace from "./components/StudioWorkspace";
 import RoleEditor from "./components/RoleEditor";
@@ -67,88 +66,85 @@ function PersonaManager() {
 
   return (
     <>
-      <SettingsPageLayout miniTitle={t("page.miniTitle")} title={t("page.title")}
-        slot={<PersonaBudgetSettings />} contentClassName="pt-4" scrollBody={false}>
-        <StudioWorkspace selectedId={manager.selectedRoleId} previewOpen={!!snapshot}
-          previewRequest={previewRequest}
-          library={returnToEditor => (
-            <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
-              avatarSrcMap={avatarSrcMap} onSelectRoleId={id => {
-                if (id === manager.selectedRoleId) returnToEditor();
-                else manager.setSelectedRoleId(id);
-              }}
-              onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
-          )}
-          preview={preview && (snapshot || history) && !isLoading && failure !== "load" && (
-            <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
-              history={history} onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
-              roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
-              revisionId={snapshot?.revisionId} revisionLabel={previewLabel}
-              onSwitch={previewChanged && !busy && draft?.name.trim() ? () => manager.startPreview() : undefined}
-              changed={previewChanged} prompt={preview.prompt} onClose={manager.closePreview} />
-          )}
-        >
-          {isLoading || (!history && selectedRole && !failure) ? (
-            <p role="status" className="m-auto text-sm text-text-secondary">{t("versions.loading")}</p>
-          ) : failure === "load" ? (
-            <div role="alert" className="m-auto space-y-3 text-center text-sm text-text-secondary">
-              <p>{t("versions.failed")}</p>
-              <Button size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
-            </div>
-          ) : selectedRole && draft && history ? (
-            <RoleEditor key={selectedRole.id} onFieldChange={manager.setDraftField}
-              draftAvatarId={draft.avatarId} draftName={draft.name} draftSummary={draft.summary}
-              draftTags={draft.tags} draftValues={draft.prompt} draftLlmProfile={manager.draftLlmProfile}
-              avatarOptions={draft.avatarId?.startsWith("package:") && image
-                ? [{ id: draft.avatarId, src: image, label: draft.name }, ...avatarOptions] : avatarOptions}
-              isEdited={isEdited} hasDraft={!!history.draft} busy={busy}
-              isCoreContentEmpty={isCoreContentEmpty(draft)} formErrors={manager.formErrors}
-              onAvatarChange={option => manager.setDraftAvatarId(option.id)}
-              onAvatarClear={() => manager.setDraftAvatarId(null)}
-              onNameChange={manager.setDraftName} onSummaryChange={manager.setDraftSummary}
-              onTagsChange={manager.setDraftTags} onOpenFieldDrawer={manager.openFieldDrawer}
-              onOpenPreferences={manager.openPreferences} onOpenLlmProfileDrawer={manager.openLlmProfileDrawer}
-              onPreviewOpen={() => previewDraft()} onSave={manager.handleSave} onSaveDraft={manager.saveDraft}
-              onReset={manager.resetDraft} onManage={() => openTransfer("lifecycle")}
-              toolbar={
-                <>
-                  {failure === "save" && (
-                    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-danger-text">
-                      {t("versions.conflict")}
-                      <Button variant="secondary" size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center gap-1">
-                    {active && !enabled && <Badge variant="muted">{t("versions.disabled")}</Badge>}
-                    {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "versions.savedDraft")}</Badge>}
-                    <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => showVersions(true)}>
-                      <History className="size-4" />{t("versions.history")}
-                      {active && <span className="text-text-secondary">{t("versions.live", { version: versionName(history, active) })}</span>}
-                    </Button>
-                    {active && <Button variant="ghost" size="sm" onClick={() => openTransfer("export")}>{t("versions.export")}</Button>}
-                    {active && modified && (
-                      <span className="w-full break-words text-xs text-text-secondary [overflow-wrap:anywhere]">
-                        {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
-                        {" · "}{t("versions.publishedOnly")}
-                      </span>
-                    )}
-                    {active && enabled && <RolePlacement role={selectedRole} history={history} />}
+      <StudioWorkspace actions={<PersonaBudgetSettings />} selectedId={manager.selectedRoleId} previewOpen={!!snapshot}
+        previewRequest={previewRequest}
+        library={returnToEditor => (
+          <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
+            avatarSrcMap={avatarSrcMap} onSelectRoleId={id => {
+              if (id === manager.selectedRoleId) returnToEditor();
+              else manager.setSelectedRoleId(id);
+            }}
+            onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
+        )}
+        preview={preview && (snapshot || history) && !isLoading && failure !== "load" && (
+          <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
+            history={history} onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
+            roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
+            revisionId={snapshot?.revisionId} revisionLabel={previewLabel}
+            onSwitch={previewChanged && !busy && draft?.name.trim() ? () => manager.startPreview() : undefined}
+            changed={previewChanged} prompt={preview.prompt} onClose={manager.closePreview} />
+        )}
+      >
+        {isLoading || (!history && selectedRole && !failure) ? (
+          <p role="status" className="m-auto text-sm text-text-secondary">{t("versions.loading")}</p>
+        ) : failure === "load" ? (
+          <div role="alert" className="m-auto space-y-3 text-center text-sm text-text-secondary">
+            <p>{t("versions.failed")}</p>
+            <Button size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
+          </div>
+        ) : selectedRole && draft && history ? (
+          <RoleEditor key={selectedRole.id} onFieldChange={manager.setDraftField}
+            draftAvatarId={draft.avatarId} draftName={draft.name} draftSummary={draft.summary}
+            draftTags={draft.tags} draftValues={draft.prompt} draftLlmProfile={manager.draftLlmProfile}
+            avatarOptions={draft.avatarId?.startsWith("package:") && image
+              ? [{ id: draft.avatarId, src: image, label: draft.name }, ...avatarOptions] : avatarOptions}
+            isEdited={isEdited} hasDraft={!!history.draft} busy={busy}
+            isCoreContentEmpty={isCoreContentEmpty(draft)} formErrors={manager.formErrors}
+            onAvatarChange={option => manager.setDraftAvatarId(option.id)}
+            onAvatarClear={() => manager.setDraftAvatarId(null)}
+            onNameChange={manager.setDraftName} onSummaryChange={manager.setDraftSummary}
+            onTagsChange={manager.setDraftTags} onOpenFieldDrawer={manager.openFieldDrawer}
+            onOpenPreferences={manager.openPreferences} onOpenLlmProfileDrawer={manager.openLlmProfileDrawer}
+            onPreviewOpen={() => previewDraft()} onSave={manager.handleSave} onSaveDraft={manager.saveDraft}
+            onReset={manager.resetDraft} onManage={() => openTransfer("lifecycle")}
+            toolbar={
+              <>
+                {failure === "save" && (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-danger-text">
+                    {t("versions.conflict")}
+                    <Button variant="secondary" size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
                   </div>
-                </>
-              }
-            />
-          ) : (
-            <div className="m-auto space-y-4 px-4 text-center text-sm text-text-secondary">
-              <p>{t("versions.empty")}</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => openTransfer("lifecycle")}>{t("versions.manage")}</Button>
-                <Button size="sm" variant="secondary" disabled={busy} onClick={openImport}>{t("actions.import")}</Button>
-                <Button size="sm" disabled={busy} onClick={manager.handleNewRole}>{t("actions.new")}</Button>
-              </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1">
+                  {active && !enabled && <Badge variant="muted">{t("versions.disabled")}</Badge>}
+                  {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "versions.savedDraft")}</Badge>}
+                  <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => showVersions(true)}>
+                    <History className="size-4" />{t("versions.history")}
+                    {active && <span className="text-text-secondary">{t("versions.live", { version: versionName(history, active) })}</span>}
+                  </Button>
+                  {active && <Button variant="ghost" size="sm" onClick={() => openTransfer("export")}>{t("versions.export")}</Button>}
+                  {active && modified && (
+                    <span className="w-full break-words text-xs text-text-secondary [overflow-wrap:anywhere]">
+                      {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
+                      {" · "}{t("versions.publishedOnly")}
+                    </span>
+                  )}
+                  {active && enabled && <RolePlacement role={selectedRole} history={history} />}
+                </div>
+              </>
+            }
+          />
+        ) : (
+          <div className="m-auto space-y-4 px-4 text-center text-sm text-text-secondary">
+            <p>{t("versions.empty")}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => openTransfer("lifecycle")}>{t("versions.manage")}</Button>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={openImport}>{t("actions.import")}</Button>
+              <Button size="sm" disabled={busy} onClick={manager.handleNewRole}>{t("actions.new")}</Button>
             </div>
-          )}
-        </StudioWorkspace>
-      </SettingsPageLayout>
+          </div>
+        )}
+      </StudioWorkspace>
       {transfer && <RoleTransfer mode={transfer} role={transferTarget ?? null} history={history}
         onClose={() => openTransfer(undefined)}
         onChanged={id => { openTransfer(undefined); manager.refresh(id); }} />}

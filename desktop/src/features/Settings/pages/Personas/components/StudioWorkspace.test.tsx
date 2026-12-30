@@ -24,12 +24,18 @@ it("reflows the same editor and preview without losing input when panels collaps
   );
   const view = render(workspace(0));
   const input = screen.getByLabelText("draft");
+  const host = input.parentElement!.parentElement!.parentElement!;
+  expect(host).toHaveClass("overflow-hidden", "min-h-0", "min-w-0");
+  expect(host).not.toHaveClass("rounded-ui-panel");
+  expect(host).not.toHaveClass("border");
+  expect(host.parentElement).not.toHaveClass("pb-6");
   fireEvent.change(input, { target: { value: "in progress" } });
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   click("library.title");
   click("Current");
   expect(screen.getByLabelText("draft")).toBe(input);
   act(() => resize(1210));
+  expect(screen.getByRole("button", { name: "studio.togglePreview" }).closest(".mira-window-no-drag")).not.toBeNull();
   click("studio.togglePreview");
   expect(screen.getByLabelText("question").parentElement).toHaveClass("hidden");
   view.rerender(workspace(1));
