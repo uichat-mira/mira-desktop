@@ -36,8 +36,10 @@ export default function StudioWorkspace({ actions, library, children, preview, s
     if (previewOpen) hidePreview(false);
   }, [previewOpen, selectedId, previewRequest]);
 
-  const compact = width < 710;
-  const wide = width >= 990;
+  // Budget the actual settings body after both navigation rails. With the
+  // preview open, keep room for editing before adding a third column.
+  const compact = width < 750;
+  const wide = width >= 1040;
   const withPreview = !!preview && (compact ? pane === "preview" : wide ? !previewHidden : previewOpen && !previewHidden);
   const withLibrary = compact ? pane === "library" : !libraryHidden && (wide || !withPreview);
   const withEditor = !compact || (!withLibrary && !withPreview);
@@ -67,7 +69,7 @@ export default function StudioWorkspace({ actions, library, children, preview, s
     <SettingsPageLayout contentMode="workspace" miniTitle={t("page.miniTitle")} title={t("page.title")}
       titleMeta={wide && <span className="text-xs text-text-tertiary">{t("page.description")}</span>}
       slot={controls}>
-      <div ref={host} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div ref={host} className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden [contain:inline-size]">
         {compact && (
           <div className="shrink-0 overflow-x-auto border-b border-border px-3 py-1.5">
             <SegmentedTabs<Pane> size="sm" value={pane} onChange={setPane}
@@ -78,12 +80,12 @@ export default function StudioWorkspace({ actions, library, children, preview, s
               ]} />
           </div>
         )}
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[21%] min-w-[195px] max-w-[260px] flex-col border-r border-border"}>
+        <div className="flex min-h-0 w-full min-w-0 flex-1">
+          <div className={!withLibrary ? "hidden" : compact ? "flex w-full min-w-0 flex-col" : "flex w-[clamp(195px,20%,240px)] min-w-0 flex-none flex-col border-r border-border"}>
             {library(() => setPane("editor"))}
           </div>
           <div className={withEditor ? "flex min-w-0 flex-1 flex-col" : "hidden"}>{children}</div>
-          <div className={!withPreview ? "hidden" : compact ? "flex min-w-0 flex-1 flex-col" : "flex w-[32%] min-w-[320px] max-w-[490px] flex-col border-l border-border bg-surface-secondary"}>
+          <div className={!withPreview ? "hidden" : compact ? "flex min-w-0 flex-1 flex-col" : "flex w-[clamp(320px,30%,384px)] min-w-0 flex-none flex-col border-l border-border bg-surface-secondary"}>
             {preview}
           </div>
         </div>

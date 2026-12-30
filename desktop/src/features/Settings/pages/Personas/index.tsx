@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useAuth } from "@/app/providers/AuthProvider";
-import { History } from "lucide-react";
 import { getBuiltinAvatarPack16Options } from "@/shared/avatars";
 import type { RoleContent } from "@/shared/api/roles";
 import { message } from "@/shared/ui/Message";
@@ -107,6 +106,14 @@ function PersonaManager() {
             onOpenPreferences={manager.openPreferences} onOpenLlmProfileDrawer={manager.openLlmProfileDrawer}
             onPreviewOpen={() => previewDraft()} onSave={manager.handleSave} onSaveDraft={manager.saveDraft}
             onReset={manager.resetDraft} onManage={() => openTransfer("lifecycle")}
+            onHistory={() => showVersions(true)} onExport={active ? () => openTransfer("export") : undefined}
+            versionStatus={
+              <>
+                {active && <span>{t("versions.live", { version: versionName(history, active) })}</span>}
+                {active && !enabled && <Badge variant="muted">{t("versions.disabled")}</Badge>}
+                {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "versions.savedDraft")}</Badge>}
+              </>
+            }
             toolbar={
               <>
                 {failure === "save" && (
@@ -115,22 +122,13 @@ function PersonaManager() {
                     <Button variant="secondary" size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-1">
-                  {active && !enabled && <Badge variant="muted">{t("versions.disabled")}</Badge>}
-                  {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "versions.savedDraft")}</Badge>}
-                  <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => showVersions(true)}>
-                    <History className="size-4" />{t("versions.history")}
-                    {active && <span className="text-text-secondary">{t("versions.live", { version: versionName(history, active) })}</span>}
-                  </Button>
-                  {active && <Button variant="ghost" size="sm" onClick={() => openTransfer("export")}>{t("versions.export")}</Button>}
-                  {active && modified && (
-                    <span className="w-full break-words text-xs text-text-secondary [overflow-wrap:anywhere]">
-                      {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
-                      {" · "}{t("versions.publishedOnly")}
-                    </span>
-                  )}
-                  {active && enabled && <RolePlacement role={selectedRole} history={history} />}
-                </div>
+                {active && modified && (
+                  <p className="mb-2 text-xs text-text-secondary [overflow-wrap:anywhere]">
+                    {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
+                    {" · "}{t("versions.publishedOnly")}
+                  </p>
+                )}
+                {active && enabled && <RolePlacement role={selectedRole} history={history} />}
               </>
             }
           />

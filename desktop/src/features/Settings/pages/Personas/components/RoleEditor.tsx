@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Bot, MessagesSquare, Pencil, ChevronUp } from "lucide-react";
+import { Bot, ChevronUp, Download, History, MessagesSquare, Pencil, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import AvatarPicker, { type AvatarPickerOption } from "@/shared/ui/AvatarPicker";
 import { Button, IconButton } from "@/shared/ui/Button";
@@ -10,6 +10,8 @@ import RoleAvatar from "./RoleAvatar";
 import RoleDocument from "./RoleDocument";
 import StudioLandscape from "./StudioLandscape";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
+
+const editorWidth = "mx-auto w-full max-w-[704px] px-[clamp(0.75rem,4%,1.5rem)]";
 
 interface RoleEditorProps {
   draftAvatarId: string | null;
@@ -22,6 +24,9 @@ interface RoleEditorProps {
   isEdited: boolean;
   hasDraft: boolean;
   busy: boolean;
+  versionStatus: ReactNode;
+  onHistory: () => void;
+  onExport?: () => void;
   toolbar: ReactNode;
   isCoreContentEmpty: boolean;
   formErrors: { name?: string; summary?: string };
@@ -52,15 +57,14 @@ export default function RoleEditor(props: RoleEditorProps) {
   return (
     <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="stable-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[820px] px-[clamp(1rem,4%,2rem)] pb-5 pt-3">
-          {props.toolbar}
-          <div className="relative isolate flex min-w-0 items-center gap-4 py-5">
+        <div className={`${editorWidth} pb-5`}>
+          <div className="relative isolate flex min-w-0 items-center gap-3 py-4">
             <StudioLandscape />
             <RoleAvatar name={props.draftName} src={avatar?.src}
               sizeClassName="size-16 shrink-0 ring-2 ring-surface-primary" />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
-                <h2 className="min-w-0 break-words font-serif text-2xl font-semibold text-text-primary">
+                <h2 title={props.draftName} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere] font-serif text-2xl font-semibold text-text-primary">
                   {props.draftName || t("form.name")}
                 </h2>
                 <IconButton ariaLabel={toggleLabel} title={toggleLabel} aria-expanded={profileOpen}
@@ -69,7 +73,7 @@ export default function RoleEditor(props: RoleEditorProps) {
                   {profileOpen ? <ChevronUp className="size-4" /> : <Pencil className="size-4" />}
                 </IconButton>
               </div>
-              <p className="mt-1 line-clamp-2 break-words text-sm text-text-secondary" title={props.draftSummary}>
+              <p className="mt-1 line-clamp-2 [overflow-wrap:anywhere] text-sm text-text-secondary" title={props.draftSummary}>
                 {props.draftSummary}
               </p>
             </div>
@@ -94,6 +98,26 @@ export default function RoleEditor(props: RoleEditorProps) {
                 onChange={props.onTagsChange} maxTags={3} placeholder={t("form.tagsPlaceholder")} />
             </div>
           )}
+          <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary [overflow-wrap:anywhere]">
+              {props.versionStatus}
+            </div>
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 [&>button]:gap-1.5 [&>button]:px-2">
+              <Button variant="ghost" size="sm" onClick={props.onHistory}>
+                <History className="size-4" />{t("versions.history")}
+              </Button>
+              {props.onExport && (
+                <Button variant="ghost" size="sm" onClick={props.onExport}>
+                  <Download className="size-4" />{t("versions.export")}
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" disabled={isEdited}
+                title={isEdited ? t("versions.saveBefore") : undefined} onClick={props.onManage}>
+                <Settings2 className="size-4" />{t("versions.manage")}
+              </Button>
+            </div>
+          </div>
+          {props.toolbar}
           {props.isCoreContentEmpty && (
             <p className="mb-2 text-xs leading-5 text-warning-text">{t("form.coreContentEmpty")}</p>
           )}
@@ -102,20 +126,23 @@ export default function RoleEditor(props: RoleEditorProps) {
             onOpenLlmProfileDrawer={props.onOpenLlmProfileDrawer} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1 border-t border-border px-3 py-2">
-        <IconButton size="sm" ariaLabel={t("preferences.title")} title={t("preferences.title")}
-          onClick={props.onOpenPreferences}>
-          <MessagesSquare className="size-4" />
-        </IconButton>
-        <Button variant="ghost" size="sm" className="gap-1.5" onClick={props.onPreviewOpen}>
-          <Bot className="size-4" />{t("actions.preview")}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={isEdited}
-          title={isEdited ? t("versions.saveBefore") : undefined} onClick={props.onManage}>{t("versions.manage")}</Button>
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={props.onReset}
-          disabled={!isEdited}>{globalT("common.actions.reset")}</Button>
-        <Button variant="secondary" size="sm" onClick={props.onSaveDraft} disabled={!isEdited}>{t("versions.draft")}</Button>
-        <Button size="sm" onClick={props.onSave} disabled={!isEdited && !hasDraft}>{t("versions.publish")}</Button>
+      <div className="shrink-0 border-t border-border">
+        <div className={`${editorWidth} flex flex-wrap items-center gap-y-1 py-2`}>
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <Button variant="ghost" size="sm" onClick={props.onOpenPreferences}>
+              <MessagesSquare className="size-4" />{t("preferences.title")}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={props.onPreviewOpen}>
+              <Bot className="size-4" />{t("actions.preview")}
+            </Button>
+          </div>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+            <Button variant="ghost" size="sm" onClick={props.onReset}
+              disabled={!isEdited}>{globalT("common.actions.reset")}</Button>
+            <Button variant="secondary" size="sm" onClick={props.onSaveDraft} disabled={!isEdited}>{t("versions.draft")}</Button>
+            <Button variant="primary" size="sm" onClick={props.onSave} disabled={!isEdited && !hasDraft}>{t("versions.publish")}</Button>
+          </div>
+        </div>
       </div>
     </fieldset>
   );

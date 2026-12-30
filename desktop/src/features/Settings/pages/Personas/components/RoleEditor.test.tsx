@@ -37,6 +37,8 @@ function renderEditor(overrides: Partial<ComponentProps<typeof RoleEditor>> = {}
     busy: false,
     hasDraft: false,
     toolbar: null,
+    versionStatus: null,
+    onHistory: vi.fn(),
     onOpenPreferences: vi.fn(),
     draftAvatarId: "avatar-1",
     draftName: "Reviewer",
@@ -129,10 +131,22 @@ describe("RoleEditor", () => {
     expect(props.onSaveDraft).not.toHaveBeenCalled();
   });
 
+  it("keeps history available while editing and only offers export for published content", async () => {
+    const user = userEvent.setup();
+    const props = renderEditor({ versionStatus: "v3", onExport: vi.fn() });
+    expect(screen.getByText("v3")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "versions.history" }));
+    await user.click(screen.getByRole("button", { name: "versions.export" }));
+    expect(props.onHistory).toHaveBeenCalledOnce();
+    expect(props.onExport).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "versions.manage" })).toBeDisabled();
+  });
+
   it("can publish a stored draft and manage it without retyping a change", async () => {
     const props = renderEditor({ hasDraft: true, isEdited: false });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "versions.publish" }));
+    expect(screen.queryByRole("button", { name: "versions.export" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "versions.manage" }));
     expect(props.onSave).toHaveBeenCalled();
     expect(props.onManage).toHaveBeenCalled();

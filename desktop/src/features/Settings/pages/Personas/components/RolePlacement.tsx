@@ -62,19 +62,26 @@ export default function RolePlacement({ role, history }: { role: RoleSummary; hi
     }
   }
 
+  const newChats = `${t("versions.newChats")} · ${describe(defaults, error)}`;
+  const thisChat = `${t("versions.thisChat")} · ${threadId ? describe(here.current, here.error) : t("versions.noSelection")}`;
+
   return (
     <>
-      <div role="status" className="flex w-full flex-wrap gap-x-4 gap-y-1 break-words text-xs leading-5 text-text-secondary [overflow-wrap:anywhere]">
-        <span>{t("versions.newChats")} · {describe(defaults, error)}</span>
-        <span>{t("versions.thisChat")} · {threadId ? describe(here.current, here.error) : t("versions.noSelection")}</span>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-border py-2 text-xs text-text-secondary">
+        <span role="status" title={newChats} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
+          {newChats}
+        </span>
+        <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={makeDefault}>
+          {t(isDefault ? "versions.default" : "versions.useDefault")}
+        </Button>
+        <span role="status" title={thisChat} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
+          {thisChat}
+        </span>
+        <Button variant="ghost" size="sm" disabled={!threadId || !here.current || applied || here.reading || here.busy || here.error}
+          title={!threadId ? t("versions.none") : undefined} onClick={() => void here.choose(choice)}>
+          {t(applied ? "versions.applied" : "versions.useHere")}
+        </Button>
       </div>
-      <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={makeDefault}>
-        {t(isDefault ? "versions.default" : "versions.useDefault")}
-      </Button>
-      <Button variant="ghost" size="sm" disabled={!threadId || !here.current || applied || here.reading || here.busy || here.error}
-        title={!threadId ? t("versions.none") : undefined} onClick={() => void here.choose(choice)}>
-        {t(applied ? "versions.applied" : "versions.useHere")}
-      </Button>
       {(error || here.error) && <Button size="sm" variant="ghost" onClick={() => {
         if (error) refresh(value => value + 1);
         if (here.error) here.retry();
