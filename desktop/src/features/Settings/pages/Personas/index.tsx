@@ -120,14 +120,19 @@ function PersonaManager() {
                   )}
                   <div className="flex flex-wrap items-center gap-1">
                     {active && !enabled && <Badge variant="muted">{t("versions.disabled")}</Badge>}
-                    {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "status.draft")}</Badge>}
+                    {modified && <Badge variant="muted">{t(isEdited ? "versions.unsaved" : "versions.savedDraft")}</Badge>}
                     <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => showVersions(true)}>
                       <History className="size-4" />{t("versions.history")}
-                      {active && <span className="text-text-secondary">{versionName(history, active)}</span>}
+                      {active && <span className="text-text-secondary">{t("versions.live", { version: versionName(history, active) })}</span>}
                     </Button>
                     {active && <Button variant="ghost" size="sm" onClick={() => openTransfer("export")}>{t("versions.export")}</Button>}
-                    {active && enabled && <RolePlacement role={selectedRole} />}
-                    {active && modified && <span className="w-full text-xs text-text-secondary">{t("versions.publishedOnly")}</span>}
+                    {active && modified && (
+                      <span className="w-full break-words text-xs text-text-secondary [overflow-wrap:anywhere]">
+                        {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
+                        {" · "}{t("versions.publishedOnly")}
+                      </span>
+                    )}
+                    {active && enabled && <RolePlacement role={selectedRole} history={history} />}
                   </div>
                 </>
               }

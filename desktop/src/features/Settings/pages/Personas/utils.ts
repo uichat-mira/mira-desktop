@@ -172,10 +172,21 @@ export function isCoreContentEmpty(draft: RoleFormDraft): boolean {
   );
 }
 
+// The server returns a fresh history snapshot after each mutation. Index it
+// once for both version pickers and the pinned selections in the editor.
+const labels = new WeakMap<RoleHistory, Map<string, string>>();
+
 export function versionName(history: RoleHistory, id: string) {
-  const versions = history.versions.filter(v => v.status === "active");
-  const index = versions.findIndex(v => v.revisionId === id);
-  if (index === -1) return "";
-  const source = versions[index].source;
-  return "v" + (versions.length - index) + (source ? " · " + source.version : "");
+  let names = labels.get(history);
+  if (!names) {
+    names = new Map();
+    for (let i = history.versions.length - 1; i >= 0; i--) {
+      const version = history.versions[i];
+      if (version.status !== "active") continue;
+      const source = version.source;
+      names.set(version.revisionId, "v" + (names.size + 1) + (source ? " · " + source.version : ""));
+    }
+    labels.set(history, names);
+  }
+  return names.get(id) ?? "";
 }

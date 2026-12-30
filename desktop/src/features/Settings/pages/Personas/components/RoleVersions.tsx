@@ -1,11 +1,40 @@
 import { versionName } from "../utils";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getRoleVersion, type RoleContent, type RoleHistory } from "@/shared/api/roles";
 import Drawer from "@/shared/ui/Drawer";
 import { Modal } from "@/shared/ui/Modal";
 import { Button } from "@/shared/ui/Button";
 import { ROLE_FIELDS } from "../constants";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
+
+function VersionText({ text }: { text: string | null }) {
+  const t = useRoleTranslation();
+  const body = useRef<HTMLParagraphElement>(null);
+  const [expanded, expand] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const node = body.current;
+    if (!node || expanded) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <>
+      <p ref={body} className={expanded ? "whitespace-pre-wrap" : "max-h-36 overflow-hidden whitespace-pre-wrap"}>
+        {text || "—"}
+      </p>
+      {(clipped || expanded) && (
+        <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {t(expanded ? "versions.collapse" : "versions.expand")}
+        </Button>
+      )}
+    </>
+  );
+}
 
 type Props = {
   history: RoleHistory;
@@ -45,6 +74,11 @@ export default function RoleVersions({ history, draft, isEdited, busy,
     [t("versions.avatar"), draft.avatarId, other.avatarId],
     ...ROLE_FIELDS.map(field => [t("form." + field), draft.prompt[field], other.prompt[field]]),
   ].filter(([, left, right]) => left !== right) : [];
+
+  const current = history.currentRevisionId;
+  const leftLabel = isEdited ? t("versions.unsaved") : history.draft ? t("versions.savedDraft")
+    : current ? t("versions.live", { version: versionName(history, current) }) : t("status.draft");
+  const rightLabel = versionName(history, id) || t("status.draft");
 
   function restore() {
     if (!other) return;
@@ -87,15 +121,25 @@ export default function RoleVersions({ history, draft, isEdited, busy,
                 {new Date(selected.createdAt).toLocaleString()}
                 {selected.source && " · " + selected.source.packageId + " · " + selected.source.version}
               </p>
-              <div className="grid grid-cols-2 gap-4 text-sm font-semibold text-text-primary">
-                <span>{t("versions.before")}</span><span>{t("versions.after")}</span>
-              </div>
+              {selected.status === "active" && id !== current && (
+                <p className="text-xs leading-5 text-text-secondary">{t("versions.restoreScope")}</p>
+              )}
+              {fields.length > 0 && (
+                <p className="text-sm font-medium">{t("versions.changed", { number: fields.length })}</p>
+              )}
               {fields.length === 0 && <p className="text-sm text-text-secondary">{t("versions.same")}</p>}
               {fields.map(([label, left, right]) => (
-                <section key={label} className="space-y-2 border-t border-border pt-3">
+                <section key={id + label} className="space-y-2 border-t border-border pt-3">
                   <h3 className="text-xs font-medium text-text-secondary">{label}</h3>
-                  <div className="grid grid-cols-2 gap-4 whitespace-pre-wrap text-sm leading-6 text-text-primary [overflow-wrap:anywhere]">
-                    <p>{left || "—"}</p><p>{right || "—"}</p>
+                  <div className="grid gap-3 text-sm leading-6 text-text-primary [overflow-wrap:anywhere] grid-cols-[repeat(auto-fit,minmax(min(100%,210px),1fr))]">
+                    <div className="min-w-0">
+                      <span className="text-xs text-text-secondary">{t("versions.before")} · {leftLabel}</span>
+                      <VersionText text={left} />
+                    </div>
+                    <div className="min-w-0 border-l-2 border-primary/40 pl-3">
+                      <span className="text-xs text-text-secondary">{t("versions.after")} · {rightLabel}</span>
+                      <VersionText text={right} />
+                    </div>
                   </div>
                 </section>
               ))}

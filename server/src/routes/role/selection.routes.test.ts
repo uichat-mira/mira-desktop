@@ -185,3 +185,44 @@ it("retains one sanitized avatar per owner until the last referring message is r
   threadService.deleteMessage("m2", fixture.owner);
   await send("GET", url, undefined, 404);
 });
+
+it("keeps running and approval inputs pinned through publish, application and rollback", async () => {
+  const { owner } = fixture;
+  const role = create("Original");
+  const path = selection("thread");
+  await send("PATCH", path, patch(role.id, 0, role.revisionId));
+  const db = getSqlite();
+  const insert = db.prepare(`
+    INSERT INTO agent_runs(user_id, thread_id, goal_json, status, trace_id, runtime_input_json)
+    VALUES (?, 'thread', '{}', ?, ?, ?)
+  `);
+  for (const status of ["running", "waiting_approval"]) {
+    insert.run(owner, status, "pinned-" + status, JSON.stringify({
+      roleBinding: { roleId: role.id, revisionId: role.revisionId },
+    }));
+  }
+  const readRuns = () => db.prepare(`
+    SELECT status, trace_id, runtime_input_json FROM agent_runs WHERE user_id = ? AND thread_id = 'thread'
+    ORDER BY trace_id
+  `).all(owner);
+  const before = readRuns();
+  expect(before).toHaveLength(2);
+  const url = "/roles/" + role.id;
+  const edited = await send("PATCH", url + "/draft", {
+    expectedGeneration: role.generation,
+    content: { name: "Next", summary: "", tags: [], avatarId: null, prompt: role.prompt },
+  });
+  const published = await send("POST", url + "/publish", { expectedGeneration: edited.generation });
+  expect((await send("GET", path)).revisionId).toBe(role.revisionId);
+  const next = patch(role.id, 1, published.revisionId);
+  await send("PATCH", path, next);
+  await send("PATCH", defaults, patch(role.id, 0, published.revisionId));
+  expect(readRuns()).toEqual(before);
+  await send("POST", url + "/rollback", {
+    expectedGeneration: published.generation, revisionId: role.revisionId,
+  });
+  for (const target of [path, defaults]) {
+    expect((await send("GET", target)).revisionId).toBe(published.revisionId);
+  }
+  expect(readRuns()).toEqual(before);
+});

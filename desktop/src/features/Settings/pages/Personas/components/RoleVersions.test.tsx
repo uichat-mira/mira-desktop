@@ -70,3 +70,17 @@ test("initial drafts are not a rollback target and external actions cannot drop 
   await screen.findByText("These settings match.");
   expect(screen.queryByRole("button", { name: "Restore this version" })).toBeNull();
 });
+
+test("labels a saved draft separately from published versions and explains restore scope", async () => {
+  const long = "note ".repeat(3000);
+  const draft = { ...content, prompt: { ...content.prompt, persona: long } };
+  render(<ModalProvider><RoleVersions history={{ ...history, draft }} draft={draft} busy={false}
+    isEdited={false} onClose={vi.fn()} onPreview={vi.fn()} onClone={vi.fn()} onRestore={vi.fn()} /></ModalProvider>);
+  await screen.findByText("Current settings · Saved draft");
+  expect(screen.getByText("Selected version · v2")).toBeInTheDocument();
+  expect(screen.getByText(long.trim()).textContent).toBe(long);
+  fireEvent.click(screen.getByRole("button", { name: "v1" }));
+  await screen.findByText("Selected version · v1");
+  expect(screen.getByText(/Restoring switches the published version only/)).toBeInTheDocument();
+  expect(screen.getByText(long.trim()).textContent).toBe(long);
+});

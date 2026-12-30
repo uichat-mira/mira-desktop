@@ -3,13 +3,14 @@ import { useChatPersona, samePersona } from "@/features/chat/components/useChatP
 import { useChatRuntimeSelector } from "@/features/chat/core/runtime";
 import { getThreadRunStatus } from "@/shared/uchat/core";
 import { getPersonaSelection, updatePersonaSelection, type PersonaSelection } from "@/shared/api/personaSelection";
-import type { RoleSummary } from "@/shared/api/roles";
+import { versionName } from "../utils";
+import type { RoleHistory, RoleSummary } from "@/shared/api/roles";
 import { Button } from "@/shared/ui/Button";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
 // Settings shares the live chat runtime. Applying a version must not reload
 // the transcript or interrupt a pending tool/approval.
-export default function RolePlacement({ role }: { role: RoleSummary }) {
+export default function RolePlacement({ role, history }: { role: RoleSummary; history: RoleHistory }) {
   const t = useRoleTranslation();
   const threadId = useChatRuntimeSelector(state => {
     const thread = state.threads.find(item => item.id === state.activeThreadId);
@@ -41,6 +42,14 @@ export default function RolePlacement({ role }: { role: RoleSummary }) {
   const isDefault = defaults && samePersona(defaults, choice);
   const applied = here.current && samePersona(here.current, choice);
 
+  function describe(value: PersonaSelection | undefined, failed: boolean) {
+    if (failed) return "—";
+    if (!value) return t("versions.loading");
+    if (!value.roleId) return "Mira";
+    const version = value.roleId === role.id && value.revisionId && versionName(history, value.revisionId);
+    return [value.name, version].filter(Boolean).join(" · ");
+  }
+
   async function makeDefault() {
     if (!defaults || saving) return;
     setSaving(true);
@@ -55,6 +64,10 @@ export default function RolePlacement({ role }: { role: RoleSummary }) {
 
   return (
     <>
+      <div role="status" className="flex w-full flex-wrap gap-x-4 gap-y-1 break-words text-xs leading-5 text-text-secondary [overflow-wrap:anywhere]">
+        <span>{t("versions.newChats")} · {describe(defaults, error)}</span>
+        <span>{t("versions.thisChat")} · {threadId ? describe(here.current, here.error) : t("versions.noSelection")}</span>
+      </div>
       <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={makeDefault}>
         {t(isDefault ? "versions.default" : "versions.useDefault")}
       </Button>

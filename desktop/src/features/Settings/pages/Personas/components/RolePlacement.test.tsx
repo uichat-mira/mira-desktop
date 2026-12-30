@@ -34,6 +34,11 @@ const role: RoleSummary = {
   status: "active", llmProfile: {}, createdAt: "", updatedAt: "",
 };
 
+const history = {
+  personaId: role.id, generation: 10, currentRevisionId: role.revisionId, draft: null,
+  versions: ["published", "earlier"].map(revisionId => ({ revisionId, status: "active" as const, source: null, createdAt: "" })),
+};
+
 beforeAll(() => i18n.changeLanguage("en-US").then(() => {}));
 afterAll(() => i18n.changeLanguage("zh-CN").then(() => {}));
 afterEach(cleanup);
@@ -47,7 +52,7 @@ beforeEach(() => {
 });
 
 test("pins the published version independently in defaults and the current chat during approval", async () => {
-  render(<RolePlacement role={role} />);
+  render(<RolePlacement role={role} history={history} />);
   expect(screen.getByText(/Current work keeps/)).toBeInTheDocument();
   const setDefault = screen.getByRole("button", { name: "Set as default" });
   await waitFor(() => expect(setDefault).toBeEnabled());
@@ -67,9 +72,26 @@ test("pins the published version independently in defaults and the current chat 
 
 test("never reads or changes persona selection for temporary conversations", async () => {
   runtime.thread.metadata.temporary = true;
-  render(<RolePlacement role={role} />);
+  render(<RolePlacement role={role} history={history} />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Set as default" })).toBeEnabled());
   expect(screen.getByRole("button", { name: "Use in current chat" })).toBeDisabled();
   expect(vi.mocked(get).mock.calls).toEqual([["/roles/default-persona"]]);
   expect(patch).not.toHaveBeenCalled();
+});
+
+test("shows independently pinned revisions after restoring the published pointer", async () => {
+  vi.mocked(get).mockImplementation(async path => ({
+    roleId: role.id, name: role.name, avatarId: null, generation: 4,
+    revisionId: path === "/roles/default-persona" ? "earlier" : "published",
+  }));
+  const { rerender } = render(<RolePlacement role={role} history={history} />);
+  await screen.findByText("New chats · Example · v1");
+  await screen.findByText("Current chat · Example · v2");
+  rerender(<RolePlacement role={{ ...role, revisionId: "earlier" }}
+    history={{ ...history, currentRevisionId: "earlier" }} />);
+  expect(screen.getByRole("button", { name: "Default for new chats" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Use in current chat" })).toBeEnabled();
+  expect(screen.getByText("Current chat · Example · v2")).toBeInTheDocument();
+  expect(patch).not.toHaveBeenCalled();
+  expect(runtime.upsertThread).not.toHaveBeenCalled();
 });
