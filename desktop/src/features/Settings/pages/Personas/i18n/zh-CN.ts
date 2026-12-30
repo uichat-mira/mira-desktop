@@ -1,14 +1,25 @@
+import { libraryZh } from "./library";
+import { editorStudioZh } from "./editorStudio";
 import { previewZh } from "./preview";
 import { transferZh } from "./transfer";
 import { versionsZh } from "./versions";
 
 const roleTranslations = {
+  library: libraryZh,
+  editorStudio: editorStudioZh,
+  studio: {
+    edit: "编辑",
+    toggleLibrary: "切换人格库",
+    togglePreview: "切换试聊区",
+    start: "开始试聊",
+    hint: "当前设定会用于试聊。修改设定后需重新开始。",
+  },
   preview: previewZh,
   transfer: transferZh,
   versions: versionsZh,
   page: {
-    miniTitle: "Personas",
-    title: "人格",
+    miniTitle: "Persona Studio",
+    title: "人格工作室",
     description: "所有人格共享记忆，相处偏好各自独立。",
   },
   budget: {

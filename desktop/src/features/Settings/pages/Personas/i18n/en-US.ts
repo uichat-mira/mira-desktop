@@ -1,14 +1,25 @@
+import { libraryEn } from "./library";
+import { editorStudioEn } from "./editorStudio";
 import { previewEn } from "./preview";
 import { transferEn } from "./transfer";
 import { versionsEn } from "./versions";
 
 const roleTranslations = {
+  library: libraryEn,
+  editorStudio: editorStudioEn,
+  studio: {
+    edit: "Edit",
+    toggleLibrary: "Toggle library",
+    togglePreview: "Toggle preview",
+    start: "Start preview",
+    hint: "Preview the current setup. Editing the prompt ends this session.",
+  },
   preview: previewEn,
   transfer: transferEn,
   versions: versionsEn,
   page: {
     miniTitle: "Personas",
-    title: "Personas",
+    title: "Persona Studio",
     description: "Personas share memories and have individual interaction preferences.",
   },
   budget: {

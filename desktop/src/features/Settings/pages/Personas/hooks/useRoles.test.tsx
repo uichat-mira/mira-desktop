@@ -302,3 +302,30 @@ test("keeps a draft when publishing fails and reloads the saved generation", asy
   assert.equal(result.current.failure, "save");
   assert.equal(publish.mock.calls.length, 1);
 });
+
+test("inline and expanded edits keep verbatim text, end preview and guard the draft on selection", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  const text = "  第一行\n\n    indented line  \n";
+  act(() => result.current.setPreviewOpen(true));
+  act(() => result.current.setDraftField("persona", text));
+  assert.equal(result.current.previewOpen, false);
+  act(() => result.current.openFieldDrawer("persona"));
+  assert.equal(result.current.fieldEditorValue, text);
+  act(() => result.current.handleSaveField());
+  act(() => result.current.setDraftField("exampleDialogues", text));
+  const prompt = { ...baseRole.prompt, persona: text, exampleDialogues: text };
+  assert.deepEqual(result.current.draft?.prompt, prompt);
+  act(() => result.current.setSelectedRoleId("another"));
+  assert.equal(vi.mocked(Modal.confirm).mock.calls.length, 1);
+  assert.equal(result.current.selectedRoleId, baseRole.id);
+  assert.equal(saveDraft.mock.calls.length, 0);
+  saveDraft.mockResolvedValue({ ...baseRole, generation: 5 });
+  loadActivation.mockResolvedValue({ enabled: true, generation: 5 });
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, generation: 5, currentRevisionId: "rev1",
+    draft: { ...baseRole, prompt }, versions: [] });
+  act(() => result.current.saveDraft());
+  await waitFor(() => assert.equal(result.current.history?.generation, 5));
+  assert.deepEqual(saveDraft.mock.calls[0][2].prompt, prompt);
+  assert.equal(publish.mock.calls.length, 0);
+});

@@ -416,3 +416,25 @@ it("reports actual budget decisions in English independently of the full local e
   expect(screen.getByText("Draft world")).toBeVisible();
   expect(sendPreview).toHaveBeenCalledTimes(1);
 });
+
+it("leaves the studio preview idle until opened and discards private state when closed", async () => {
+  const onStart = vi.fn();
+  const panel = (open: boolean) => <RolePreviewDrawer {...props} open={open} onStart={onStart} />;
+  const view = render(panel(false));
+  expect(getPreviewModel).not.toHaveBeenCalled();
+  click("开始试聊");
+  expect(onStart).toHaveBeenCalledOnce();
+  view.rerender(panel(true));
+  await screen.findByText(/sample-main/);
+  type("临时问题");
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("关闭试聊");
+  expect(props.onClose).toHaveBeenCalledOnce();
+  view.rerender(panel(false));
+  view.rerender(panel(true));
+  await screen.findByText(/sample-main/);
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  expect(sendPreview).not.toHaveBeenCalled();
+  expect(openPreviewSession).not.toHaveBeenCalled();
+});

@@ -100,7 +100,9 @@ export function useRoles() {
   }
 
   function edit(fields: Partial<RoleContent>) {
-    if (draft && !busy) setEdits({ ...draft, ...fields });
+    if (!draft || busy) return;
+    if (fields.prompt || fields.name !== undefined) setPreviewOpen(false);
+    setEdits({ ...draft, ...fields });
   }
 
   function replace(savedRole: RoleSummary) {
@@ -198,6 +200,9 @@ export function useRoles() {
     closePreferences: () => setPreferencesId(undefined),
     draftName: draft?.name ?? "",
     draftLlmProfile, isEdited, formErrors,
+    setDraftField: (field: RoleField, value: string) => {
+      if (draft) edit({ prompt: { ...draft.prompt, [field]: value } });
+    },
     setDraftName: (name: string) => edit({ name }),
     setDraftSummary: (summary: string) => edit({ summary }),
     setDraftTags: (tags: string[]) => edit({ tags }),
@@ -208,6 +213,7 @@ export function useRoles() {
     clone: (revisionId: string) => selectedRole && add(() => cloneRole(selectedRole.id, revisionId)),
     restore,
     resetDraft: () => {
+      setPreviewOpen(false);
       setEdits(undefined);
       setFormErrors({});
     },
@@ -217,7 +223,7 @@ export function useRoles() {
     closeFieldDrawer: () => setActiveField(null),
     resetFieldEditor: () => resetFieldEditor(),
     handleSaveField: () => {
-      if (activeField && draft) edit({ prompt: { ...draft.prompt, [activeField]: fieldEditorValue.trim() } });
+      if (activeField && draft) edit({ prompt: { ...draft.prompt, [activeField]: fieldEditorValue } });
       setActiveField(null);
     },
     isLlmProfileDrawerOpen: profile !== undefined,

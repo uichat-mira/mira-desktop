@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -21,9 +22,6 @@ vi.mock("@/shared/ui/TagInput", () => ({
     <button onClick={() => onChange(["updated"])}>change tags</button>
   ),
 }));
-vi.mock("./RoleSectionTitle", () => ({
-  default: ({ title }: { title: string }) => <h2>{title}</h2>,
-}));
 vi.mock("./RoleLlmProfileCard", () => ({
   default: ({ onClick }: { onClick: () => void }) => (
     <button onClick={onClick}>llm profile</button>
@@ -34,13 +32,12 @@ const draftValues = Object.fromEntries(
   ROLE_FIELDS.map((field) => [field, field === "description" ? "System truth" : ""]),
 ) as Record<(typeof ROLE_FIELDS)[number], string>;
 
-function renderEditor(overrides: Record<string, unknown> = {}) {
+function renderEditor(overrides: Partial<ComponentProps<typeof RoleEditor>> = {}) {
   const props = {
-    selectedRole: {
-      id: "role-1",
-      name: "Reviewer",
-      status: "active",
-    },
+    busy: false,
+    hasDraft: false,
+    toolbar: null,
+    onOpenPreferences: vi.fn(),
     draftAvatarId: "avatar-1",
     draftName: "Reviewer",
     draftSummary: "Reviews evidence",
@@ -56,6 +53,7 @@ function renderEditor(overrides: Record<string, unknown> = {}) {
     onNameChange: vi.fn(),
     onSummaryChange: vi.fn(),
     onTagsChange: vi.fn(),
+    onFieldChange: vi.fn(),
     onOpenFieldDrawer: vi.fn(),
     onOpenLlmProfileDrawer: vi.fn(),
     onPreviewOpen: vi.fn(),
@@ -64,7 +62,7 @@ function renderEditor(overrides: Record<string, unknown> = {}) {
     onManage: vi.fn(), onSaveDraft: vi.fn(),
     ...overrides,
   };
-  render(<RoleEditor {...(props as never)} />);
+  render(<RoleEditor {...props} />);
   return props;
 }
 
@@ -73,18 +71,21 @@ describe("RoleEditor", () => {
     const user = userEvent.setup();
     const props = renderEditor();
 
+    await user.click(screen.getByRole("button", { name: "editorStudio.profile" }));
     fireEvent.change(screen.getByLabelText("form.name"), {
       target: { value: "New reviewer" },
     });
     await user.click(screen.getByRole("button", { name: "versions.publish" }));
     await user.click(screen.getByRole("button", { name: "common.actions.reset" }));
     await user.click(screen.getByRole("button", { name: "actions.preview" }));
+    await user.click(screen.getByRole("button", { name: "preferences.title" }));
     await user.click(screen.getByRole("button", { name: "versions.draft" }));
 
     expect(props.onNameChange).toHaveBeenLastCalledWith("New reviewer");
     expect(props.onSave).toHaveBeenCalled();
     expect(props.onReset).toHaveBeenCalled();
     expect(props.onPreviewOpen).toHaveBeenCalled();
+    expect(props.onOpenPreferences).toHaveBeenCalled();
     expect(props.onSaveDraft).toHaveBeenCalled();
   });
 
@@ -93,7 +94,9 @@ describe("RoleEditor", () => {
     const props = renderEditor();
 
     await user.click(screen.getByRole("button", { name: /form.description/ }));
+    await user.click(screen.getByRole("tab", { name: "llmProfile.title" }));
     await user.click(screen.getByRole("button", { name: "llm profile" }));
+    await user.click(screen.getByRole("button", { name: "editorStudio.profile" }));
     await user.click(screen.getByRole("button", { name: "pick avatar" }));
     await user.click(screen.getByRole("button", { name: "change tags" }));
 
@@ -101,6 +104,29 @@ describe("RoleEditor", () => {
     expect(props.onOpenLlmProfileDrawer).toHaveBeenCalled();
     expect(props.onAvatarChange).toHaveBeenCalledWith({ id: "avatar-2" });
     expect(props.onTagsChange).toHaveBeenCalledWith(["updated"]);
+  });
+
+  it("edits seven verbatim fields without detouring through a drawer or saving", async () => {
+    const user = userEvent.setup();
+    const props = renderEditor();
+    for (const field of ROLE_FIELDS.filter(field => field !== "exampleDialogues")) {
+      const input = screen.getByRole("textbox", { name: "form." + field });
+      const text = "  " + field + "\n" + "文".repeat(15000) + "  ";
+      fireEvent.change(input, { target: { value: text } });
+      expect(props.onFieldChange).toHaveBeenLastCalledWith(field, text);
+    }
+    const section = screen.getByText("form.description").closest("details")!;
+    await user.click(section.querySelector("summary")!);
+    expect(section.open).toBe(false);
+    await user.click(screen.getByRole("tab", { name: "form.exampleDialogues" }));
+    const example = "  User: Hello\n\nMira: 你好  ";
+    fireEvent.change(screen.getByRole("textbox", { name: "form.exampleDialogues" }), {
+      target: { value: example },
+    });
+    expect(props.onFieldChange).toHaveBeenLastCalledWith("exampleDialogues", example);
+    expect(props.onOpenFieldDrawer).not.toHaveBeenCalled();
+    expect(props.onSave).not.toHaveBeenCalled();
+    expect(props.onSaveDraft).not.toHaveBeenCalled();
   });
 
   it("can publish a stored draft and manage it without retyping a change", async () => {

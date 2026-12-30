@@ -1,16 +1,15 @@
-import type { ReactNode } from "react";
-import { Bot, ClipboardList, ChevronRight, MessagesSquare, UserRoundPen } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Bot, MessagesSquare, Pencil, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import AvatarPicker, { type AvatarPickerOption } from "@/shared/ui/AvatarPicker";
-import { Button } from "@/shared/ui/Button";
+import { Button, IconButton } from "@/shared/ui/Button";
 import { TextInput } from "@/shared/ui/Input";
 import TagInput from "@/shared/ui/TagInput";
 import type { RoleField, RoleLlmProfile } from "../types";
-import { FIELD_META, ROLE_FIELDS } from "../constants";
-import { summarizeField } from "../utils";
-import RoleSectionTitle from "./RoleSectionTitle";
+import RoleAvatar from "./RoleAvatar";
+import RoleDocument from "./RoleDocument";
+import StudioLandscape from "./StudioLandscape";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
-import RoleLlmProfileCard from "./RoleLlmProfileCard";
 
 interface RoleEditorProps {
   draftAvatarId: string | null;
@@ -31,6 +30,7 @@ interface RoleEditorProps {
   onNameChange: (value: string) => void;
   onSummaryChange: (value: string) => void;
   onTagsChange: (tags: string[]) => void;
+  onFieldChange: (field: RoleField, value: string) => void;
   onOpenFieldDrawer: (field: RoleField) => void;
   onOpenLlmProfileDrawer: () => void;
   onOpenPreferences: () => void;
@@ -45,65 +45,71 @@ export default function RoleEditor(props: RoleEditorProps) {
   const t = useRoleTranslation();
   const { t: globalT } = useTranslation();
   const { busy, isEdited, hasDraft, draftValues } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
+  const avatar = props.avatarOptions.find(option => option.id === props.draftAvatarId);
+  const profileOpen = editingProfile || !!(props.formErrors.name || props.formErrors.summary);
+  const toggleLabel = t(profileOpen ? "editorStudio.closeProfile" : "editorStudio.profile");
   return (
-    <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <RoleSectionTitle icon={UserRoundPen} title={t("editor.title")} />
-        <div className="flex flex-wrap items-center gap-1">
-          <Button variant="ghost" size="sm" className="gap-1.5" onClick={props.onOpenPreferences}>
-            <MessagesSquare className="size-4" />{t("preferences.title")}
-          </Button>
-          <Button variant="secondary" size="sm" className="gap-1.5" onClick={props.onPreviewOpen}>
-            <Bot className="size-4" />{t("actions.preview")}
-          </Button>
-        </div>
-      </div>
-      <div className="@container stable-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-5 pt-3">
-        {props.toolbar}
-        <div className="grid min-w-0 items-start gap-3 @xl:grid-cols-2">
-          <AvatarPicker
-            label={globalT("ui.avatarPicker.title")}
-            value={props.draftAvatarId}
-            options={props.avatarOptions}
-            onChange={props.onAvatarChange}
-            onClear={props.onAvatarClear}
-            allowClear
-          />
-          <TextInput label={t("form.name")} value={props.draftName}
-            onChange={props.onNameChange} error={props.formErrors.name} />
-        </div>
-        <TextInput label={t("form.summary")} value={props.draftSummary}
-          onChange={props.onSummaryChange} error={props.formErrors.summary} />
-        <TagInput label={t("form.tags")} labelHelp={t("form.tagsHelp")} value={props.draftTags}
-          onChange={props.onTagsChange} maxTags={3} placeholder={t("form.tagsPlaceholder")} />
-        {props.isCoreContentEmpty && (
-          <p className="text-xs leading-5 text-warning-text">{t("form.coreContentEmpty")}</p>
-        )}
-        <section className="space-y-3">
-          <RoleSectionTitle icon={ClipboardList} title={t("fields.title")} />
-          <div className="grid gap-x-6 @2xl:grid-cols-2">
-            {ROLE_FIELDS.map(field => {
-              const Icon = FIELD_META[field].icon;
-              return (
-                <button key={field} type="button" onClick={() => props.onOpenFieldDrawer(field)}
-                  className="flex min-w-0 items-center gap-3 border-b border-border px-1 py-3 text-left transition-colors hover:bg-surface-secondary">
-                  <Icon className="size-4 shrink-0 text-icon-secondary" />
-                  <span className="min-w-0 flex-1 space-y-1">
-                    <span className="block truncate text-sm font-medium text-text-primary">{t("form." + field)}</span>
-                    <span className="block truncate text-xs text-text-secondary">{summarizeField(draftValues[field], t("fields.empty"))}</span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-icon-secondary" />
-                </button>
-              );
-            })}
+    <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="stable-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[820px] px-[clamp(1rem,4%,2rem)] pb-5 pt-3">
+          {props.toolbar}
+          <div className="relative isolate flex min-w-0 items-center gap-4 py-5">
+            <StudioLandscape />
+            <RoleAvatar name={props.draftName} src={avatar?.src}
+              sizeClassName="size-16 shrink-0 ring-2 ring-surface-primary" />
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="min-w-0 break-words font-serif text-2xl font-semibold text-text-primary">
+                  {props.draftName || t("form.name")}
+                </h2>
+                <IconButton ariaLabel={toggleLabel} title={toggleLabel} aria-expanded={profileOpen}
+                  size="sm" disabled={!!(props.formErrors.name || props.formErrors.summary)}
+                  onClick={() => setEditingProfile(!editingProfile)}>
+                  {profileOpen ? <ChevronUp className="size-4" /> : <Pencil className="size-4" />}
+                </IconButton>
+              </div>
+              <p className="mt-1 line-clamp-2 break-words text-sm text-text-secondary" title={props.draftSummary}>
+                {props.draftSummary}
+              </p>
+            </div>
           </div>
-        </section>
-        <section className="grid gap-2">
-          <span className="text-xs text-text-secondary">{t("versions.local")}</span>
-          <RoleLlmProfileCard profile={props.draftLlmProfile} onClick={props.onOpenLlmProfileDrawer} />
-        </section>
+          {profileOpen && (
+            <div className="mb-5 grid min-w-0 gap-3">
+              <div className="grid min-w-0 items-start gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
+                <AvatarPicker
+                  label={globalT("ui.avatarPicker.title")}
+                  value={props.draftAvatarId}
+                  options={props.avatarOptions}
+                  onChange={props.onAvatarChange}
+                  onClear={props.onAvatarClear}
+                  allowClear
+                />
+                <TextInput label={t("form.name")} value={props.draftName}
+                  onChange={props.onNameChange} error={props.formErrors.name} />
+              </div>
+              <TextInput label={t("form.summary")} value={props.draftSummary}
+                onChange={props.onSummaryChange} error={props.formErrors.summary} />
+              <TagInput label={t("form.tags")} labelHelp={t("form.tagsHelp")} value={props.draftTags}
+                onChange={props.onTagsChange} maxTags={3} placeholder={t("form.tagsPlaceholder")} />
+            </div>
+          )}
+          {props.isCoreContentEmpty && (
+            <p className="mb-2 text-xs leading-5 text-warning-text">{t("form.coreContentEmpty")}</p>
+          )}
+          <RoleDocument draftValues={draftValues} draftLlmProfile={props.draftLlmProfile}
+            onFieldChange={props.onFieldChange} onOpenFieldDrawer={props.onOpenFieldDrawer}
+            onOpenLlmProfileDrawer={props.onOpenLlmProfileDrawer} />
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+      <div className="flex flex-wrap items-center gap-1 border-t border-border px-3 py-2">
+        <IconButton size="sm" ariaLabel={t("preferences.title")} title={t("preferences.title")}
+          onClick={props.onOpenPreferences}>
+          <MessagesSquare className="size-4" />
+        </IconButton>
+        <Button variant="ghost" size="sm" className="gap-1.5" onClick={props.onPreviewOpen}>
+          <Bot className="size-4" />{t("actions.preview")}
+        </Button>
         <Button variant="ghost" size="sm" disabled={isEdited}
           title={isEdited ? t("versions.saveBefore") : undefined} onClick={props.onManage}>{t("versions.manage")}</Button>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={props.onReset}

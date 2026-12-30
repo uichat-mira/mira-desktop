@@ -8,6 +8,7 @@ import Badge from "@/shared/ui/Badge";
 import { PersonaAvatarScope, usePersonaAvatar } from "@/features/chat/components/PersonaAvatar";
 import SettingsPageLayout from "../../components/SettingsPageLayout";
 import PersonaBudgetSettings from "./components/PersonaBudgetSettings";
+import StudioWorkspace from "./components/StudioWorkspace";
 import RoleEditor from "./components/RoleEditor";
 import RoleFieldDrawer from "./components/RoleFieldDrawer";
 import RoleList from "./components/RoleList";
@@ -40,15 +41,18 @@ function PersonaManager() {
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
   const avatarSrcMap = useMemo(() => new Map(avatarOptions.map(option => [option.id, option.src])), [avatarOptions]);
   const image = usePersonaAvatar(draft?.avatarId);
-  const preview = sample?.content ?? draft;
-  const previewRevision = sample?.revisionId ?? (isEdited || history?.draft ? undefined : history?.currentRevisionId ?? undefined);
-  const previewImage = usePersonaAvatar(sample?.content.avatarId);
+  const [previewRequest, requestPreview] = useState(0);
+  const currentSample = manager.previewOpen ? sample : undefined;
+  const preview = currentSample?.content ?? draft;
+  const previewRevision = currentSample?.revisionId ?? (isEdited || history?.draft ? undefined : history?.currentRevisionId ?? undefined);
+  const previewImage = usePersonaAvatar(currentSample?.content.avatarId);
   const active = selectedRole && history?.currentRevisionId;
   const modified = !!history?.draft || isEdited;
 
   function previewDraft(content?: RoleContent, revisionId?: string) {
     setSample(content && revisionId ? { content, revisionId } : undefined);
     showVersions(false);
+    requestPreview(n => n + 1);
     manager.setPreviewOpen(true);
   }
   function openImport() {
@@ -59,11 +63,26 @@ function PersonaManager() {
   return (
     <>
       <SettingsPageLayout miniTitle={t("page.miniTitle")} title={t("page.title")}
-        description={t("page.description")} slot={<PersonaBudgetSettings />} contentClassName="pt-4">
-        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(188px,27%)_minmax(0,1fr)] overflow-hidden rounded-ui-panel border border-border">
-          <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
-            avatarSrcMap={avatarSrcMap} onSelectRoleId={manager.setSelectedRoleId}
-            onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
+        slot={<PersonaBudgetSettings />} contentClassName="pt-4" scrollBody={false}>
+        <StudioWorkspace selectedId={manager.selectedRoleId} previewOpen={manager.previewOpen}
+          previewRequest={previewRequest}
+          library={returnToEditor => (
+            <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
+              avatarSrcMap={avatarSrcMap} onSelectRoleId={id => {
+                if (id === manager.selectedRoleId) returnToEditor();
+                else manager.setSelectedRoleId(id);
+              }}
+              onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
+          )}
+          preview={preview && history && !isLoading && failure !== "load" && (
+            <RolePreviewDrawer key={manager.selectedRoleId} onStart={() => previewDraft()}
+              open={manager.previewOpen} roleName={preview.name}
+              roleAvatarSrc={currentSample ? previewImage : image} roleId={enabled ? selectedRole?.id : undefined}
+              revisionId={previewRevision}
+              revisionLabel={previewRevision ? versionName(history, previewRevision) : t("status.draft")}
+              prompt={preview.prompt} onClose={() => manager.setPreviewOpen(false)} />
+          )}
+        >
           {isLoading || (!history && selectedRole && !failure) ? (
             <p role="status" className="m-auto text-sm text-text-secondary">{t("versions.loading")}</p>
           ) : failure === "load" ? (
@@ -72,7 +91,7 @@ function PersonaManager() {
               <Button size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
             </div>
           ) : selectedRole && draft && history ? (
-            <RoleEditor
+            <RoleEditor key={selectedRole.id} onFieldChange={manager.setDraftField}
               draftAvatarId={draft.avatarId} draftName={draft.name} draftSummary={draft.summary}
               draftTags={draft.tags} draftValues={draft.prompt} draftLlmProfile={manager.draftLlmProfile}
               avatarOptions={draft.avatarId?.startsWith("package:") && image
@@ -118,7 +137,7 @@ function PersonaManager() {
               </div>
             </div>
           )}
-        </div>
+        </StudioWorkspace>
       </SettingsPageLayout>
       {transfer && <RoleTransfer mode={transfer} role={transferTarget ?? null} history={history}
         onClose={() => openTransfer(undefined)}
@@ -132,11 +151,6 @@ function PersonaManager() {
       {manager.editingPreferences && selectedRole && (
         <RolePreferencesDrawer key={selectedRole.id} role={selectedRole} onClose={manager.closePreferences} />
       )}
-      {preview && <RolePreviewDrawer open={manager.previewOpen} roleName={preview.name}
-        roleAvatarSrc={sample ? previewImage : image} roleId={enabled ? selectedRole?.id : undefined}
-        revisionId={previewRevision}
-        revisionLabel={history && previewRevision ? versionName(history, previewRevision) : t("status.draft")}
-        prompt={preview.prompt} onClose={() => manager.setPreviewOpen(false)} />}
       <RoleFieldDrawer activeField={manager.activeField} selectedRoleId={manager.selectedRoleId}
         fieldEditorValue={manager.fieldEditorValue} fieldEditorKey={manager.fieldEditorKey}
         onClose={manager.closeFieldDrawer} onChange={manager.setFieldEditorValue}

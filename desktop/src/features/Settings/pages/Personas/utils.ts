@@ -126,14 +126,6 @@ export function getStatusLabel(t: TFunction, status: RoleStatus) {
   return t("status.draft");
 }
 
-export function summarizeField(value: string, emptyText: string) {
-  const compact = value.replace(/\s+/g, " ").trim();
-  if (!compact) {
-    return emptyText;
-  }
-
-  return compact.length > 96 ? `${compact.slice(0, 96).trim()}...` : compact;
-}
 
 export function estimateTokenCount(value: string) {
   const compact = value.trim();
