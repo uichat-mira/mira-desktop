@@ -13,6 +13,7 @@ import {
   RefreshCcw,
   X,
 } from "lucide-react";
+import { ContextReceiptView } from "./ContextReceiptView";
 import { projectActivity, type ActivitySegment } from "./durableActivityPresentation";
 import {
   ProcessDisclosureScope,
@@ -563,6 +564,10 @@ function UChatMessageRow({
                 onLoadMedia={onRequestScrollToBottom}
               />
             ))}
+
+            {hasDurableParts && durablePresentation.outcome?.contextReceipt && (
+              <ContextReceiptView receipt={durablePresentation.outcome.contextReceipt} />
+            )}
 
             {activeGeneration && (
               <div role="status" data-durable-generation-id={activeGeneration.id}

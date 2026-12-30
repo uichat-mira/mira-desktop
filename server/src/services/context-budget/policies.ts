@@ -1,3 +1,4 @@
+import { planInputRoom } from "@/language-models/input-room.js";
 import { localModelBudget } from "@/language-models/model-budget.js";
 import type {
   ContextBudgetPolicy,
@@ -18,10 +19,11 @@ export const getContextBudgetPolicy = (input: {
   contextWindow?: number;
   params?: Record<string, unknown>;
 }): ContextBudgetPolicy => {
-  const { modelContextTokens, reservedOutputTokens: plainOutput } = localModelBudget({
+  const capacity = {
     contextWindow: input.contextWindow ?? 0,
     maxTokens: resolveReservedOutputTokens(input.params, 0),
-  });
+  };
+  const { modelContextTokens } = localModelBudget(capacity);
 
   if (input.name === "task-chat") {
     return {
@@ -36,14 +38,15 @@ export const getContextBudgetPolicy = (input: {
   }
 
   if (input.name === "plain-chat") {
+    const { inputTokens } = planInputRoom(capacity);
     return {
       name: input.name,
       modelContextTokens,
-      reservedOutputTokens: plainOutput,
-      prefaceMaxTokens: 1200,
-      instructionMaxTokens: 1200,
+      reservedOutputTokens: modelContextTokens - inputTokens,
+      prefaceMaxTokens: inputTokens,
+      instructionMaxTokens: inputTokens,
       payloadMaxTokens: 0,
-      historyMaxTokens: 6000,
+      historyMaxTokens: inputTokens,
     };
   }
 

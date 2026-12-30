@@ -4,12 +4,12 @@ import { resolveMainModel } from "@/language-models/main-model";
 import { agentLanguageModelBindings } from "@/language-models/repository";
 import { prepareDurableImageMessages, projectDurableContext } from "./configured-context";
 import { compileTurnPersona } from "@/services/turn-persona";
-import type { ConfiguredContextInput } from "../configured-context-window";
+import { ContextSpaceError, type ConfiguredContextInput } from "../configured-context-window";
 import type { PersonaSource } from "../persona-expression";
 import { openDurableCandidate, type DurableCandidateOwner } from "./session";
 
-export function resolveDurableMainModel(userId: number, includeChild = true, mainOverrides?: Record<string, unknown>) {
-  const main = resolveMainModel(userId, mainOverrides);
+export function resolveDurableMainModel(userId: number, includeChild = true, mainOverrides?: Record<string, unknown>, guard?: Parameters<typeof resolveMainModel>[2]) {
+  const main = resolveMainModel(userId, mainOverrides, guard);
   return { ...main, childModel: includeChild ? main.model : undefined, childEffort: includeChild ? main.effort : undefined };
 }
 
@@ -22,7 +22,8 @@ export async function preflightConfiguredDurableChat(input: ConfiguredContextInp
     ? compileTurnPersona(input.userId, input.personaSource, { ...input, messages }, binding.sourceModel)
     : undefined;
   const persona = compiled?.snapshot ?? input.persona;
-  projectDurableContext({ ...input, messages, persona }, binding.sourceModel);
+  const { deficit } = projectDurableContext({ ...input, messages, persona }, binding.sourceModel);
+  if (binding.sourceModel.contextWindow && deficit) throw new ContextSpaceError(deficit);
   return {
     messages, persona, personaCoverage: compiled?.coverage,
     durableChildEnabled: true, nativeModelProvider: binding.model.provider,

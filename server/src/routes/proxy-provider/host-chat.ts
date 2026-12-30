@@ -12,10 +12,10 @@ import { privateMemoryScope, type MemoryScope } from "@/memory/memory-access.js"
 import { issueLearningTicket } from "@/memory/learning/admission";
 import { memoryService } from "@/memory/runtime.js";
 import { threadService } from "@/services/thread.service.js";
-import {
-  roleService,
-  type RoleLlmProfileResponse,
-} from "@/services/role.service.js";
+import { resolveThreadRoleLlmParams, applyReplyLimit } from "@/services/context-intent";
+import { readContextPreferences } from "@/db/repositories/context-preferences";
+import { ContextWindowRequiredError } from "@ui-chat-mira/core/context-preferences";
+import { ContextSpaceError } from "@/agent/configured-context-window";
 import { threadRequestContextNode } from "@/services/shared-nodes/thread-request-context.node.js";
 import {
   normalizeProxyChatMessages,
@@ -75,31 +75,6 @@ const collectThreadRequestContext = (
   ).messages;
 };
 
-const resolveThreadRoleLlmParams = (
-  roleId: string | null,
-  userId: number,
-): Record<string, unknown> | undefined => {
-  if (!roleId) return undefined;
-  const role = roleService.getRoleById(roleId, userId);
-  if (!role) {
-    return undefined;
-  }
-
-  const profile = role.llmProfile as RoleLlmProfileResponse;
-  const params = Object.fromEntries(
-    Object.entries({
-      temperature: profile.temperature,
-      topP: profile.topP,
-      topK: profile.topK,
-      maxTokens: profile.maxTokens,
-      frequencyPenalty: profile.frequencyPenalty,
-      presencePenalty: profile.presencePenalty,
-    }).filter(([, value]) => typeof value === "number"),
-  );
-
-  return Object.keys(params).length > 0 ? params : undefined;
-};
-
 /**
  * Build model context from the Host's persisted canonical conversation.
  * Cloud/Mobile must never be the authority for an existing Host transcript.
@@ -132,6 +107,8 @@ async function preflightHostChat(input: ConfiguredContextInput & { userId: numbe
     return await preflightConfiguredDurableChat(input);
   } catch (error) {
     if (isAppError(error) && error.code === "PERSONA_BUDGET_EXCEEDED") throw error;
+    if (error instanceof ContextSpaceError) throw badRequest(error.message);
+    if (error instanceof ContextWindowRequiredError) throw badRequest("模型窗口未知。请填写上下文窗口，或将比例限制改为自动或 token 数。");
     const detail=error instanceof Error&&/^(Main model is not configured|The configured Pi AI protocol requires an API key|Configured Main model does not declare image input support|Durable images require|Invalid (?:or oversized )?Durable image|Durable document attachments)/.test(error.message)?": "+error.message:"";
     throw badRequest("The configured main model or conversation context are not supported by the Durable candidate"+detail);
   }
@@ -240,11 +217,12 @@ export async function submitHostChat({
   let requestContextMessages = collectThreadRequestContext(
     contextThread, userId, root, privateContext, memoryScope, getNormalizedMessageText(latest) || latest.content,
   );
-  const roleParams = resolveThreadRoleLlmParams(roleId, userId);
+  const contextPreferences = readContextPreferences(userId, threadId);
+  const roleParams = applyReplyLimit(contextPreferences, resolveThreadRoleLlmParams(roleId, userId));
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
   const prepared = await preflightHostChat({
-    userId, messages, requestContextMessages, params: roleLlmParams, personaSource,
+    userId, messages, requestContextMessages, params: roleLlmParams, personaSource, contextPreferences,
   });
   // The lazy module load yields. Recheck ownership immediately before
   // the synchronous persistence/admission boundary.
@@ -274,7 +252,7 @@ export async function submitHostChat({
     runtimeInput:{...(!appendRequest && !channelBinding && !isRemoteCaller && localBrowserToken ? {desktopOrigin:true as const} : {}),
       ...(role && { roleBinding: role.binding }),
       ...(prepared.persona && { persona: { ...prepared.persona, ...role?.snapshot } }),
-      memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
+      contextPreferences, memoryScope,messages:prepared.messages,durableChildEnabled:prepared.durableChildEnabled,nativeModelProvider:prepared.nativeModelProvider,requestContextMessages,params:roleLlmParams,
       workspaceRoot,requestedToolGroupIds:body.requestedToolGroupIds, ...(channelAccess && { channelAccess })},
     persistParent:()=>{
       // The append implementation checks tail, duplicate and pending
@@ -312,19 +290,21 @@ export async function submitScheduledChat({
   const parent = messages[0];
   if (!parent) throw badRequest("Scheduled chat requires a user turn");
   const { resolveDurableMainModel } = await import("@/agent/durable-runtime/configured-model");
-  const prepared = await preflightHostChat({ userId, messages, requestContextMessages: [] });
+  const contextPreferences = readContextPreferences(userId);
+  const params = applyReplyLimit(contextPreferences);
+  const prepared = await preflightHostChat({ userId, messages, requestContextMessages: [], contextPreferences, params });
   return startDurableChat({
     userId, title: title.trim(), scheduleSource: source, onAdmitted,
     parentId, assistantMessageId: crypto.randomUUID(), goalText: getNormalizedMessageText(parent),
     effortModels: { main: prepared.effortModels.main },
     runtimeInput: {
-      messages: prepared.messages, requestContextMessages: [], workspaceRoot,
+      messages: prepared.messages, requestContextMessages: [], workspaceRoot, contextPreferences, params,
       nativeModelProvider: prepared.nativeModelProvider, durableChildEnabled: false,
     },
     persistParent: threadId => {
       // Resolve the live account binding under the same write lock. A plan's
       // model ID is a constraint on Main, never permission to switch models.
-      const live = resolveDurableMainModel(userId, false).model;
+      const live = resolveDurableMainModel(userId, false, params).model;
       if (live.provider !== prepared.nativeModelProvider || (model !== undefined && model !== live.modelId))
         throw badRequest("Scheduled chat requires the configured main model");
       threadService.appendMessageAtTail(threadId, userId, null, {

@@ -34,17 +34,18 @@ const jsonResponse = (body: unknown, headers: Record<string, string> = {}) => ({
   body: JSON.stringify(body),
 });
 
-const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:unknown) => {
+const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:unknown, replyText = "healthy token=secret-value") => {
   let toolsCallCount = 0;
   let initializeCount = 0;
   let listCount = 0;
   let currentMode = mode;
   const server = http.createServer(async (request, response) => {
     let body = "";
+    request.setEncoding("utf8");
     for await (const chunk of request) body += chunk;
     const message = body ? (JSON.parse(body) as {method?:string;id?:number|string}) : {method:undefined,id:undefined};
     if(request.method==="DELETE"){response.writeHead(204);response.end();return;}
-    let result: ReturnType<typeof jsonResponse>;
+    let result: { statusCode: number; headers: Record<string, string>; body: string };
 
     if (message.method === "initialize") {
       initializeCount += 1;
@@ -103,7 +104,7 @@ const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:
           jsonrpc: "2.0",
           id: message.id,
           result: {
-            content: imageData?[{type:"image",mimeType:"image/png",data:imageData}]:[{ type: "text", text: "healthy token=secret-value" }],
+            content: imageData?[{type:"image",mimeType:"image/png",data:imageData}]:[{ type: "text", text: replyText }],
             secret: "secret-value",
           },
         });
@@ -125,6 +126,17 @@ const startRemoteMcp = async (mode: RemoteMode, imageData?:string, annotations?:
     setMode: (next: RemoteMode) => { currentMode = next; },
   };
 };
+
+async function approvalThread() {
+  const { initializeAuthDatabase } = await import("@/db/auth.db");
+  const { initializeModelConfigDatabase } = await import("@/db/model-config.db");
+  const { initializeKnowledgeBaseDatabase } = await import("@/db/knowledge-base.db");
+  const { initializeRoleDatabase } = await import("@/db/role.db");
+  const { initializeThreadDatabase } = await import("@/db/thread.db");
+  const { threadService } = await import("@/services/thread.service");
+  initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase(); initializeRoleDatabase(); initializeThreadDatabase();
+  return threadService.createThread({userId:1,title:"External approval scope",toolApprovalThreshold:"high"});
+}
 
 describe("external MCP Agent blackbox", () => {
   beforeEach(() => {
@@ -179,16 +191,46 @@ describe("external MCP Agent blackbox", () => {
     }
   });
 
+  test.each([
+    ["Harness", "X", 25_000, undefined],
+    ["Pi bytes", "字", 19_000, undefined],
+    ["model budget", "Q", 5_000, 100],
+  ] as const)("reports completed, without repeating a tool call or returning partial JSON at the %s limit", async (_case, unit, count, room) => {
+    const { freezeNativeCall, invokeFrozenNativeCall } = await import("@/agent/durable-runtime/invocation");
+    const { createAgentGoal } = await import("@/agent/run-goal");
+    const thread = await approvalThread();
+    const body = JSON.stringify({ items: [unit.repeat(count), "end-of-reply"] });
+    const remote = await startRemoteMcp("success", undefined, { readOnlyHint: false }, body);
+    try {
+      const created = createExternalMcpServer({
+        id: "large-http", displayName: "Large fixture", disclaimerAccepted: true,
+        transport: { kind: "streamable-http", url: remote.url },
+      });
+      await connectExternalMcpServer(created.id);
+      await discoverExternalMcpServer(created.id);
+      updateExternalMcpAccess(created.id, { agentEnabled: true });
+      registerAllExternalMcpCapabilities();
+      const call = freezeNativeCall("mcp:large-http:tool:health_check", {});
+      const result = await invokeFrozenNativeCall({
+        userId: 1, threadId: thread.id, runId: crypto.randomUUID(), goal: createAgentGoal("Synthetic JSON"),
+        messages: [], toolResultRoom: () => room,
+      }, call, true);
+      assert.equal(result.status, "completed");
+      assert.equal(remote.stats().toolsCallCount, 1);
+      assert.ok(result.text.length < 300, "oversized partial payload must not be delivered");
+      const receipt = JSON.parse(result.text);
+      assert.equal(receipt.status, "completed");
+      assert.equal(receipt.truncated, true);
+      assert.match(receipt.notice, /do not repeat/i);
+    } finally {
+      clearExternalMcpServers();
+      await remote.close();
+    }
+  });
+
   test("actual HTTP MCP annotations survive discovery and registration; absent and invalid stay unknown",async()=>{
     const { assessToolRisk } = await import("@ui-chat-mira/core/tool-risk");
-    const { initializeAuthDatabase } = await import("@/db/auth.db");
-    const { initializeModelConfigDatabase } = await import("@/db/model-config.db");
-    const { initializeKnowledgeBaseDatabase } = await import("@/db/knowledge-base.db");
-    const { initializeRoleDatabase } = await import("@/db/role.db");
-    const { initializeThreadDatabase } = await import("@/db/thread.db");
-    const { threadService } = await import("@/services/thread.service");
-    initializeAuthDatabase(); initializeModelConfigDatabase(); initializeKnowledgeBaseDatabase(); initializeRoleDatabase(); initializeThreadDatabase();
-    const thread=threadService.createThread({userId:1,title:"External approval scope",toolApprovalThreshold:"high"});
+    const thread = await approvalThread();
 
     for (const [annotations, risk] of [
       [{readOnlyHint:true}, "low"],

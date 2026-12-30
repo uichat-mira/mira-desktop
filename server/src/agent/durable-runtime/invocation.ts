@@ -7,6 +7,7 @@ import { getHarnessLlmContentImages, getHarnessLlmContentText, type HarnessLlmIm
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
 import { cloudTool, cloudApproval, isCloudTool } from "./cloud-turn";
 import { getToolImplementation } from "@/harness/registry";
+import { fitsToolPage, toolPageBudget } from "@/tools/core/model-page";
 import { readTool } from "@/tools/native/read.tool";
 import { assertScheduleAuthority, withScheduleRead } from "@/schedules/authority";
 import { evaluateInvocationApproval } from "@/tools/core/permissions";
@@ -90,7 +91,10 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
     await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
     if (!isScheduleRead(call.toolId) || signal?.aborted) return blocked("Scheduled read is no longer available.");
   }
-  const invocation = await (source ? withScheduleRead(source, state.runId, execute) : execute());
+  const invoke = () => source ? withScheduleRead(source, state.runId, execute) : execute();
+  const definition = getToolImplementation(call.toolId)?.definition;
+  const room = state.toolResultRoom?.();
+  const invocation = await toolPageBudget.run({ tokens: room }, invoke);
   if (source) {
     await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
     if (invocation.status !== "completed" || invocation.toolIsError)
@@ -130,5 +134,14 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const images=invocation.status==="completed"&&invocation.userId===state.userId&&invocation.threadId===state.threadId&&invocation.toolId===call.toolId&&invocation.evidence?.status!=="failed"&&!signal?.aborted
     ?getHarnessLlmContentImages(getHarnessInvocationModelContent(invocation.id)):[];
   const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the tool.":"Tool completed without returning content.");
+  // A generic MCP has no guaranteed continuation contract. Do not synthesize
+  // a cursor, return a JSON fragment or reclassify an already executed action.
+  if (definition?.source === "external" && definition.domain === "external_mcp" &&
+      (invocation.llmContent?.truncated || !fitsToolPage(text, room))) {
+    const notice = "Output withheld for size. Do not repeat actions. Use supported pagination only for read-only results.";
+    const body = JSON.stringify({ status: "completed", truncated: true, notice });
+    const compact = JSON.stringify({ status: "completed", truncated: true, notice: "Do not repeat." });
+    return { ...identity, status: "completed", text: fitsToolPage(body, room) ? body : compact, ...receipt };
+  }
   return {...identity,status:"completed",text,...receipt,...(images.length?{images}:{})};
 }

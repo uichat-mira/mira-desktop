@@ -10,7 +10,7 @@ export type PublicActivity=PublicActivityIdentity & (
   | {kind:"child";taskId:number;status:"started"|"completed"|"failed"|"cancelled"}
   | {kind:"tool";taskId:number;assistantEntryId?:number;callId:string;toolId:string;status:PublicToolStatus;entryId?:number;sources?:DocumentSource[]}
   | {kind:"native_settlement";submissionId:number;status:"done"|"unanswered";answerEntryId?:number;reason?:"aborted"|"turn_limit"|"model_error"|"interrupted"|"other"}
-  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number;outputTokens?:number;outputLimit?:number}
+  | {kind:"run_outcome";status:"answered"|"unanswered"|"blocked"|"cancelled"|"budget_exhausted";answerEntryId?:number;effectsUncertain:boolean;reason?:"output_limit"|"turn_limit";elapsedMs?:number;outputTokens?:number;outputLimit?:number;contextReceipt?:ContextReceipt}
 );
 export type PublicOperation={op:"upsert";item:PublicActivity}|{op:"remove";id:string};
 /** A new stream always begins with a replacement snapshot. Only commit frames
@@ -117,6 +117,24 @@ const optional=(value:unknown,check:(x:unknown)=>boolean)=>value===undefined||ch
 const oneOf=(value:unknown,values:readonly string[])=>string(value)&&values.includes(value);
 const exact=(obj:Record<string,unknown>,keys:readonly string[])=>Object.keys(obj).every(k=>keys.includes(k));
 
+const counts = ["window","input","current","history","persona","memory","background","flexible","omitted","answer","tools","schemas","thinking"] as const;
+const optionalCounts = ["modelMax","requested","wire","toolLimit","usedInput","usedOutput","deficit"] as const;
+const sources = ["manual","template","discovered","catalog","unknown"] as const;
+const reductions = ["window","limit","unit","protocol","tools"] as const;
+
+export type ContextReceipt = Record<typeof counts[number], number> &
+  Partial<Record<typeof optionalCounts[number], number>> & {
+    windowSource: typeof sources[number]; outputSource: typeof sources[number];
+    reduction?: typeof reductions[number];
+  };
+
+export function isContextReceipt(value: unknown): value is ContextReceipt {
+  return record(value) && exact(value,[...counts,...optionalCounts,"windowSource","outputSource","reduction"]) &&
+    counts.every(k=>integer(value[k])) && optionalCounts.every(k=>optional(value[k],integer)) &&
+    oneOf(value.windowSource,sources) && oneOf(value.outputSource,sources) &&
+    optional(value.reduction, x=>oneOf(x,reductions));
+}
+
 /** Reject malformed or private extra fields at the transport boundary. The
  * backend still owns authentication and filtering of ordinary model text. */
 export function isDocumentSource(value: unknown): value is DocumentSource {
@@ -151,7 +169,8 @@ export function isPublicActivity(value:unknown):value is PublicActivity{
     case "native_settlement": return exact(value,[...base,"submissionId","status","answerEntryId","reason"])&&
       integer(value.submissionId)&&oneOf(value.status,["done","unanswered"])&&optional(value.answerEntryId,integer)&&
       optional(value.reason,x=>oneOf(x,["aborted","turn_limit","model_error","interrupted","other"]));
-    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs","outputTokens","outputLimit"])&&optional(value.elapsedMs,integer)&&
+    case "run_outcome": return exact(value,[...base,"status","answerEntryId","effectsUncertain","reason","elapsedMs","outputTokens","outputLimit","contextReceipt"])&&optional(value.elapsedMs,integer)&&
+      optional(value.contextReceipt,isContextReceipt)&&
       optional(value.outputTokens,x=>value.reason==="output_limit"&&integer(x))&&
       optional(value.outputLimit,x=>value.reason==="output_limit"&&integer(x))&&
       optional(value.reason,x=>(x==="output_limit"||x==="turn_limit")&&value.status==="unanswered")&&

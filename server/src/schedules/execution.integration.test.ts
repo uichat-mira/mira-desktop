@@ -40,6 +40,7 @@ const at = Date.parse(friday);
 const week = 7 * 24 * 3600_000;
 let requestRead = false;
 let continueRead = false;
+let continueCursor = false;
 let modelReply: "reject" | Promise<void> | undefined;
 const calls: string[] = [];
 const errors: unknown[] = [];
@@ -65,15 +66,21 @@ const model = http.createServer(async (req, res) => {
     }) +
     "\n\n";
   res.writeHead(200, { "Content-Type": "text/event-stream" });
-  if (requestRead || continueRead) {
+  if (requestRead || continueRead || continueCursor) {
     const offset = requestRead ? 0 : 400;
-    if (!requestRead) continueRead = false;
+    const previous = !requestRead && continueCursor
+      ? JSON.parse(body).messages.findLast((message: { role: string }) => message.role === "tool")?.content : undefined;
+    let cursor: string | undefined;
+    if (previous) {
+      try { cursor = JSON.parse(previous).nextCursor; } catch { /* An invalid page must fail the test. */ }
+    }
+    if (!requestRead) continueRead = continueCursor = false;
     requestRead = false;
     const tool = {
       index: 0,
       id: "call-read-" + offset,
       type: "function",
-      function: { name: "read", arguments: JSON.stringify({ path: "note.txt", offset }) },
+      function: { name: "read", arguments: JSON.stringify({ path: "note.txt", ...(cursor ? { cursor } : { offset }) }) },
     };
     res.end(
       packet({ role: "assistant", tool_calls: [tool] }, null) + packet({}, "tool_calls") + "data: [DONE]\n\n",
@@ -118,7 +125,7 @@ const createUser = (username: string) =>
 
 beforeEach(async () => {
   calls.length = errors.length = 0;
-  requestRead = continueRead = false;
+  requestRead = continueRead = continueCursor = false;
   now = at - 3600_000;
   initializeScheduleDatabase();
   initializeChannelTables();
@@ -589,6 +596,52 @@ describe("one authorized text monitor", () => {
     expect(calls[2]).toContain("tail-final");
     expect(cursor()).toBe(digest(large));
     expect(notified).toHaveBeenCalledOnce();
+  }, 15000);
+
+  it("keeps the old baseline when a long single line was only partly delivered", async () => {
+    fs.writeFileSync(file, "A".repeat(48000) + "-tail");
+    requestRead = true;
+    await host.setOnline(true);
+    await tick(1);
+    const [first] = receipts();
+    expect((await released(first)).status).toBe("completed");
+    expect(calls[1]).not.toContain("-tail");
+    expect((await execution(first)).status).toBe("source_unread");
+    expect(cursor()).toBe(digest(initial));
+  }, 15000);
+
+  it("continues a multibyte line with the cursor that actually reached Pi", async () => {
+    const text = "测".repeat(22_000) + "-end-of-long-line";
+    fs.writeFileSync(file, text);
+    requestRead = continueCursor = true;
+    await host.setOnline(true);
+    await tick(1);
+    const [first] = receipts();
+    expect((await released(first)).status).toBe("completed");
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).not.toContain("-end-of-long-line");
+    expect(calls[2]).toContain("-end-of-long-line");
+    expect(cursor()).toBe(digest(text));
+  }, 15000);
+
+  it("does not set source_read while the provider has not returned", async () => {
+    const { wait, release } = holdReply();
+    fs.writeFileSync(file, update);
+    requestRead = true;
+    modelReply = wait;
+    await host.setOnline(true);
+    await tick(1);
+    const [first] = receipts();
+    try {
+      await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 5000 });
+      expect(calls[1]).toContain(update);
+      expect(getSqlite().prepare("SELECT source_offset,source_read FROM schedule_occurrences WHERE run_id=?")
+        .get(first.runId)).toEqual({ source_offset: 0, source_read: null });
+    } finally {
+      release();
+    }
+    expect((await released(first)).status).toBe("completed");
+    expect(cursor()).toBe(digest(update));
   }, 15000);
 
   it("does not confirm a partial native read even when the model answers", async () => {

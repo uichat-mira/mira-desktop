@@ -11,7 +11,7 @@
 | `GET /roles/persona-budget`、`PUT /roles/persona-budget` | 读取或保存[本机账号的人格上限](persona-expression.md)。`{ maxTokens: null }` 恢复自动，指定正安全整数则限制人格段 |
 | `GET /roles/preview/model` | 在本机解析当前主模型及可用的账号推理强度，返回 `modelId` 和 `effort`。不发起推理 |
 | `POST /roles/preview/sessions` | 只交底稿，创建本机内存会话，返回 `{ id, revision: 0, turns: 0 }`。不发起推理 |
-| `POST /roles/preview/chat` | 交底稿、问题和可选的 `session`。返回 `modelId`、`effort`、`text`、`usage`、`coverage`，连续模式增加 `session`。用量取自 Pi 的 `input`、`output` 和 `totalTokens` |
+| `POST /roles/preview/chat` | 交底稿、问题和可选的 `session`。返回 `modelId`、`effort`、`text`、`usage`、`coverage` 和可选的 `contextReceipt`，连续模式增加 `session`。用量取自 Pi 的 `input`、`output` 和 `totalTokens` |
 | `POST /roles/preview/sessions/:id/stop` | 提交 `{ revision }`，停止本次尝试，返回新的 `{ id, revision, turns }`。保留已成功的问答 |
 | `DELETE /roles/preview/sessions/:id` | 取消并释放本人的会话。重复关闭也返回 `{ closed: true }` |
 
@@ -27,6 +27,8 @@
 
 底稿包括 `name` 和 `prompt`。后者只接受现有七个字符串字段，可部分提供。试用指定版本时可以附加版本标识 `revisionId`。仅在本次明确勾选后附加 `preferencesRoleId`，服务端按当前本机用户读取启用中的人格实例。请求不接受线程、历史、工具、模型或权限覆盖。
 
+默认使用账号主模型和账号层的[上下文偏好](context-preferences.md)。点击「使用角色生成参数」才附加 `profileRoleId`，由服务端按本人角色读取已保存的生成参数。角色输出上限仍受账号与模型约束。此选项与 `preferencesRoleId` 相互独立，不能借用正式会话模型、相处设置、历史或工具。连续试聊开始后需清空才能切换。模型绑定或角色授权变化会使原分支失效。
+
 ## 连续试聊的最短复验
 
 1. 用示例中去掉 `question` 的底稿创建会话。每次提问都发同一底稿、当前问题和 `session: { id, revision }`，只用最近一次成功返回的标识和序号。省略 `session` 时每题独立。
@@ -36,16 +38,18 @@
 
 会话绑定当前用户、底稿、版本、模型连接及推理强度。附带相处设置时还绑定人格启用授权、当前修订和偏好版本。服务端在接收提问、发送给提供方之前和交付回答之前核对绑定，变更时释放会话。客户端不能指定 Pi 历史节点。
 
-每个账号最多 4 个会话，每个服务实例最多 16 个。每个会话最多 20 轮、40 次尝试，重答、失败与取消的尝试也占用额度。空闲 15 分钟后自动释放，服务关闭时全部释放。沿用 `plain-chat` 的历史预算（当前估算上限 6000 tokens），先为前文、当前问题及输出保留窗口，再编译人格。超限时要求清空或新开，不静默裁掉前文。
+每个账号最多 4 个会话，每个服务实例最多 16 个。每个会话最多 20 轮、40 次尝试，重答、失败与取消的尝试也占用额度。空闲 15 分钟后自动释放，服务关闭时全部释放。前文按完整有效问答计量，依照本轮模型能力和限额分配。空间不足时保留该分支，可缩短问题后再发。
 
 | HTTP 状态 | 处理方式 |
 | --- | --- |
 | 400 / 404 | 检查输入或可用的相处设置 |
 | 400 `PERSONA_BUDGET_EXCEEDED` | 必要设定放不下。可调高个人上限、恢复自动、缩短输入或换用更大窗口的模型，再手动发送 |
 | 400 `ROLE_PREVIEW_OUTPUT_BUDGET` | 出站检查发现回答空间不足或输出设置无法兑现。该请求未发给提供方。缩短输入或检查模型设置后手动重试，失败不会替换上次有效回答 |
+| 400 `ROLE_PREVIEW_CONTEXT_SPACE` | 前文和必要内容无法同时装入，`errors[0].deficit` 为估算缺口 |
+| 400 `ROLE_PREVIEW_WINDOW_REQUIRED` | 已配置比例，需补齐模型窗口或移除比例 |
 | 409 `ROLE_PREVIEW_CONFLICT` | 仍在生成、序号过期或重答题目不符。拒绝提交 |
 | 409 `ROLE_PREVIEW_EXPIRED` | 会话不可用或设定变化。重新开始 |
-| 409 `ROLE_PREVIEW_LIMIT` | 会话槽、轮次、尝试次数或上下文预算不足。释放旧会话后再试 |
+| 409 `ROLE_PREVIEW_LIMIT` | 会话槽、轮次或尝试次数已用尽。释放旧会话后再试 |
 | 499 / 504 | 请求取消或超过 120 秒。未提交这轮回答 |
 | 502 / 503 | 模型没有返回完整正文或主模型不可用。检查设置后手动重试 |
 

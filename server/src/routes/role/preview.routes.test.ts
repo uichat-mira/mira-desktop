@@ -5,6 +5,7 @@ import { preflightConfiguredDurableChat } from "@/agent/durable-runtime/configur
 import { getSqlite } from "@/db";
 import { agentExecutionSettingsRepository } from "@/db/repositories/agent-execution-settings.repository";
 import { generalSettingsRepository } from "@/db/repositories/general-settings.repository";
+import { replaceContextPreferences } from "@/db/repositories/context-preferences";
 import { savePersonaBudgetLimit } from "@/db/repositories/persona-budget";
 import { messageRepository } from "@/db/repositories/thread.repository";
 import { findTemplate } from "@/language-models/model-metadata";
@@ -54,6 +55,8 @@ beforeEach(async () => {
   });
   await fixture.app.register(roleRoute);
   provider = http.createServer(async (req, res) => {
+    // A TCP chunk can split a multi-byte character in a long conversation.
+    req.setEncoding("utf8");
     let raw = "";
     for await (const data of req) raw += data;
     requests.push(JSON.parse(raw));
@@ -182,7 +185,8 @@ it.each([false, true])("uses the same compiler with no host capabilities, cloud 
   const first = await send(draft);
   expect(first.statusCode, first.body).toBe(200);
   expect(first.json().data).toEqual({
-    ...selected.json().data, coverage: expect.any(Object), text: "隔离回答1", usage: { input: 24, output: 4, totalTokens: 28 },
+    ...selected.json().data, contextReceipt: expect.objectContaining({ usedInput: 24, usedOutput: 4, history: 0 }),
+    coverage: expect.any(Object), text: "隔离回答1", usage: { input: 24, output: 4, totalTokens: 28 },
   });
   expect(prefs).not.toHaveBeenCalled();
   const formal = await preflightConfiguredDurableChat({
@@ -691,7 +695,7 @@ it("charges accepted history once and applies an in-flight budget change only to
   const profile = { ...settings, prompt: { ...settings.prompt, worldview, scenario } };
   // Billed output can include tokens that are absent from the replayed text.
   completionTokens = 180;
-  const firstQuestion = "甲".repeat(4000), nextQuestion = "乙".repeat(3500);
+  const firstQuestion = "甲".repeat(7072), nextQuestion = "乙".repeat(3500);
   const first = await accept(await start(profile), firstQuestion, false, profile);
   expect(requests[0].messages[0].content).toContain(worldview);
   const response = await send(input(first, nextQuestion, false, profile));
@@ -702,8 +706,8 @@ it("charges accepted history once and applies an in-flight budget change only to
     { role: "assistant" as const, content: "隔离回答1" },
     { role: "user" as const, content: nextQuestion },
   ];
-  // The 16K window shares Pi's 8K reserve, which already covers 1K of output.
-  expect(coverage.budgetTokens).toBe(8192 - estimateMessagesTokens(messages));
+  // The installed adapter leaves its native margin and the requested 1K answer.
+  expect(coverage.budgetTokens).toBe(11264 - estimateMessagesTokens(messages));
   expect(coverage.fields.worldview).toEqual({ status: "omitted", reason: "budget" });
   const formal = await preflightConfiguredDurableChat({ userId: owner, messages, personaSource: profile });
   expect(coverage).toEqual(formal.personaCoverage);
@@ -714,8 +718,9 @@ it("charges accepted history once and applies an in-flight budget change only to
   expect(requests[1].messages.slice(1)).toEqual(messages);
 
   const overflow = await send(input(session, "丙".repeat(600), false, profile));
-  expect(overflow.statusCode, overflow.body).toBe(409);
-  expect(overflow.json().code).toBe("ROLE_PREVIEW_LIMIT");
+  expect(overflow.statusCode, overflow.body).toBe(400);
+  expect(overflow.json().code).toBe("ROLE_PREVIEW_CONTEXT_SPACE");
+  expect(overflow.json().errors[0].deficit).toBeGreaterThan(0);
   await setPersonaBudget(1);
   const blocked = await send(input(session, nextQuestion, true, profile));
   expect(blocked.statusCode, blocked.body).toBe(400);
@@ -752,11 +757,39 @@ it("can replace turn twenty but rejects an extra turn before sending it", async 
   expect(requests).toHaveLength(21);
 });
 
-it("refuses an oversized history without quietly dropping earlier messages", async () => {
+it("retains the full accepted conversation beyond the retired history partition", async () => {
   fixtureMainModel(fixture.owner, base, "gpt-4o");
   const session = await accept(await start(), "界".repeat(6100));
-  const overflow = await send(input(session, "continue"));
-  expect(overflow.statusCode, overflow.body).toBe(409);
-  expect(overflow.json().code).toBe("ROLE_PREVIEW_LIMIT");
-  expect(requests).toHaveLength(1);
+  const next = await send(input(session, "continue"));
+  expect(next.statusCode, next.body).toBe(200);
+  expect(transcript(1)).toEqual([["user", "界".repeat(6100)], ["assistant", "隔离回答1"], ["user", "continue"]]);
+  expect(next.json().data.contextReceipt.history).toBeGreaterThan(6100);
+});
+
+it("points to the actual section cap when a required speaker does not fit", async () => {
+  const { owner } = fixture;
+  fixtureMainModel(owner, base, "gpt-4o");
+  replaceContextPreferences(owner, undefined, { persona: { maxTokens: 1 } });
+  const reply = await send(draft);
+  expect(reply.statusCode).toBe(400);
+  expect(reply.json().errors[0]).toMatchObject({ source: "context", deficit: expect.any(Number) });
+  expect(reply.json().message).toContain("上下文分配");
+  expect(requests).toHaveLength(0);
+});
+
+it("uses only opted-in owner generation parameters, bounded by the account ceiling", async () => {
+  const { owner } = fixture;
+  fixtureMainModel(owner, base, "gpt-4o");
+  const own = roleService.createRole({ userId: owner, name: "local", status: "active", llmProfile: { maxTokens: 321 } });
+  const foreign = roleService.createRole({ userId: account().login.owner, name: "other", status: "active" });
+  const reads = vi.spyOn(rolePreferencesService, "get");
+  expect((await send({ ...draft, profileRoleId: foreign.id })).statusCode).toBe(404);
+  const aligned = await send({ ...draft, profileRoleId: own.id });
+  expect(aligned.statusCode, aligned.body).toBe(200);
+  expect(aligned.json().data.contextReceipt).toMatchObject({ requested: 321, wire: 321 });
+  replaceContextPreferences(owner, undefined, { replyMaxTokens: 222 });
+  const capped = await send({ ...draft, profileRoleId: own.id });
+  expect(capped.json().data.contextReceipt).toMatchObject({ requested: 222, wire: 222 });
+  expect(requests.map(r => r.max_completion_tokens ?? r.max_tokens)).toEqual([321, 222]);
+  expect(reads).not.toHaveBeenCalled();
 });

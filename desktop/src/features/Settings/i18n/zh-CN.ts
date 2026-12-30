@@ -1,5 +1,8 @@
+import { contextZh } from "@/features/context/i18n";
+
 const settingsPending = {
   settings: {
+    contextAllocation: contextZh,
     about: {
       linkCopied: "链接已复制",
       linkCopyFailed: "复制链接失败",

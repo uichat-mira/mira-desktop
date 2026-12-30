@@ -43,6 +43,18 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
+it("opts into the saved profile independently and restores defaults on clear", async () => {
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("使用角色生成参数");
+  type("今天去哪？");
+  click("发送");
+  await screen.findByText(reply.text);
+  expect(vi.mocked(sendPreview).mock.calls[0][0]).toEqual({ name: "草稿", prompt, question: "今天去哪？", profileRoleId: "one" });
+  click("清空");
+  expect(screen.getByRole("button", { name: "使用角色生成参数" }).getAttribute("aria-pressed")).toBe("false");
+});
+
 it("shows local settings without sending, only adds preferences by consent and reuses questions explicitly", async () => {
   const view = render(<RolePreviewDrawer {...props} />);
   await screen.findByText(/sample-main/);

@@ -13,6 +13,8 @@ export type PersonaSource = {
 };
 export type PersonaSnapshot = {
   text: string;
+  /** Numeric host accounting only. Never part of the persona instructions. */
+  allocation?: { minimum: number; omitted: number };
   instructionRevision?: number;
   preferenceRevision?: number;
   preferenceGrant?: string;
@@ -165,7 +167,7 @@ function coreReservation(header: string, prompt: PersonaSource["prompt"]) {
 
 // The compiler takes plain values and has no database, runtime or tool access.
 // Render fields individually so unknown package keys never become instructions.
-export function compilePersona(source: PersonaSource, budget: number, ceiling = budget) {
+function preparePersona(source: PersonaSource) {
   const { name, prompt, preferences } = source;
   const p = preferences ?? {};
   const nickname = p.address?.mode === "custom" ? p.address.text : undefined;
@@ -188,6 +190,17 @@ export function compilePersona(source: PersonaSource, budget: number, ceiling = 
     worldview: empty, scenario: empty, exampleDialogues: empty,
   };
   const header = parts.join("\n");
+  return { header, prompt, initial, terms, nickname };
+}
+
+export function personaDemand(source: PersonaSource) {
+  const { header, prompt, initial } = preparePersona(source);
+  const full = allocateDraft(header, header, prompt, initial, Number.MAX_SAFE_INTEGER)!;
+  return { demand: full.estimatedTokens, minimum: Math.min(full.estimatedTokens, coreReservation(header, prompt)) };
+}
+
+export function compilePersona(source: PersonaSource, budget: number, ceiling = budget) {
+  const { header, prompt, initial, terms, nickname } = preparePersona(source);
   let packed = packDraft(header, prompt, initial, budget);
   if (!packed && ceiling > budget) {
     budget = Math.min(ceiling, coreReservation(header, prompt));

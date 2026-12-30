@@ -8,6 +8,7 @@ import {
   UChatAssistantBubbleShell,
   UChatUserBubbleShell,
 } from "@/shared/uchat/ui/UChatMessageBubbleShells";
+import { ContextReceiptView } from "@/shared/uchat/ui/ContextReceiptView";
 import { useRolePreview } from "../hooks/useRolePreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft } from "../types";
@@ -40,6 +41,7 @@ export default function RolePreviewChat({
   const t = useRoleTranslation();
   const [mode, setMode] = useState<Mode>("single");
   const [question, setQuestion] = useState("");
+  const [aligned, setAligned] = useState(false);
   const [include, setInclude] = useState(false);
   const { model, turns, attempt, busy, blocked, ask, clear, stop, reload } = useRolePreview();
   const transcript = useRef<HTMLDivElement>(null);
@@ -61,6 +63,7 @@ export default function RolePreviewChat({
     rememberQuestion(text);
     const done = await ask({
       name: roleName, prompt,
+      ...(aligned && roleId ? { profileRoleId: roleId } : {}),
       ...(include && roleId ? { preferencesRoleId: roleId } : {}),
       ...(continuous && revisionId ? { revisionId } : {}),
     }, text, continuous, regenerate);
@@ -72,6 +75,7 @@ export default function RolePreviewChat({
     setMode(next);
     setQuestion("");
     setInclude(false);
+    setAligned(false);
   }
 
   return (
@@ -93,8 +97,13 @@ export default function RolePreviewChat({
           </div>
         </div>
         <p className="text-xs leading-5 text-text-secondary">
-          {t("preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
+          {t(aligned ? "preview.profileSource" : "preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
         </p>
+        {roleId && <Button size="sm" variant="secondary" aria-pressed={aligned}
+          disabled={busy || (continuous && !!(last || attempt))}
+          onClick={() => { clear(); setAligned(!aligned); }}>
+          {t(aligned ? "preview.resetProfile" : "preview.alignProfile")}
+        </Button>}
       </div>
 
       {(last || attempt) && (
@@ -114,6 +123,7 @@ export default function RolePreviewChat({
                     <div className="whitespace-pre-wrap break-words px-3 py-0.5">{reply.text}</div>
                   </UChatAssistantBubbleShell>
                   <RolePreviewCoverage reply={reply} />
+                  {reply.contextReceipt && <ContextReceiptView receipt={reply.contextReceipt} />}
                 </div>
               </div>
             </section>
@@ -124,6 +134,7 @@ export default function RolePreviewChat({
               {!attempt.stopping && attempt.error !== "unavailable" && (
                 <p role="status" className="text-sm text-text-secondary">
                   {t("preview." + (attempt.error ?? "thinking"))}
+                  {attempt.deficit && t("preview.deficit", { count: attempt.deficit })}
                 </p>
               )}
               {attempt.error === "budgetExceeded" && <PersonaBudgetSettings />}

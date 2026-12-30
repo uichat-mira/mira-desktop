@@ -1,3 +1,4 @@
+import type { ContextReceipt } from "@ui-chat-mira/core/durable-events";
 import type { PersonaCoverage } from "@ui-chat-mira/core";
 import { del, get, post } from "@/shared/lib/request";
 import type { RoleContent } from "./roles";
@@ -6,11 +7,13 @@ export type TrialModel = { modelId: string; effort: string };
 export type TrialSession = { id: string; revision: number; turns: number };
 export type TrialReply = TrialModel & {
   text: string;
+  contextReceipt?: ContextReceipt;
   coverage: PersonaCoverage;
   usage: { input: number; output: number; totalTokens: number };
   session?: TrialSession;
 };
 export type TrialDraft = Pick<RoleContent, "name" | "prompt"> & {
+  profileRoleId?: string;
   preferencesRoleId?: string;
   revisionId?: string;
 };

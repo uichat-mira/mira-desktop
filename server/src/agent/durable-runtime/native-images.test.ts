@@ -1,3 +1,4 @@
+import { estimateTextAndImageContentTokens } from "pi-ai-durable/utils/estimate";
 import sharp from "sharp";
 import { test, expect } from "vitest";
 import { projectNativeResult, MAX_NATIVE_RESULT_IMAGES, MAX_NATIVE_RESULT_IMAGE_BYTES } from "./native-images";
@@ -18,6 +19,21 @@ test("native image fitting preserves bytes, repairs MIME, rejects malformed enco
   const signal=AbortSignal.abort();
   expect((await projectNativeResult("fixture",[image],true,signal)).imageError).toBe(true);
   expect((await projectNativeResult("fixture",[image],false)).imageError).toBe(true);
+});
+
+test("a fitted group counts the receipt, correction notes and every image against available room", async () => {
+  const data = (await sharp({create:{width:24,height:16,channels:3,background:"blue"}}).png().toBuffer()).toString("base64");
+  const images = ["image/png", "image/jpeg"].map(mimeType => ({ data, mimeType }));
+  const project = (room?: number) => projectNativeResult("Synthetic receipt", images, true, undefined, undefined, room);
+  const fitted = await project();
+  const cost = estimateTextAndImageContentTokens(fitted.output);
+  expect(fitted.output).toHaveLength(4);
+  expect(await project(cost)).toEqual(fitted);
+  for (const room of [0, cost - 1]) {
+    const result = await project(room);
+    expect(result.imageError).toBe(true);
+    expect(result.output).toEqual([{type:"text",text:expect.stringMatching(/2 images.*withheld.*do not repeat/i)}]);
+  }
 });
 
 test("upstream fit resizes only the model copy and reports original coordinates",async()=>{

@@ -8,19 +8,28 @@ import { readRoleGrant } from "@/db/role-lifecycle";
 import { OutputBudgetError } from "@/language-models/output-budget";
 import { resolveMainModel } from "@/language-models/main-model";
 import { createRouteError, notFound } from "@/utils/route-errors";
-import { getContextBudgetPolicy } from "./context-budget";
+import { ContextWindowRequiredError } from "@ui-chat-mira/core/context-preferences";
+import { readContextPreferences } from "@/db/repositories/context-preferences";
+import { planInputRoom } from "@/language-models/input-room";
+import { messageCost } from "./context-budget/allocation";
+import { applyReplyLimit, resolveThreadRoleLlmParams } from "./context-intent";
 import { rolePreferencesService } from "./role-preferences.service";
 import { PreviewRuntime, type PreviewHead } from "./role-preview-runtime";
-import { expiredPreview, previewLimit } from "./role-preview-sessions";
+import { expiredPreview } from "./role-preview-sessions";
 
-type Draft = Pick<PersonaSource, "name" | "prompt"> & { preferencesRoleId?: string; revisionId?: string };
+type Draft = Pick<PersonaSource, "name" | "prompt"> & { profileRoleId?: string; preferencesRoleId?: string; revisionId?: string };
 type Preview = Draft & { question: string };
 
-function resolvePreview(userId: number) {
+function resolvePreview(userId: number, profileRoleId?: string) {
+  const role = profileRoleId ? roleRepository.findById(profileRoleId, userId) : undefined;
+  const profileGrant = profileRoleId ? readRoleGrant(userId, profileRoleId) : undefined;
+  if (profileRoleId && (!role || !profileGrant)) throw notFound("Persona profile not found");
+  const contextPreferences = readContextPreferences(userId);
+  const params = applyReplyLimit(contextPreferences, resolveThreadRoleLlmParams(profileRoleId ?? null, userId));
   try {
-    const binding = resolveMainModel(userId);
+    const binding = resolveMainModel(userId, params);
     const effort = resolveModelEffort(binding.effort, null, agentExecutionSettingsRepository.get(userId));
-    return { binding, display: { modelId: binding.model.modelId, effort } };
+    return { binding, contextPreferences, profileGrant, display: { modelId: binding.model.modelId, effort } };
   } catch {
     throw createRouteError({
       statusCode: 503, code: "ROLE_PREVIEW_UNAVAILABLE", message: "Check the main model in Settings.",
@@ -32,17 +41,17 @@ export function previewModel(userId: number) {
   return resolvePreview(userId).display;
 }
 
-function select(userId: number, { name, prompt, preferencesRoleId, revisionId }: Draft) {
-  const { binding, display } = resolvePreview(userId);
+function select(userId: number, { name, prompt, preferencesRoleId, revisionId, profileRoleId }: Draft) {
+  const { binding, display, contextPreferences, profileGrant } = resolvePreview(userId, profileRoleId);
   const preferences = preferencesRoleId ? rolePreferencesService.get(preferencesRoleId, userId) : undefined;
   const grant = preferencesRoleId ? readRoleGrant(userId, preferencesRoleId) : undefined;
   if (preferences === null || grant === null) throw notFound("Persona preferences not found");
   const current = preferencesRoleId ? roleRepository.findById(preferencesRoleId, userId)?.revisionId : undefined;
   const identity = createInvocationInputHash({
-    name, prompt, revisionId, current, grant, preferencesRoleId, preferenceRevision: preferences?.revision,
+    name, prompt, revisionId, current, grant, preferencesRoleId, profileRoleId, profileGrant, preferenceRevision: preferences?.revision,
     model: binding.model, effort: display.effort,
   });
-  return { binding, display, preferences, identity };
+  return { binding, display, preferences, identity, contextPreferences };
 }
 
 export function previewIdentity(userId: number, draft: Draft) {
@@ -63,20 +72,37 @@ function selectedTurn(userId: number, draft: Draft, identity?: string) {
 
 function compileTurn(userId: number, draft: Preview, selected: ReturnType<typeof select>, parent?: PreviewHead) {
   const model = selected.binding.sourceModel;
-  if (parent && parent.historyTokens > getContextBudgetPolicy({ name: "plain-chat", model: model.id }).historyMaxTokens) {
-    throw previewLimit();
+  const question = { role: "user" as const, content: draft.question };
+  const { contextPreferences } = selected;
+  const overflow = (deficit: number) => {
+    const questionTooLarge = messageCost(question) > planInputRoom(model, contextPreferences.account.preferAnswer).inputTokens;
+    return createRouteError({
+      statusCode: 400, code: questionTooLarge ? "ROLE_PREVIEW_OUTPUT_BUDGET" : "ROLE_PREVIEW_CONTEXT_SPACE",
+      message: questionTooLarge
+        ? "The output budget cannot fit this preview. Shorten the input or check the model settings."
+        : "The accepted conversation no longer fits. Shorten this question or review the context settings.",
+      errors: [{ deficit }],
+    });
+  };
+  try {
+    return compileTurnPersona(
+      userId, { name: draft.name, prompt: draft.prompt, preferences: selected.preferences },
+      { messages: [question], contextPreferences }, model,
+      parent && { tokens: parent.historyTokens, overflow },
+    );
+  } catch (error) {
+    if (error instanceof ContextWindowRequiredError)
+      throw createRouteError({ statusCode: 400, code: "ROLE_PREVIEW_WINDOW_REQUIRED", message: error.message });
+    throw error;
   }
-  return compileTurnPersona(
-    userId, { name: draft.name, prompt: draft.prompt, preferences: selected.preferences },
-    { messages: [{ role: "user", content: draft.question }] }, model,
-    parent && { tokens: parent.historyTokens, overflow: previewLimit },
-  );
 }
 
 export async function runPreviewTurn(userId: number, draft: Preview, signal: AbortSignal, runtime: PreviewRuntime,
   identity?: string, parent?: PreviewHead) {
   const selected = selectedTurn(userId, draft, identity);
-  const { snapshot, coverage } = compileTurn(userId, draft, selected, parent);
+  const { snapshot, coverage, allocation } = compileTurn(userId, draft, selected, parent);
+  selected.binding.outputGuard.trackPreview();
+  selected.binding.outputGuard.setPlan(allocation);
   const timeout = AbortSignal.timeout(120_000);
   const stop = AbortSignal.any([signal, timeout]);
   // Recheck at the actual outgoing fetch and before releasing the answer.
@@ -97,7 +123,7 @@ export async function runPreviewTurn(userId: number, draft: Preview, signal: Abo
       model: binding.model, instructions: renderPersonaSection(snapshot.text), thinkingLevel: display.effort,
     }, draft.question, stop, verify, parent);
     verify();
-    return { head, reply: { ...display, ...reply, coverage } };
+    return { head, reply: { ...display, ...reply, coverage, contextReceipt: binding.outputGuard.receipt(reply.usage) } };
   } catch (error) {
     // Provider errors can contain the submitted draft. Never echo or log their bodies.
     if (stale) throw expiredPreview();

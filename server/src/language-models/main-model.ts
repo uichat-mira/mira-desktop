@@ -10,7 +10,7 @@ import { createProxyAwareFetch, withModelBodyIdleTimeout } from "@/services/mode
 import { agentLanguageModelBindings, languageModelProviders } from "./repository";
 import { nativeLanguageModelApis } from "./pi-runtime";
 
-export function resolveMainModel(userId: number, overrides?: Record<string, unknown>) {
+export function resolveMainModel(userId: number, overrides?: Record<string, unknown>, runGuard?: ReturnType<typeof createOutputGuard>) {
   const selected = overrides?.threadModel === undefined
     ? agentLanguageModelBindings.get(userId).main
     : agentLanguageModelBindingInputSchema.shape.binding.parse(overrides.threadModel);
@@ -46,7 +46,7 @@ export function resolveMainModel(userId: number, overrides?: Record<string, unkn
     assertModelSend(options);
     return fetcher(input, {...init, redirect:"error"});
   }, options?.timeoutMs);
-  const outputGuard = createOutputGuard(budget);
+  const outputGuard = runGuard ?? createOutputGuard(budget);
   const streams: ProviderStreams = {
     stream: (model, context, options) => api.stream(model, context, {
       ...options, onPayload: outputGuard.onPayload(context, options), cacheRetention: "none", fetch: network(options),

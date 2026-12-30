@@ -4,7 +4,8 @@ import http from "node:http";
 import { text } from "node:stream/consumers";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
-import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import { parseDurablePublicFrame } from "@ui-chat-mira/core/durable-events";
+import { planInputRoom } from "@/language-models/input-room";
 import { planPersonaWindow } from "@/agent/configured-context-window";
 import { hasActiveDurableChat } from "@/agent/durable-runtime/chat-transport";
 import { registerDurableFixture } from "@/agent/durable-runtime/durable-test-fixture";
@@ -148,6 +149,15 @@ it.each([
       const events = desktop.body.split("\n").filter(l => l.startsWith("data: {")).map(l => JSON.parse(l.slice(6)));
       const binding = events.find(e => e.type === "data-durable-binding")?.data;
       expect(binding?.persona, label).toEqual(expected);
+      const terminal = events.find(e => e.type === "data-durable-public" && e.data.kind === "terminal")?.data;
+      expect(parseDurablePublicFrame(terminal), label).toMatchObject({
+        item: { status: "answered", contextReceipt: { window: 128000, wire: 1024, history: expect.any(Number) } },
+      });
+      const receipt = terminal.item.contextReceipt;
+      expect(parseDurablePublicFrame({ ...terminal, item: { ...terminal.item,
+        contextReceipt: { ...receipt, prompt: "must never pass" } } })).toBeNull();
+      expect(parseDurablePublicFrame({ ...terminal, item: { ...terminal.item,
+        contextReceipt: { ...receipt, current: -1 } } })).toBeNull();
       expect(events.filter(e => e.type === "text-delta").map(e => e.delta).join(""), label).toBe(answer);
       const run = agentRunRepository.get(binding.runId)!;
       expect(run.status, label).toBe("completed");
@@ -155,6 +165,9 @@ it.each([
       expect(admitted.roleBinding, label).toMatchObject(expected);
       const saved = threadService.getMessages(id, owner);
       expect(saved.length, label).toBe(history.length + 2);
+      expect(saved.at(-1)?.parts).toContainEqual(expect.objectContaining({
+        name: "durable-activity", value: expect.objectContaining({ kind: "run_outcome", contextReceipt: receipt }),
+      }));
       expect(saved.slice(0, -2), label).toEqual(history);
       expect(saved.at(-2), label).toMatchObject({ id: messageId, role: "user", content: question });
       expect(saved.at(-1), label).toMatchObject({
@@ -168,6 +181,8 @@ it.each([
       expect(preview.statusCode, label).toBe(200);
       const { data } = preview.json();
       expect(data.text, label).toBe(reply);
+      expect(data.contextReceipt.persona, label).toBe(receipt.persona);
+      expect(data.contextReceipt.omitted, label).toBe(receipt.omitted);
       expect(requests.length, label).toBe(2);
       const [main, trial] = requests.splice(0);
       const persona = section(main, label + " desktop");
@@ -175,7 +190,7 @@ it.each([
       expect(persona === "<persona>\n" + admitted.persona!.text + "\n</persona>", label + " projection").toBe(true);
       const { sourceModel } = resolveMainModel(owner, admitted.params);
       const current = { role: "user" as const, content: question };
-      const available = model.contextWindow - DEFAULT_COMPACTION_POLICY.reserveTokens - estimateMessageTokens(current);
+      const available = planInputRoom(model).inputTokens - estimateMessageTokens(current);
       // Only the host has prior dialogue. Both have ample room for the same fields.
       expect(data.coverage.budgetTokens, label).toBe(limit ?? available);
       expect(planPersonaWindow(admitted, sourceModel, { limit }).available, label)

@@ -21,13 +21,16 @@ export interface DurableHostContext extends DurableHostRequest {
   /** Only the live check is shared with delegates, never the role or its settings. */
   roleCurrent?: () => boolean;
   /** Root-only Pi provider identity. Legacy runs have no verified budget. */
-  memoryPreface?: { sessionId: string; budget?: number };
+  memoryPreface?: { sessionId: string; budget?: number; shares?: import("../configured-context-window").PrefaceShares };
+  toolResultRoom?: () => number | undefined;
+  consumeToolResult?: (tokens: number) => void;
   mainModelHint?: string;
   toolExposure?: AgentToolExposureState;
 }
 
 export function createDurableHostContext(input: DurableHostRequest): DurableHostContext {
   return {
+    contextPreferences: input.contextPreferences,
     memoryScope:input.memoryScope,
     persona:input.persona,
     channelAccess:input.channelAccess,

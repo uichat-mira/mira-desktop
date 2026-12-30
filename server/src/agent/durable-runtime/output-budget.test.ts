@@ -76,5 +76,6 @@ test("a partial formal answer reports its actual reduced limit, not the model ce
   expect(sent[0]).toBeGreaterThan(0);
   expect(sent[0]).toBeLessThan(8192);
   expect(outcome.reason).toBe("output_limit");
-  expect(terminal).toMatchObject({ item: { reason: "output_limit", outputLimit: sent[0] } });
+  expect(terminal).toMatchObject({ item: { reason: "output_limit", outputLimit: sent[0],
+    contextReceipt: { window: 16384, wire: sent[0], modelMax: 8192, reduction: "window" } } });
 }, 15000);

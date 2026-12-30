@@ -87,7 +87,7 @@ const roleTranslations = {
     drawer: {
       title: "Role Model Parameters",
       hint: "These settings apply in regular chats. Clear Max Output and save to inherit the selected chat model’s output settings.",
-      note: "Previews use the account’s main model settings and ignore the role’s output cap.",
+      note: "Previews default to the account’s main model settings. You can opt into saved role parameters in the preview panel.",
       close: "Close model parameters drawer",
       closeMask: "Close role model parameters",
     },

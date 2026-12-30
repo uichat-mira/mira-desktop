@@ -1,3 +1,6 @@
+import { estimateTextTokens } from "pi-ai-durable/utils/estimate";
+import type { ToolInvocationContext } from "../core/definitions.js";
+import { toolPageBudget } from "../core/model-page.js";
 import fs from "node:fs";
 import path from "node:path";
 import iconv from "iconv-lite";
@@ -6,19 +9,21 @@ import { createHarnessEnvironmentSnapshot } from "../../harness/environment.js";
 import { clearHarnessRegistry, registerTool } from "../../harness/registry.js";
 import { clearWorkspaceSelection } from "../workspace.js";
 import { readTool } from "./read.tool.js";
+import { getHarnessLlmContentText } from "../../harness/llm-content.js";
 import { executeHarnessInvocation } from "../../harness/invocations.js";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
 const tempRoot = createTimestampedTestArtifactPath("workspace", "universal-read-tool");
 
-const context = (args: Record<string, unknown>) => ({
+const context = (args: Record<string, unknown>): ToolInvocationContext => ({
   invocationId: "read-test",
   args,
   signal: new AbortController().signal,
   environment: createHarnessEnvironmentSnapshot(),
   pushEvent() {},
-  addArtifact(artifact: any) {
+  trace: { startSpan: () => ({ spanId: "read", end() {} }) },
+  addArtifact(artifact) {
     return { id: "artifact-1", ...artifact };
   },
 });
@@ -44,8 +49,59 @@ describe("read tool", () => {
     expect(Object.keys(readTool.definition.inputSchema.properties ?? {})).toEqual([
       "path",
       "offset",
+      "cursor",
       "limit",
     ]);
+  });
+
+  it.each(["wide.txt", "compact.json"])("returns whole, resumable Harness projections from %s", async file => {
+    registerTool(readTool);
+    const item = ("😀" + '"\\\t').repeat(7500) + "EOF";
+    const line = file.endsWith(".json") ? JSON.stringify({ item }) : item;
+    fs.writeFileSync(path.join(tempRoot, file), line);
+    const environment = createHarnessEnvironmentSnapshot({ workspace: { rootPath: tempRoot, source: "configured" } });
+    const chunks: string[] = [];
+    let cursor: string | undefined;
+    for (let count = 0; count < 30; count++) {
+      const receipt = await executeHarnessInvocation({
+        toolId: "read", args: { path: file, ...(cursor && { cursor }) }, environment,
+      });
+      expect(receipt.status).toBe("completed");
+      expect(receipt.llmContent?.truncated).toBe(false);
+      const page = JSON.parse(getHarnessLlmContentText(receipt.llmContent));
+      expect(page).toEqual(receipt.result);
+      expect(page.source.text.length).toBeGreaterThan(0);
+      expect(page.source.text).not.toMatch(/[\ud800-\udbff]$|^[\udc00-\udfff]/);
+      chunks.push(page.source.text);
+      if (!page.hasMore) break;
+      expect(page.nextCursor).toBeTruthy();
+      expect(page.nextCursor).not.toBe(cursor);
+      expect(page.nextOffset).toBeUndefined();
+      cursor = page.nextCursor;
+    }
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join("")).toBe(line);
+    fs.writeFileSync(path.join(tempRoot, file), "changed");
+    await expect(readTool.execute(context({ path: file, cursor }))).rejects.toThrow(/version/i);
+  });
+
+  it("charges the final JSON and cursor, refuses an impossible page and rejects ambiguous offsets", async () => {
+    registerTool(readTool);
+    const file = "budget.txt";
+    fs.writeFileSync(path.join(tempRoot, file), "字".repeat(23_000));
+    const environment = createHarnessEnvironmentSnapshot({ workspace: { rootPath: tempRoot, source: "configured" } });
+    const read = () => executeHarnessInvocation({ toolId: "read", args: { path:file }, environment });
+    const wide = await read();
+    expect(Buffer.byteLength(getHarnessLlmContentText(wide.llmContent))).toBeLessThanOrEqual(50 * 1024);
+    const receipt = await toolPageBudget.run({ tokens: 250 }, read);
+    expect(receipt.status).toBe("completed");
+    const text = getHarnessLlmContentText(receipt.llmContent);
+    expect(estimateTextTokens(text)).toBeLessThanOrEqual(250);
+    const page = JSON.parse(text);
+    expect(page.source.text.length).toBeGreaterThan(0);
+    expect(page.nextCursor).toBeTruthy();
+    await expect(readTool.execute(context({ path: file, cursor: page.nextCursor, offset: 0 }))).rejects.toThrow(/instead of offset/);
+    await expect(toolPageBudget.run({ tokens: 0 }, () => readTool.execute(context({ path: file })))).rejects.toThrow(/No room/);
   });
 
   it("reads a known file and reports continuation metadata", async () => {
@@ -229,9 +285,15 @@ describe("read tool", () => {
         metadata: { encoding: "utf-8" },
       },
     });
-    expect(
-      (result.structuredContent as { source: { text: string } }).source.text,
-    ).toContain("中");
+    type Page = { source: { text: string }; nextCursor?: string };
+    let page = result.structuredContent as Page;
+    let reconstructed = page.source.text;
+    for (let n = 0; page.nextCursor && n < 10; n++) {
+      const next = await readTool.execute(context({ path: "utf8-probe-boundary.txt", cursor: page.nextCursor }));
+      page = next.structuredContent as Page;
+      reconstructed += page.source.text;
+    }
+    expect(reconstructed).toBe(prefix.toString() + "中\n尾");
   });
 
   it("does not accept a genuinely truncated UTF-8 file as valid UTF-8", async () => {

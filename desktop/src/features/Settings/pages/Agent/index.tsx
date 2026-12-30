@@ -3,6 +3,7 @@ import { getAgentApprovalSettings, setAgentApprovalSettings } from "@/shared/api
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getAgentExecutionSettings, updateAgentExecutionSettings, isAgentExecutionStrength, type AgentExecutionSettings } from "@/shared/api/agentExecution";
+import ContextPreferencesDialog from "@/features/context/ContextPreferencesDialog";
 import Switch from "@/shared/ui/Switch";
 import { TextInput } from "@/shared/ui/Input";
 import { Select } from "@/shared/ui/Select";
@@ -132,6 +133,7 @@ export default function AgentSettings() {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<AgentExecutionSettings | null>(null);
   const [turns, setTurns] = useState("");
+  const [contextOpen, setContextOpen] = useState(false);
   const levels=settings?.effort.levels??[];
   const strength=settings?.strength&&levels.includes(settings.strength)?settings.strength:"model-default";
   const [error, setError] = useState(false);
@@ -165,7 +167,17 @@ export default function AgentSettings() {
   const validTurns=turns.trim()!==""&&Number.isSafeInteger(parsedTurns)&&parsedTurns>=1;
   return <SettingsPageLayout miniTitle={t("settings.navigation.agent")} title={t("settings.navigation.agent")} contentMode="flow" contentClassName="space-y-4 pt-6">
     <AgentModelSettings />
+    {contextOpen && <ContextPreferencesDialog onClose={() => setContextOpen(false)} />}
     <SectionCard title={t("settings.agentExecution.runtimeTitle")} divided>
+      <SectionCardRow>
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-text-primary">{t("settings.contextAllocation.title")}</div>
+          <div className="mt-0.5 text-xs leading-5 text-text-secondary">{t("settings.contextAllocation.hint")}</div>
+        </div>
+        <Button size="sm" variant="secondary" aria-haspopup="dialog" onClick={() => setContextOpen(true)}>
+          {t("settings.contextAllocation.open")}
+        </Button>
+      </SectionCardRow>
       {settings&&levels.length>1&&<SectionCardRow>
         <div className="min-w-0 text-sm font-medium text-text-primary">{t("settings.agentExecution.threadStrength")}</div>
         <div className="w-[168px] max-w-[40vw] shrink-0"><Select compact ariaLabel={t("settings.agentExecution.defaultStrength")} value={strength}

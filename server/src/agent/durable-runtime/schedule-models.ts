@@ -5,9 +5,11 @@ import {
   type Model,
   type Models,
   type ModelsRequestTransforms,
+  type StreamOptions,
 } from "pi-ai-durable";
 import type { ModelRef } from "@earendil-works/pi-durable";
-import { assertScheduleAuthority } from "@/schedules/authority";
+import { monitorAcknowledgement } from "@/schedules/read-delivery";
+import { assertScheduleAuthority, confirmMonitorRead } from "@/schedules/authority";
 import { isAgentRunCancellationRequested } from "../run-control";
 import { agentRunStore } from "../run-store";
 import type { DurableHostContext } from "./host-context";
@@ -39,18 +41,35 @@ export function scheduledModels(state: DurableHostContext, models: Models, resol
 
   function guarded(
     model: Model<Api>,
-    options: (ModelsRequestTransforms & { signal?: AbortSignal }) | undefined,
-    start: (current: Models, guard: ModelsRequestTransforms) => AssistantMessageEventStream,
+    options: (ModelsRequestTransforms & Pick<StreamOptions, "signal" | "onPayload" | "maxTokens">) | undefined,
+    start: (current: Models, guard: ModelsRequestTransforms & Pick<StreamOptions, "onPayload">) => AssistantMessageEventStream,
   ) {
     // lazyStream turns refusal into a native error without contacting a
     // provider. Check again after asynchronous auth, just before dispatch.
+    let delivered: ReturnType<typeof monitorAcknowledgement>;
+    // Durable summary requests carry their own explicit maxTokens.
+    const monitor = source?.purpose === "monitor" && options?.maxTokens === undefined ? source : undefined;
+    const capture: StreamOptions["onPayload"] = monitor && (async (payload, actual) => {
+      const final = await options?.onPayload?.(payload, actual) ?? payload;
+      delivered = monitorAcknowledgement(monitor, state.runId, final);
+      return final;
+    });
     return lazyStream(model, async () => start(await authorize(model), {
+      ...(monitor && { onPayload: capture }),
       async transformHeaders(headers) {
         const resolved = options?.transformHeaders ? await options.transformHeaders(headers) : headers;
         await authorize(model);
         return resolved;
       },
-    }), undefined, options?.signal);
+    }), {
+      onResult(result) {
+        if (!delivered || !source || options?.signal?.aborted ||
+            (result?.stopReason !== "stop" && result?.stopReason !== "toolUse")) return;
+        if (agentRunStore.get(state.runId)?.status !== "running" ||
+            isAgentRunCancellationRequested(state.runId, state.runControlLeaseId)) return;
+        confirmMonitorRead(source, state.runId, delivered);
+      },
+    }, options?.signal);
   }
 
   const scoped: Models = Object.create(models);

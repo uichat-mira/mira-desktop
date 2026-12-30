@@ -12,6 +12,8 @@ import {
 import { forbidden } from "@/utils/route-errors";
 import type { Definition } from "./definition";
 import { currentScheduleSession } from "./session";
+import { getHarnessLlmContentText, type HarnessLlmContent } from "@/harness/llm-content";
+import { registerReadPage, type monitorAcknowledgement } from "./read-delivery";
 import { scheduledRead } from "./read-scope";
 
 export type ScheduleSource = {
@@ -176,12 +178,12 @@ export function fileDigest(text: string) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-export async function withScheduleRead<T extends { status: string; toolIsError?: boolean }>(
+export async function withScheduleRead<T extends { status: string; toolIsError?: boolean; llmContent?: HarnessLlmContent }>(
   source: ScheduleSource,
   runId: string,
   invoke: () => Promise<T>,
 ): Promise<T> {
-  let recordPage: (() => void) | undefined;
+  let recordPage: ((text: string) => void) | undefined;
   const result = await scheduledRead.run(async (path) => {
     // Reuse the workspace's bounded, descriptor-checked reader. Never reopen a
     // model-chosen path through the generic file or skill URI implementations.
@@ -208,20 +210,28 @@ export async function withScheduleRead<T extends { status: string; toolIsError?:
       return denied();
     return {
       text,
-      onPage({ startLine, endLine, totalLines }) {
-        // Only successful contiguous pages count. Reading the last page or
-        // returning early must not consume unseen changes.
-        recordPage = () =>
-          db
-            .prepare(
-              `UPDATE schedule_occurrences SET
-          source_offset=max(source_offset,?),source_read=CASE WHEN ?=? THEN 1 ELSE source_read END
-          WHERE run_id=? AND owner=? AND fingerprint=? AND source_offset>=?`,
-            )
-            .run(endLine, endLine, totalLines, runId, source.owner, digest, startLine - 1);
+      onPage(page) {
+        recordPage = projected => registerReadPage(source, runId, digest, page, projected);
       },
     };
   }, invoke);
-  if (result.status === "completed" && !result.toolIsError) recordPage?.();
+  if (result.status === "completed" && !result.toolIsError && !result.llmContent?.truncated)
+    recordPage?.(getHarnessLlmContentText(result.llmContent));
   return result;
+}
+
+export function confirmMonitorRead(source: ScheduleSource, runId: string, acknowledge: NonNullable<ReturnType<typeof monitorAcknowledgement>>) {
+  const db = getSqlite();
+  // A plan can be edited or revoked between dispatch and model success.
+  try { verifyBinding(source, runId); } catch { return; }
+  const current = db.prepare(`SELECT source_offset, fingerprint FROM schedule_occurrences
+    WHERE run_id=? AND owner=? AND plan_id=? AND source_revision=? AND decision='admitted'
+    AND source_read IS NULL AND fingerprint IS NOT NULL`).get(runId, source.owner, source.planId, source.revision) as
+    { source_offset: number; fingerprint: string } | undefined;
+  if (!current) return;
+  const { line, complete } = acknowledge(current.source_offset, current.fingerprint);
+  if (line <= current.source_offset) return;
+  db.prepare(`UPDATE schedule_occurrences SET source_offset=?, source_read=?
+    WHERE run_id=? AND owner=? AND fingerprint=? AND source_offset=? AND source_read IS NULL`)
+    .run(line, complete ? 1 : null, runId, source.owner, current.fingerprint, current.source_offset);
 }

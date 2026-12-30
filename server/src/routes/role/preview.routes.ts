@@ -16,6 +16,7 @@ const draft = z.object({
     style: z.string(),
     constraints: z.string(),
   }).partial().strict(),
+  profileRoleId: z.string().trim().min(1).max(128).optional(),
   preferencesRoleId: z.string().trim().min(1).max(128).optional(),
   revisionId: z.string().trim().min(1).max(128).optional(),
 }).strict();

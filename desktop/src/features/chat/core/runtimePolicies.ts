@@ -99,6 +99,12 @@ export const createDesktopComposerActions = (): ChatComposerAction[] => [
     title: "Open role picker",
   },
   {
+    id: "context-budget",
+    kind: "command",
+    label: "Context allocation",
+    title: "Adjust conversation context",
+  },
+  {
     id: "context-summary",
     kind: "command",
     label: "Context summary",

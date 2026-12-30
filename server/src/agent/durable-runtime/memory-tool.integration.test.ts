@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { replaceContextPreferences } from "@/db/repositories/context-preferences";
 import { utilityModel } from "@/language-models/utility-model";
 import { finishPreference, recoverPreferences } from "./preference-task";
 import { cancelDurableChat, durableChatStorageRoot } from "./chat-transport";
@@ -50,6 +51,7 @@ let termination: "failed" | "cancelled" | "filtered" | undefined;
 let beforeCall: (() => Promise<unknown>) | undefined;
 const model = http.createServer(async (req, res) => {
   let body = "";
+  req.setEncoding("utf8");
   for await (const chunk of req) body += chunk;
   const names =
     JSON.parse(body).tools?.map((t: { function: { name: string } }) => t.function.name) ?? [];
@@ -718,7 +720,8 @@ it("does not authorize a quotation or an invented confirmation in model argument
   expect(service.buildContextSync(userId).recordCount).toBe(0);
 }, 30000);
 
-it("withdraws whole oversized memory records on a later request in the same Pi run", async () => {
+it.each([undefined, 1050])("withdraws complete memory records on a later request in the same Pi run (cap=%s)", async cap => {
+  if (cap) replaceContextPreferences(userId, undefined, { memory: { maxTokens: cap } });
   const rows = Array.from({ length: 6 }, (_, i) =>
     `签印起点${i}：` + "装订要求".repeat(78) + `\n签印终点${i}`,
   );
@@ -735,7 +738,8 @@ it("withdraws whole oversized memory records on a later request in the same Pi r
   for (const { body } of calls.slice(0, 2)) {
     const seen = rows.filter((_, i) => body.includes("签印起点" + i));
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen.length).toBeLessThan(rows.length);
+    if (cap) expect(seen.length).toBeLessThan(rows.length);
+    else expect(seen).toEqual(rows);
     for (const row of seen) expect(body).toContain(JSON.stringify(row).slice(1, -1));
   }
   expect(calls[2].body).toContain(request);

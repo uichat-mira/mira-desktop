@@ -428,6 +428,7 @@ export interface AgentRunRuntimeInput {
   // Frozen at admission. Historical Durable runs without this field enabled Child.
   durableChildEnabled?: boolean;
   /** Frozen account-owned Pi provider identity, never credentials. */
+  contextPreferences?: import("@ui-chat-mira/core/context-preferences").ContextPreferenceLayers;
   nativeModelProvider?: string;
   /** Original local Desktop login. A live session is still required to draft or confirm. */
   /** Set only by the local Desktop send path, never by a Host append. */

@@ -10,7 +10,9 @@ import i18n from "@/shared/i18n";
 function failure(error: unknown) {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case "PERSONA_BUDGET_EXCEEDED": return "budgetExceeded";
+      case "PERSONA_BUDGET_EXCEEDED": return error.errors?.[0]?.source === "context" ? "contextLimit" : "budgetExceeded";
+      case "ROLE_PREVIEW_WINDOW_REQUIRED": return "windowRequired";
+      case "ROLE_PREVIEW_CONTEXT_SPACE": return "contextSpace";
       case "ROLE_PREVIEW_OUTPUT_BUDGET": return "outputBudget";
       case "ROLE_PREVIEW_UNAVAILABLE": return "unavailable";
       case "ROLE_PREVIEW_TIMEOUT": return "timeout";
@@ -26,7 +28,7 @@ function failure(error: unknown) {
 }
 
 type Turn = { question: string; reply: TrialReply };
-type Attempt = { question: string; retry: boolean; stopping?: boolean; error?: ReturnType<typeof failure> };
+type Attempt = { question: string; retry: boolean; deficit?: number; stopping?: boolean; error?: ReturnType<typeof failure> };
 
 function release(id: string) {
   void closePreviewSession(id).catch(() => message.warning(i18n.t("roles:preview.closeFailed")));
@@ -137,7 +139,9 @@ export function useRolePreview() {
       if (pending.current !== request || request.stopping) return false;
       const reason = failure(error);
       if (reason === "unavailable") setModel(null);
-      setAttempt({ question, retry, error: reason });
+      const deficit = error instanceof ApiError ? error.errors?.[0]?.deficit : undefined;
+      setAttempt({ question, retry, error: reason,
+        ...(Number.isSafeInteger(deficit) && deficit > 0 && { deficit }) });
       return false;
     } finally {
       if (pending.current === request && !request.stopping) pending.current = null;

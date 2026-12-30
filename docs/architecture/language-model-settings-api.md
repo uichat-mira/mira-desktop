@@ -83,9 +83,9 @@ related:
 | 显式任务上限 | 保留原生摘要等请求自带的上限。Claude 按本次上限约束思考与回答的合计，不修改注册模型 |
 | 协议字段冲突 | 上限被移除、被抬高、出现多个字段或越过 Pi 允许的量时拒发。模板本来就省略可选字段且用户未指定时允许省略 |
 | 固定思考预算 | 共享上限须留出 Pi 的 `MIN_ANSWER_TOKENS`。Anthropic 的 `enabled` 还要求思考量至少为 1,024，`adaptive` 不套用此下限 |
-| 普通回答 | P0 暂按收紧幅度判断。仅当损失量至少等于剩余量，且剩余量低于 Pi 的回答预留时拦截。未指定上限且只知道窗口时，用本地回答预留比较窗口余量。后续由 [#835](https://github.com/uichat-mira/mira-desktop/issues/835) 的单轮规划接管 |
+| 普通回答 | [输入规划](context-budget-runtime.md)已计入输出目标和适配器余量。最终展开量还会重新校验。普通回答须至少容纳 Pi 最低回答目标与有效上限一半向下取整加一中的较小值。只知窗口时采用本地预留计算 |
 
-正式对话在被拦截时说明空间不足或设置冲突。试聊返回 `ROLE_PREVIEW_OUTPUT_BUDGET`，保留可用分支。每次绑定只在内存保留主答的输入估算、请求量、Pi 收紧值、协议上限和显式思考量。子任务、摘要不覆盖主答。发生截断时只呈现可确定的协议上限。错误不回显模型收到的内容。
+正式对话在被拦截时说明空间不足或设置冲突。试聊返回 `ROLE_PREVIEW_OUTPUT_BUDGET`，保留可用分支。绑定在内存中计算当轮数字，终态仅传递脱敏的 `contextReceipt`，私聊可在回复下方查看[上下文详情](context-preferences.md)。子任务、摘要不覆盖主答。发生截断时只呈现可确定的协议上限。错误不回显模型收到的内容。
 
 本机复验可运行 `pnpm --dir server exec vitest run src/language-models/ src/agent/durable-runtime/output-budget.test.ts src/routes/role/preview.routes.test.ts`。使用隔离数据、内存传输或本机受控端点，覆盖协议字段、原生阻塞压缩、实际截断回执与拒发。
 

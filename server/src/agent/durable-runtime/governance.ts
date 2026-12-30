@@ -30,6 +30,8 @@ import type { AgentToolExposureState } from "../types";
 import type { TerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 
 import { skillReadScope, parseSkillPath, type SkillReadInvocation } from "@/skills/native-read";
+import { estimateTextAndImageContentTokens } from "pi-ai-durable/utils/estimate";
+import { nativePageLimits } from "@/tools/core/model-page";
 import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
 import { createDurableCapabilitySections } from "./capability-projection";
@@ -261,6 +263,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     const registration = defineTool({
         name: names.name(meta.toolId)!,
         description: meta.description,
+        outputLimits: nativePageLimits,
         parameters: source ? {
           ...schema, properties: Object.assign({}, schema.properties, { path: { type: "string", description: meta.description } }),
         // A private follow-up is journalled with empty arguments. The model
@@ -322,7 +325,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             ? result.reconciliation : undefined;
           const ref=result.images?.length?(await api.agent(context)).model:undefined;
           const imageModel=ref?api.models.getModel(ref.provider,ref.modelId):undefined;
-          const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal,imageModel);
+          const projected=await projectNativeResult(result.text,result.images??[],options.vision===true,context.abortSignal,imageModel,state.toolResultRoom?.());
+          state.consumeToolResult?.(estimateTextAndImageContentTokens(projected.output));
           const sources = result.status === "completed" ? builtinSources(meta.toolId, result.text) : undefined;
           const details = {
             ...(sources?.length ? {sources} : {}),

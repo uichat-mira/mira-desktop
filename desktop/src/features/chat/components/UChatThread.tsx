@@ -33,6 +33,7 @@ import {
   resolveActiveRoleId,
 } from "./roleChatState";
 import { useOpenCreateWorkspace } from "./ChatWorkspacesProvider";
+import ContextPreferencesDialog from "@/features/context/ContextPreferencesDialog";
 import ThreadContextSummaryModalContent from "./ThreadContextSummaryModalContent";
 import {
   synthesizeChatMessageTts,
@@ -94,6 +95,8 @@ function DesktopThread() {
   const { t } = useTranslation();
   const runtime = useChatRuntime();
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
+  const [contextThread, setContextThread] = useState<string | null>(null);
+  useEffect(() => { setContextThread(null); }, [activeThreadId]);
   const activeThread = useChatRuntimeSelector(state => state.threads.find(thread => thread.id === state.activeThreadId) ?? null);
   const composer = useChatRuntimeSelector((state) => state.composer);
   const currentThreadRunStatus = useChatRuntimeSelector((state) => getThreadRunStatus(state, state.activeThreadId));
@@ -263,6 +266,13 @@ function DesktopThread() {
 
     if (action.id === "workspace-create") {
       openCreateWorkspace();
+      return;
+    }
+
+    if (action.id === "context-budget") {
+      if (activeThreadId && activeThread && !historicalKnowledgeThread && !activeThread.metadata?.temporary) {
+        setContextThread(activeThreadId);
+      }
       return;
     }
 
@@ -439,9 +449,15 @@ function DesktopThread() {
             ...capabilities, composerActions: capabilities.composerActions?.filter(action => action.kind === 'attachment'),
           } : {
             ...capabilities,
-            composerActions: capabilities.composerActions?.map(action => action.id === "role-picker"
-              ? { ...action, label: t("chat.thread.roles.title"), title: t("chat.thread.roles.title"), disabled: !allowPersona || persona.busy }
-              : action),
+            composerActions: capabilities.composerActions?.map(action => {
+              if (action.id === "context-budget") {
+                const label = t("settings.contextAllocation.title");
+                return { ...action, label, title: label, disabled: !activeThread || historicalKnowledgeThread || modelSaving };
+              }
+              return action.id === "role-picker"
+                ? { ...action, label: t("chat.thread.roles.title"), title: t("chat.thread.roles.title"), disabled: !allowPersona || persona.busy }
+                : action;
+            }),
           }}
           placeholder={historicalKnowledgeThread ? t("chat.thread.legacyKnowledgeReadOnly") : placeholder}
           isComposerDisabled={isComposerDisabled || historicalKnowledgeThread}
@@ -507,6 +523,10 @@ function DesktopThread() {
       </DesktopChatMessageExtensionsProvider>
       </MemorySourceNavigation.Provider>
       </AgentExecutionComposerContext.Provider>
+
+      {contextThread && contextThread === activeThreadId && (
+        <ContextPreferencesDialog threadId={contextThread} onClose={() => setContextThread(null)} />
+      )}
 
       {persona.open && (
         <PersonaPicker picker={persona} threadId={activeThreadId} running={inFlight} actor={actor} />

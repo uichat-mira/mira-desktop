@@ -34,7 +34,7 @@ import { badRequest, notFound, createRouteError } from "@/utils/route-errors";
 
 export const isDurableChatRun=(run:AgentRun)=>run.runtimeInput?.durableCandidate===true;
 type NativeHandle=Awaited<ReturnType<typeof openConfiguredDurableApprovalMain>>;
-type PublicRunInput=Pick<AgentRunRuntimeInput,"desktopOrigin"|"roleBinding"|"persona"|"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider">;
+type PublicRunInput=Pick<AgentRunRuntimeInput,"desktopOrigin"|"roleBinding"|"persona"|"memoryScope"|"channelAccess"|"messages"|"requestContextMessages"|"params"|"workspaceRoot"|"requestedToolGroupIds"|"durableChildEnabled"|"nativeModelProvider"|"contextPreferences">;
 // Visibility belongs to the authenticated reader, including when a different
 // device reattaches to a run that started locally.
 function readerFrame(frame:DurablePublicFrame,local:boolean):DurablePublicFrame {

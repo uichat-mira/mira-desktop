@@ -156,6 +156,7 @@ function bindPersona(scene: Scene, instructions?: { text: string; revision: numb
   return { roleBinding: binding, persona: { ...compilePersona({ ...source!, instructions }, 1200).snapshot, ...snapshot } };
 }
 type SessionOptions = {
+  memoryLimit?: number;
   window?: number;
   disabled?: boolean;
   child?: boolean;
@@ -174,7 +175,9 @@ function run(scene: Scene, responses: Responses, options: SessionOptions = {}) {
     audience: "desktop" as const,
     ...(options.disabled ? { disabled: true } : { access: service.accessState(userId).access }),
   };
-  const runtimeInput = { messages, requestContextMessages, workspaceRoot: root, memoryScope, ...options.role };
+  const runtimeInput = { messages, requestContextMessages, workspaceRoot: root, memoryScope, ...options.role,
+    ...(options.memoryLimit && { contextPreferences: { account: { memory: { maxTokens: options.memoryLimit } }, thread: {} } }),
+  };
   const goal = createAgentGoal(messages.at(-1)!.content);
   const owner = agentRunStore.create({ userId, threadId, goal, runtimeInput });
   agentRunStore.update(owner.id, { status: "running" });
@@ -593,8 +596,15 @@ test("native compaction cannot republish a summary made stale while the summariz
   for (const request of afterward) {
     expect(request.match(stale)?.[0]).toBeUndefined();
   }
-  expect(afterward.at(-1)).toContain(signature);
-  expect(afterward.at(-1)).toContain(correction);
+  // A background summary can finish after the last owner generation.
+  // The withdrawal above applies to *all* requests. Only the owner
+  // generation is entitled to the private replacement.
+  const ownerRequests = afterward.filter(request => !request.includes("context summarization assistant"));
+  expect(ownerRequests.length).toBeGreaterThan(0);
+  for (const request of ownerRequests) {
+    expect(request).toContain(signature);
+    expect(request).toContain(correction);
+  }
 }, 30000);
 
 test("closing memory before a retry discards the private system projection even if enabled again", async () => {
@@ -751,7 +761,7 @@ test.each([false, true])("only complete private records survive budgeting and a 
       return fauxAssistantMessage("", { stopReason: "error", errorMessage: "fetch failed" });
     },
     fauxAssistantMessage("Closed."),
-  ], { role });
+  ], { role, memoryLimit: 1050 });
   expect(sent).toHaveLength(2);
   for (const request of sent) expect(request.includes("当前对话身份")).toBe(withRole);
   const seen = long.filter((_, i) => sent[0].includes("偏好起点" + i));
@@ -769,7 +779,9 @@ test.each([false, true])("only complete private records survive budgeting and a 
 test("a clipped summary never enters native instructions, even when the memory view is live", async () => {
   const scene = await setup();
   scene.requestContextMessages[1].content = createThreadContextSummaryPrompt("摘要裁剪标记".repeat(350));
-  const { sent } = await execute(scene, [fauxAssistantMessage("ok")]);
+  const wide = await execute(scene, [fauxAssistantMessage("ok")]);
+  expect(wide.sent[0]).toContain("摘要裁剪标记".repeat(350));
+  const { sent } = await execute(scene, [fauxAssistantMessage("ok")], { memoryLimit: 1050 });
   expect(sent[0]).not.toContain("摘要裁剪标记");
   expect(sent[0]).toContain(signature);
   expect(sent[0]).toContain("SYSTEM_KEEP");

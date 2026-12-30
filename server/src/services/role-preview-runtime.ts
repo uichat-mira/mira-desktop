@@ -4,7 +4,7 @@ import { collapseSystemMessages, normalizeContext, type Context, type Models } f
 import { readNativeAnswer } from "@/agent/durable-runtime/native-answer";
 import { isOutputBudgetFailure, OutputBudgetError } from "@/language-models/output-budget";
 import { assertModelSend, beforeModelSend } from "@/language-models/request-guard";
-import { estimateMessagesTokens } from "./context-budget";
+import { messagesCost } from "./context-budget/allocation";
 
 export type PreviewHead = {
   conversation: Conversation;
@@ -98,7 +98,7 @@ export class PreviewRuntime {
       if (!message || message.stopReason !== "stop" || !text.trim()) throw Error("Incomplete answer");
       const { input, output, totalTokens } = message.usage;
       // Match formal history. Provider usage may include non-replayed reasoning.
-      const historyTokens = (parent?.historyTokens ?? 0) + estimateMessagesTokens([
+      const historyTokens = (parent?.historyTokens ?? 0) + messagesCost([
         { role: "user", content: question }, { role: "assistant", content: text },
       ]);
       return { head: { conversation, answer, historyTokens }, reply: { text, usage: { input, output, totalTokens } } };

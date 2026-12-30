@@ -136,7 +136,7 @@ function snapshot(state: DurableHostContext) {
       i === state.messages.length - 1 ||
       (!revoked && !evidence.omit({ ...m, content: messageText(m) })),
   );
-  const input = { messages, requestContextMessages, persona: state.persona };
+  const input = { messages, requestContextMessages, persona: state.persona, contextPreferences: state.contextPreferences };
   const renderMemory = (remaining: number) => view ? memoryText(view, current, remaining) : "";
   return { view, input, renderMemory, hasPrivate: parts.length > 0, revoked, affected, evidence, current };
 }
@@ -172,7 +172,7 @@ function projectInstructions(
   // Pre-slot Runs cannot prove the boundaries of their old root preface.
   // Only the host's admission record can supply the original budget.
   if (!isSlot || root.budget === undefined) return null;
-  const system = packSystemPreface(input, root.budget, renderMemory).map(messageText).join("\n\n");
+  const system = packSystemPreface(input, root.budget, renderMemory, root.shares).map(messageText).join("\n\n");
   return system ? instructions(system) : null;
 }
 

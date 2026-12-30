@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
-import { fauxAssistantMessage } from "pi-ai-durable/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "pi-ai-durable/providers/faux";
 import { beforeEach, expect, test, vi } from "vitest";
 import { resolveMainModel } from "./main-model";
 import { isOutputBudgetFailure, OutputBudgetError } from "./output-budget";
@@ -44,6 +44,70 @@ beforeEach(() => {
 function input(characters = 32) {
   return { messages: [{ role: "user" as const, content: "a".repeat(characters), timestamp: 1 }] };
 }
+
+const proposal = { current: 8, persona: 0, history: 0, memory: 0, background: 0,
+  omitted: 0, flexible: 3000, answer: 1024 };
+
+function turnWithTools(count: number) {
+  const calls = Array.from({ length: count }, (_, i) => fauxToolCall("inspect", { page: i }, { id: "page-" + i }));
+  return { messages: [
+    ...input().messages,
+    fauxAssistantMessage(calls, { stopReason: "toolUse" }),
+    ...calls.map(call => ({
+      role: "toolResult" as const, toolCallId: call.id, toolName: call.name, timestamp: 3, isError: false,
+      content: [{ type: "text" as const, text: "private".repeat(15) }],
+    })),
+  ] };
+}
+
+test("charges multiple complete receipts once, rejects the aggregate and keeps child room separate", async () => {
+  const { models, sourceModel, outputGuard } = resolveMainModel(1);
+  outputGuard.trackRoot("main");
+  outputGuard.setPlan({ ...proposal, toolLimit: 70 });
+  const child = outputGuard.trackChild("child", 125);
+  const send = (count: number, sessionId = "main") =>
+    models.completeSimple(sourceModel, turnWithTools(count), { sessionId, maxRetries: 0 });
+  await send(2);
+  expect(fixture.requests).toHaveLength(1);
+  expect(outputGuard.receipt()).toMatchObject({ tools: 60, toolLimit: 70 });
+  expect(outputGuard.toolResultRoom).toBe(10);
+  outputGuard.consume(9);
+  expect(outputGuard.toolResultRoom).toBe(1);
+  await send(3, "child");
+  expect(child.toolResultRoom()).toBe(35);
+  child.consumeToolResult(10);
+  expect(child.toolResultRoom()).toBe(25);
+  expect(outputGuard.toolResultRoom).toBe(1);
+  const rejected = await send(3);
+  expect(rejected.stopReason).toBe("error");
+  expect(fixture.requests).toHaveLength(2);
+  expect(outputGuard.receipt()).toMatchObject({ tools: 90, deficit: 20, reduction: "tools" });
+  expect(outputGuard.receipt()).not.toHaveProperty("wire");
+  expect(JSON.stringify(outputGuard.receipt())).not.toMatch(/private|inspect|page/);
+  await send(1);
+  expect(outputGuard.receipt()?.wire).toBe(2048);
+  expect(outputGuard.toolResultRoom).toBe(40);
+});
+
+test("expanded private material cannot hide behind a short earlier usage prefix or a late schema", async () => {
+  const { models, sourceModel, outputGuard } = resolveMainModel(1);
+  outputGuard.trackRoot("main");
+  outputGuard.setPlan(proposal);
+  const prior = fauxAssistantMessage("ack");
+  prior.usage.input = prior.usage.totalTokens = 5;
+  const options = { maxRetries: 0, sessionId: "main" };
+  const ctx = { messages: [...input(13300).messages, prior, ...input().messages] };
+  const stale = await models.completeSimple(sourceModel, ctx, options);
+  expect(stale.stopReason).toBe("error");
+  expect(outputGuard.receipt()?.input).toBeGreaterThan(3800);
+  const late = await models.completeSimple(sourceModel, input(), { ...options,
+    onPayload: payload => ({ ...(payload as object), tools: [{ name: "private-schema", description: "x".repeat(14800) }] }),
+  });
+  expect(late.stopReason).toBe("error");
+  expect(outputGuard.receipt()?.schemas).toBeGreaterThan(4096);
+  expect(JSON.stringify(outputGuard.receipt())).not.toContain("private-schema");
+  expect(fixture.requests).toHaveLength(0);
+});
 
 const protocols = ["openai-completions", "openai-responses", "anthropic-messages"] as const;
 test.each(protocols)("blocks a starved %s generation before fetch", async api => {

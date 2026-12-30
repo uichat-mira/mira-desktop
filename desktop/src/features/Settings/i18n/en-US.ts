@@ -1,5 +1,8 @@
+import { contextEn } from "@/features/context/i18n";
+
 const settingsPending = {
   settings: {
+    contextAllocation: contextEn,
     about: {
       linkCopied: "Link copied",
       linkCopyFailed: "Failed to copy link",

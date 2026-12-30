@@ -11,19 +11,20 @@ const makeMessage = (role: NormalizedChatMessage["role"], content: string) => ({
 });
 
 describe("contextBudgetService", () => {
-  it("uses supplied limits, never a name prefix, while preserving the plain chat partitions", () => {
+  it("uses supplied limits, never a name prefix, without fixed plain chat partitions", () => {
     const policy = (model: string, contextWindow?: number) => getContextBudgetPolicy({
       name: "plain-chat", model, contextWindow, params: { maxTokens: 16384 },
     });
     const unknown = policy("unlisted");
     expect(unknown).toMatchObject({
       modelContextTokens: 8192, reservedOutputTokens: 1024,
-      prefaceMaxTokens: 1200, historyMaxTokens: 6000,
+      prefaceMaxTokens: 7168, historyMaxTokens: 7168,
     });
     for (const model of ["qwen2.5:relay", "gpt-4.1-relay", "gpt-4o-relay", "gpt-5-relay"]) {
       expect(policy(model)).toEqual(unknown);
       expect(policy(model, 65536)).toEqual({
-        ...unknown, modelContextTokens: 65536, reservedOutputTokens: 16384,
+        ...unknown, modelContextTokens: 65536, reservedOutputTokens: 5120,
+        prefaceMaxTokens: 60416, instructionMaxTokens: 60416, historyMaxTokens: 60416,
       });
     }
   });
