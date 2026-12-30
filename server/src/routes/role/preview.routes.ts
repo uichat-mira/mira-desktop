@@ -1,11 +1,14 @@
 import type { FastifyInstance } from "fastify";
+import { agentLanguageModelBindingInputSchema } from "@/language-models/config";
 import { z } from "zod";
 import { previewIdentity, previewModel, previewRole, runPreviewTurn } from "@/services/role-preview";
 import { PreviewSessions } from "@/services/role-preview-sessions";
 import { badRequest, routeHandler } from "@/utils/route-errors";
 import { success } from "@/utils/index";
 
+const binding = agentLanguageModelBindingInputSchema.shape.binding.unwrap();
 const draft = z.object({
+  binding: binding.optional(),
   name: z.string().trim().min(1),
   prompt: z.object({
     description: z.string(),
@@ -34,8 +37,11 @@ export function registerRolePreviewRoutes(app: FastifyInstance) {
   const sessions = new PreviewSessions();
   app.addHook("onClose", () => sessions.shutdown());
 
-  app.get("/roles/preview/model", routeHandler("Failed to read preview model", async request =>
-    success(previewModel(request.authUser!.id)),
+  app.get("/roles/preview/model", routeHandler("Failed to read preview model", async request => {
+    const query = z.union([binding, z.object({}).strict()]).safeParse(request.query);
+    if (!query.success) throw badRequest("Invalid preview model");
+    return success(previewModel(request.authUser!.id, "providerId" in query.data ? query.data : undefined));
+  },
   ));
   app.post("/roles/preview/sessions", routeHandler("Failed to open preview", async request => {
     const input = draft.safeParse(request.body);

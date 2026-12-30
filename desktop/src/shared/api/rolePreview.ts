@@ -1,3 +1,4 @@
+import type { AgentLanguageModelBinding } from "@ui-chat-mira/core/language-models";
 import type { ContextReceipt } from "@ui-chat-mira/core/durable-events";
 import type { PersonaCoverage } from "@ui-chat-mira/core";
 import { del, get, post } from "@/shared/lib/request";
@@ -13,6 +14,7 @@ export type TrialReply = TrialModel & {
   session?: TrialSession;
 };
 export type TrialDraft = Pick<RoleContent, "name" | "prompt"> & {
+  binding?: AgentLanguageModelBinding;
   profileRoleId?: string;
   preferencesRoleId?: string;
   revisionId?: string;
@@ -22,8 +24,8 @@ export type TrialInput = TrialDraft & {
   session?: Pick<TrialSession, "id" | "revision"> & { retry?: true };
 };
 
-export const getPreviewModel = (signal: AbortSignal) =>
-  get<TrialModel>("/roles/preview/model", { signal });
+export const getPreviewModel = (signal: AbortSignal, binding?: AgentLanguageModelBinding) =>
+  get<TrialModel>("/roles/preview/model" + (binding ? "?" + new URLSearchParams(binding) : ""), { signal });
 
 export const openPreviewSession = (draft: TrialDraft) =>
   post<TrialSession>("/roles/preview/sessions", draft);

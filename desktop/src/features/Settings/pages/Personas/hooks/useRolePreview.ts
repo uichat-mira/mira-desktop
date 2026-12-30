@@ -36,7 +36,7 @@ function release(id: string) {
   void closePreviewSession(id).catch(() => message.warning(i18n.t("roles:preview.closeFailed")));
 }
 
-export function useRolePreview() {
+export function useRolePreview(binding?: TrialDraft["binding"], enabled = true) {
   const [model, setModel] = useState<TrialModel | null>();
   const [reload, setReload] = useState(0);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -47,15 +47,16 @@ export function useRolePreview() {
   const blocked = attempt?.error === "expired" || attempt?.error === "limit" || attempt?.error === "conflict";
 
   useEffect(() => {
+    if (!enabled) return;
     const request = new AbortController();
     setModel(undefined);
-    getPreviewModel(request.signal).then(value => {
+    getPreviewModel(request.signal, binding).then(value => {
       if (!request.signal.aborted) setModel(value);
     }).catch(() => {
       if (!request.signal.aborted) setModel(null);
     });
     return () => request.abort();
-  }, [reload]);
+  }, [reload, binding, enabled]);
 
   const dispose = useCallback(() => {
     pending.current?.controller.abort();
@@ -105,6 +106,7 @@ export function useRolePreview() {
 
   async function ask(draft: TrialDraft, question: string, continuous: boolean, retry = false) {
     if (!model || pending.current || blocked || !question || !draft.name.trim()) return false;
+    if (binding) draft = { ...draft, binding };
     const request = { controller: new AbortController(), stopping: false };
     pending.current = request;
     setAttempt({ question, retry });

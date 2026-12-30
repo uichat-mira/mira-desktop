@@ -14,7 +14,7 @@ import { attachCloudServices, cloudToolsFor } from "@/mcp/cloud-services";
 import { estimateMessagesTokens } from "@/services/context-budget";
 import { rolePreferencesService } from "@/services/role-preferences.service";
 import { roleService } from "@/services/role.service";
-import { fixtureMainModel } from "@/test-support/language-model-fixture";
+import { fixtureLanguageModelProvider, fixtureMainModel } from "@/test-support/language-model-fixture";
 import { account, closeMemoryRoutes, openMemoryRoutes, seedTurn } from "@/test-support/memory-routes";
 import roleRoute from "./index";
 
@@ -792,4 +792,71 @@ it("uses only opted-in owner generation parameters, bounded by the account ceili
   expect(capped.json().data.contextReceipt).toMatchObject({ requested: 222, wire: 222 });
   expect(requests.map(r => r.max_completion_tokens ?? r.max_tokens)).toEqual([321, 222]);
   expect(reads).not.toHaveBeenCalled();
+});
+
+it("isolates two selected providers, denies foreign choices and cancels only one side", async () => {
+  const { owner } = fixture;
+  const modelId = "gpt-4o";
+  const a = { providerId: fixtureMainModel(owner, base, modelId).id, modelId };
+  const foreign = { providerId: fixtureLanguageModelProvider(account().login.owner, base, [modelId]).id, modelId };
+  const second = http.createServer(async (req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const part of req) body += part;
+    other.push(JSON.parse(body));
+    if (other.length === 1) {
+      res.writeHead(400).end("SECRET-error");
+    } else {
+      waiting.resolve(res);
+    }
+  });
+  const waiting = Promise.withResolvers<http.ServerResponse>();
+  const other: Request[] = [];
+  second.listen(0, "127.0.0.1");
+  await once(second, "listening");
+  try {
+    const endpoint = "http://127.0.0.1:" + (second.address() as { port: number }).port + "/v1";
+    const b = { providerId: fixtureLanguageModelProvider(owner, endpoint, [modelId]).id, modelId };
+    const resolve = (binding: typeof a) => fixture.app.inject({
+      method: "GET", url: model + "?" + new URLSearchParams(binding), headers: fixture.user.headers,
+    });
+    expect((await resolve(b)).json().data.modelId).toBe(modelId);
+    expect((await resolve(foreign)).statusCode).toBe(503);
+    expect((await send({ ...draft, binding: foreign })).statusCode).toBe(503);
+    expect((await send({ ...draft, binding: { ...a, modelId: "not-listed" } })).statusCode).toBe(503);
+    expect((await send({ ...draft, binding: { ...a, endpoint } })).statusCode).toBe(400);
+    expect((await send({ ...draft, binding: b }, { "x-device": "1" })).statusCode).toBe(403);
+    expect([requests.length, other.length]).toEqual([0, 0]);
+
+    const left = { ...draft, binding: a, prompt: { persona: "left-only" } };
+    const right = { ...draft, binding: b, prompt: { persona: "right-only" } };
+    const [ok, failed] = await Promise.all([send(left), send(right)]);
+    expect(ok.json().data.usage).toMatchObject({ totalTokens: 28 });
+    expect(failed.statusCode).toBe(502);
+    expect(failed.body).not.toContain("SECRET");
+    expect(JSON.stringify(requests)).not.toContain("right-only");
+    expect(JSON.stringify(other)).not.toContain("left-only");
+    for (const request of [requests[0], other[0]]) {
+      expect(request.messages.filter(m => m.role !== "system")).toEqual([expect.objectContaining({
+        role: "user", content: draft.question,
+      })]);
+    }
+    const url = await fixture.app.listen({ port: 0, host: "127.0.0.1" });
+    const controller = new AbortController();
+    const pending = fetch(url + chat, {
+      method: "POST", headers: { ...fixture.user.headers, "content-type": "application/json" },
+      body: JSON.stringify(right), signal: controller.signal,
+    });
+    const closed = once(await waiting.promise, "close");
+    const sibling = send(left).then(result => result);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await closed;
+    expect((await sibling).statusCode).toBe(200);
+    expect([requests.length, other.length]).toEqual([2, 2]);
+    expect(agentLanguageModelBindings.get(owner).main).toEqual(a);
+  } finally {
+    second.closeAllConnections();
+    await new Promise<void>(resolve => second.close(() => resolve()));
+  }
 });

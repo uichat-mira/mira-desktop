@@ -81,7 +81,7 @@ function PersonaManager() {
           )}
           preview={preview && (snapshot || history) && !isLoading && failure !== "load" && (
             <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
-              onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
+              history={history} onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
               roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
               revisionId={snapshot?.revisionId} revisionLabel={previewLabel}
               onSwitch={previewChanged && !busy && draft?.name.trim() ? () => manager.startPreview() : undefined}

@@ -5,6 +5,7 @@ import NavigationCardTabs from "@/shared/ui/NavigationCardTabs";
 import { FIELD_META } from "../constants";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft, RoleField, RoleLlmProfile } from "../types";
+import RoleExamples from "./RoleExamples";
 import RoleLlmProfileCard from "./RoleLlmProfileCard";
 
 type Section = "identity" | "examples" | "model";
@@ -50,7 +51,7 @@ export default function RoleDocument({
         const Icon = FIELD_META[field].icon;
         const label = t("form." + field);
         const advanced = label + " · " + t("editorStudio.advanced");
-        return (
+        const editor = (
           <div key={field} className="relative border-b border-border py-3 last:border-0">
             <details open className="group">
               <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-ui-control pr-10 text-sm font-semibold text-text-primary focus-visible:ring-2 focus-visible:ring-primary/30 [&::-webkit-details-marker]:hidden">
@@ -73,6 +74,11 @@ export default function RoleDocument({
             </IconButton>
           </div>
         );
+        return field === "exampleDialogues" ? (
+          <RoleExamples key={field} value={draftValues[field]} onChange={value => onFieldChange(field, value)}>
+            {editor}
+          </RoleExamples>
+        ) : editor;
       })}
     />
   );

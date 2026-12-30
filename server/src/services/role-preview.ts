@@ -1,3 +1,4 @@
+import type { AgentLanguageModelBinding } from "@ui-chat-mira/core/language-models";
 import { resolveModelEffort } from "@ui-chat-mira/core/agent-effort";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint";
 import { compileTurnPersona } from "./turn-persona";
@@ -17,32 +18,32 @@ import { rolePreferencesService } from "./role-preferences.service";
 import { PreviewRuntime, type PreviewHead } from "./role-preview-runtime";
 import { expiredPreview } from "./role-preview-sessions";
 
-type Draft = Pick<PersonaSource, "name" | "prompt"> & { profileRoleId?: string; preferencesRoleId?: string; revisionId?: string };
+type Draft = Pick<PersonaSource, "name" | "prompt"> & { binding?: AgentLanguageModelBinding; profileRoleId?: string; preferencesRoleId?: string; revisionId?: string };
 type Preview = Draft & { question: string };
 
-function resolvePreview(userId: number, profileRoleId?: string) {
+function resolvePreview(userId: number, profileRoleId?: string, choice?: AgentLanguageModelBinding) {
   const role = profileRoleId ? roleRepository.findById(profileRoleId, userId) : undefined;
   const profileGrant = profileRoleId ? readRoleGrant(userId, profileRoleId) : undefined;
   if (profileRoleId && (!role || !profileGrant)) throw notFound("Persona profile not found");
   const contextPreferences = readContextPreferences(userId);
   const params = applyReplyLimit(contextPreferences, resolveThreadRoleLlmParams(profileRoleId ?? null, userId));
   try {
-    const binding = resolveMainModel(userId, params);
+    const binding = resolveMainModel(userId, choice ? { ...params, threadModel: choice } : params);
     const effort = resolveModelEffort(binding.effort, null, agentExecutionSettingsRepository.get(userId));
     return { binding, contextPreferences, profileGrant, display: { modelId: binding.model.modelId, effort } };
   } catch {
     throw createRouteError({
-      statusCode: 503, code: "ROLE_PREVIEW_UNAVAILABLE", message: "Check the main model in Settings.",
+      statusCode: 503, code: "ROLE_PREVIEW_UNAVAILABLE", message: "Check the preview model in Settings.",
     });
   }
 }
 
-export function previewModel(userId: number) {
-  return resolvePreview(userId).display;
+export function previewModel(userId: number, choice?: AgentLanguageModelBinding) {
+  return resolvePreview(userId, undefined, choice).display;
 }
 
-function select(userId: number, { name, prompt, preferencesRoleId, revisionId, profileRoleId }: Draft) {
-  const { binding, display, contextPreferences, profileGrant } = resolvePreview(userId, profileRoleId);
+function select(userId: number, { binding: choice, name, prompt, preferencesRoleId, revisionId, profileRoleId }: Draft) {
+  const { binding, display, contextPreferences, profileGrant } = resolvePreview(userId, profileRoleId, choice);
   const preferences = preferencesRoleId ? rolePreferencesService.get(preferencesRoleId, userId) : undefined;
   const grant = preferencesRoleId ? readRoleGrant(userId, preferencesRoleId) : undefined;
   if (preferences === null || grant === null) throw notFound("Persona preferences not found");

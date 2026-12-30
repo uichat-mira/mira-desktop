@@ -6,10 +6,13 @@ import SegmentedTabs from "@/shared/ui/SegmentedTabs";
 import { ROLE_FIELDS } from "../constants";
 import type { RoleDraft } from "../types";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
+import type { RoleHistory } from "@/shared/api/roles";
+import RoleComparison from "./RoleComparison";
 import RoleAvatar from "./RoleAvatar";
 import RolePreviewChat from "./RolePreviewChat";
 
 interface RolePreviewDrawerProps {
+  history?: RoleHistory;
   open: boolean;
   onStart?: () => void;
   changed?: boolean;
@@ -26,7 +29,9 @@ interface RolePreviewDrawerProps {
 export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
   const { open, roleName, prompt, roleId, onClose } = props;
   const t = useRoleTranslation();
-  const [mode, setMode] = useState<"chat" | "settings">("chat");
+  type Mode = "chat" | "settings" | "compare";
+  const [mode, setMode] = useState<Mode>("chat");
+  const [visited, setVisited] = useState(false);
   // Only the last question can be explicitly reused. The response, consent,
   // request and draft live in the keyed panel for this one preview.
   const [lastQuestion, setLastQuestion] = useState("");
@@ -41,8 +46,12 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
   );
   const content = (
     <div className="flex h-full min-h-0 flex-col items-start gap-4">
-      <SegmentedTabs<"chat" | "settings"> value={mode} onChange={setMode} items={[
+      <SegmentedTabs<Mode> size="sm" value={mode} onChange={next => {
+        if (next === "compare") setVisited(true);
+        setMode(next);
+      }} items={[
         { value: "chat", label: t("preview.chat") },
+        ...(props.onStart ? [{ value: "compare" as const, label: t("compare.title") }] : []),
         { value: "settings", label: t("preview.local") },
       ]} />
       {open && (
@@ -51,6 +60,12 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
             revisionId={props.revisionId} revisionLabel={props.revisionLabel}
             roleId={roleId} roleName={roleName} roleAvatarSrc={props.roleAvatarSrc ?? null}
             prompt={prompt} lastQuestion={lastQuestion} rememberQuestion={setLastQuestion} />
+        </div>
+      )}
+      {open && visited && (
+        <div hidden={mode !== "compare"} className="min-h-0 w-full flex-1 overflow-y-auto">
+          <RoleComparison history={props.history} snapshot={{ name: roleName, prompt, revisionId: props.revisionId }}
+            label={props.revisionLabel ?? t("status.draft")} />
         </div>
       )}
       {mode === "settings" && (

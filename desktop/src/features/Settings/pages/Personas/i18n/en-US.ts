@@ -7,6 +7,17 @@ import { versionsEn } from "./versions";
 const roleTranslations = {
   library: libraryEn,
   editorStudio: editorStudioEn,
+  examplesEditor: {
+    raw: "Text", bubbles: "Bubbles", original: "Original text", user: "User", assistant: "Persona",
+    addUser: "Add user message", addAssistant: "Add persona reply", up: "Move up", down: "Move down", remove: "Delete",
+  },
+  compare: {
+    defaults: "Model defaults",
+    title: "Compare", model: "Choose model", search: "Search models or providers", empty: "No models available",
+    version: "Choose version", main: "Follow main model", unavailable: "Selected model unavailable. Check provider settings.",
+    notice: "Two requests, one per side. Only the selected version and question are sent. No history, relationship settings or persona parameters. Remote charges may apply.",
+    run: "Send 2 requests", again: "Reconfigure", usage: "Input {{input}} · Output {{output}}",
+  },
   studio: {
     edit: "Edit",
     toggleLibrary: "Toggle library",

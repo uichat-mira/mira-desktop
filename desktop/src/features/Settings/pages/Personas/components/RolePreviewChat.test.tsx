@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { listLanguageModelProviders } from "@/shared/api/languageModels";
 import i18n from "@/shared/i18n";
 import { closePreviewSession, getPreviewModel, openPreviewSession, sendPreview, stopPreviewSession, type TrialReply } from "@/shared/api/rolePreview";
 import { ApiError } from "@/shared/lib/request";
@@ -9,6 +10,7 @@ import "../i18n";
 import RolePreviewDrawer from "./RolePreviewDrawer";
 
 vi.mock("@/app/providers/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: 1 } } }) }));
+vi.mock("@/shared/api/languageModels", () => ({ listLanguageModelProviders: vi.fn() }));
 vi.mock("@/shared/api/personaBudget", () => ({ getPersonaBudget: vi.fn(), updatePersonaBudget: vi.fn() }));
 vi.mock("@/shared/api/rolePreview", () => ({
   getPreviewModel: vi.fn(), sendPreview: vi.fn(), openPreviewSession: vi.fn(), closePreviewSession: vi.fn(), stopPreviewSession: vi.fn(),
@@ -502,4 +504,39 @@ it("releases an invalidated private session and rejects a stale answer cursor", 
   await screen.findByText(/试聊进度已变化/);
   expect(screen.queryByText("错误游标")).toBeNull();
   expect(closePreviewSession).toHaveBeenCalledTimes(2);
+});
+
+it("requires two explicit picks and keeps the successful answer when only A stops", async () => {
+  vi.mocked(listLanguageModelProviders).mockResolvedValue(["alpha", "beta"].map(id => ({
+    id, name: id, protocol: "openai-completions", endpoint: "http://localhost", hasApiKey: true,
+    models: [{ id: id + "-model", name: id }],
+  })));
+  render(<RolePreviewDrawer {...props} onStart={vi.fn()} revisionLabel="v3" revisionId="test-v3" />);
+  await screen.findByText(/sample-main/);
+  click("同题对照");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "同题" } });
+  for (const [side, name] of [["A", "alpha"], ["B", "beta"]]) {
+    fireEvent.click(await screen.findByRole("button", { name: side + "选择模型" }));
+    fireEvent.click(await screen.findByRole("option", { name: name + "-model" }));
+    await screen.findByText("v3 · " + name + " · " + name + "-model");
+  }
+  expect(sendPreview).not.toHaveBeenCalled();
+  const late = Promise.withResolvers<TrialReply>();
+  vi.mocked(sendPreview).mockReturnValueOnce(late.promise);
+  click("发送 2 次");
+  await screen.findByText(reply.text);
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+  for (const [index, providerId] of ["alpha", "beta"].entries()) {
+    expect(vi.mocked(sendPreview).mock.calls[index][0]).toEqual({
+      binding: { providerId, modelId: providerId + "-model" }, name: props.roleName, prompt,
+      question: "同题", revisionId: "test-v3",
+    });
+  }
+  click("停止");
+  expect(vi.mocked(sendPreview).mock.calls.map(call => call[1].aborted)).toEqual([true, false]);
+  late.resolve({ ...reply, text: "late answer" });
+  await screen.findByText("已停止试聊");
+  expect(screen.queryByText("late answer")).toBeNull();
+  expect(screen.getByText("输入 8 · 输出 4")).toBeTruthy();
+  expect(openPreviewSession).not.toHaveBeenCalled();
 });

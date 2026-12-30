@@ -7,6 +7,17 @@ import { versionsZh } from "./versions";
 const roleTranslations = {
   library: libraryZh,
   editorStudio: editorStudioZh,
+  examplesEditor: {
+    raw: "原文", bubbles: "气泡", original: "原文片段", user: "用户", assistant: "人格",
+    addUser: "添加用户发言", addAssistant: "添加人格回复", up: "上移", down: "下移", remove: "删除",
+  },
+  compare: {
+    defaults: "模型默认参数",
+    title: "同题对照", model: "选择模型", search: "搜索模型或接入商", empty: "没有可用的模型",
+    version: "选择版本", main: "跟随主模型", unavailable: "所选模型不可用，请检查接入商设置。",
+    notice: "两组各发 1 次，共 2 次请求。仅发送所选版本与问题，不带前文、相处设置或角色参数。远程模型可能计费。",
+    run: "发送 2 次", again: "重新配置", usage: "输入 {{input}} · 输出 {{output}}",
+  },
   studio: {
     edit: "编辑",
     toggleLibrary: "切换人格库",

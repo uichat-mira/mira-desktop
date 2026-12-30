@@ -13,6 +13,8 @@ import { useRolePreview } from "../hooks/useRolePreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft } from "../types";
 import PersonaBudgetSettings from "./PersonaBudgetSettings";
+import type { TrialDraft } from "@/shared/api/rolePreview";
+import { PreviewPicker, usePreviewCatalog } from "./PreviewPicker";
 import RolePreviewCoverage from "./RolePreviewCoverage";
 
 interface RolePreviewChatProps {
@@ -44,7 +46,10 @@ export default function RolePreviewChat({
   const [question, setQuestion] = useState("");
   const [aligned, setAligned] = useState(false);
   const [include, setInclude] = useState(false);
-  const { model, turns, attempt, busy, blocked, ask, clear, stop, reload } = useRolePreview();
+  const [binding, choose] = useState<TrialDraft["binding"]>();
+  const [picking, pick] = useState(false);
+  const catalog = usePreviewCatalog(picking);
+  const { model, turns, attempt, busy, blocked, ask, clear, stop, reload } = useRolePreview(binding);
   const transcript = useRef<HTMLDivElement>(null);
   const continuous = mode === "continuous";
   const last = turns.at(-1);
@@ -91,14 +96,26 @@ export default function RolePreviewChat({
           <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
             {model === undefined ? t("preview.loading") : model === null ? (
               <>
-                <span role="alert">{t("preview.unavailable")}</span>
+                <span role="alert">{t(binding ? "compare.unavailable" : "preview.unavailable")}</span>
                 <Button variant="secondary" size="sm" onClick={reload}>{t("preview.reload")}</Button>
               </>
             ) : <span className="break-all">{model.modelId}{model.effort !== "off" && " · " + model.effort}</span>}
           </div>
         </div>
+        {picking ? (
+          <PreviewPicker catalog={catalog} binding={binding} disabled={busy} onChange={next => {
+            clear();
+            setInclude(false);
+            setAligned(false);
+            rememberQuestion("");
+            choose(next);
+            if (!next) pick(false);
+          }} allowMain />
+        ) : (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => pick(true)}>{t("compare.model")}</Button>
+        )}
         <p className="text-xs leading-5 text-text-secondary">
-          {t(aligned ? "preview.profileSource" : "preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
+          {binding ? (aligned ? t("studio.profile") : t("compare.defaults")) : t(aligned ? "preview.profileSource" : "preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
         </p>
         {roleId && <Button size="sm" variant="secondary" aria-pressed={aligned}
           disabled={busy || (continuous && !!(last || attempt))}
@@ -122,7 +139,7 @@ export default function RolePreviewChat({
                   </div>
                   <div className="break-words text-xs leading-5 text-text-secondary">
                     {revisionLabel && <span>{revisionLabel} · </span>}
-                    {reply.modelId} · {t(profile ? "studio.profile" : "studio.main")}
+                    {reply.modelId} · {t(profile ? "studio.profile" : binding ? "compare.defaults" : "studio.main")}
                   </div>
                   <UChatAssistantBubbleShell>
                     <div className="whitespace-pre-wrap break-words px-3 py-0.5">{reply.text}</div>
