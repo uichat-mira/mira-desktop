@@ -1,6 +1,8 @@
 export const libraryZh = {
   title: "人格库",
-  applyFailed: "人格已就绪，但未能设为默认。请重试。",
+  copy: "创建我的副本",
+  copySuffix: "我的副本",
+  applyFailed: "人格已就绪，但未能应用。请重试。",
   search: "搜索人格",
   favorites: "收藏",
   favorite: "收藏「{{name}}」",
@@ -11,7 +13,9 @@ export const libraryZh = {
 
 export const libraryEn: typeof libraryZh = {
   title: "Personas",
-  applyFailed: "Persona ready. Could not set it as default. Try again.",
+  copy: "Create my copy",
+  copySuffix: "My copy",
+  applyFailed: "Persona ready. Could not apply it. Try again.",
   search: "Search personas",
   favorites: "Favorites",
   favorite: "Add {{name}} to favorites",

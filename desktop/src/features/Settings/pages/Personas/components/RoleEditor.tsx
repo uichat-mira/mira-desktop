@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Bot, ChevronUp, Download, History, MessagesSquare, Pencil, Settings2 } from "lucide-react";
+import { ChevronUp, History, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import AvatarPicker, { type AvatarPickerOption } from "@/shared/ui/AvatarPicker";
 import { Button, IconButton } from "@/shared/ui/Button";
 import { TextInput } from "@/shared/ui/Input";
 import TagInput from "@/shared/ui/TagInput";
 import type { RoleField, RoleLlmProfile } from "../types";
+import RoleEditorMenu from "./RoleEditorMenu";
 import RoleEditorFrame from "./RoleEditorFrame";
 import RoleDocument from "./RoleDocument";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
@@ -53,30 +54,29 @@ export default function RoleEditor(props: RoleEditorProps) {
   const toggleLabel = t(profileOpen ? "editorStudio.closeProfile" : "editorStudio.profile");
   return (
     <RoleEditorFrame busy={busy} name={props.draftName || t("form.name")} summary={props.draftSummary}
-      avatar={avatar?.src}
+      avatar={avatar?.src} toolbar={props.toolbar} profileOpen={profileOpen}
+      onPreview={props.onPreviewOpen} onOpenPreferences={props.onOpenPreferences}
+      status={
+        <Button variant="link" size="xs" onClick={props.onHistory}
+          aria-label={t("versions.history")} title={t("versions.history")}
+          className="max-w-full shrink-0 flex-wrap !justify-start !gap-1.5 !whitespace-normal text-left text-xs [overflow-wrap:anywhere]">
+          <History className="size-3.5 shrink-0" />
+          {props.versionStatus}
+        </Button>
+      }
       editProfile={
         <IconButton ariaLabel={toggleLabel} title={toggleLabel} aria-expanded={profileOpen}
-          size="sm" disabled={!!(props.formErrors.name || props.formErrors.summary)}
+          size="xs" className="shrink-0" disabled={!!(props.formErrors.name || props.formErrors.summary)}
           onClick={() => setEditingProfile(!editingProfile)}>
           {profileOpen ? <ChevronUp className="size-4" /> : <Pencil className="size-4" />}
         </IconButton>
       }
       actions={
         <>
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            <Button variant="ghost" size="sm" onClick={props.onOpenPreferences}>
-              <MessagesSquare className="size-4" />{t("preferences.title")}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={props.onPreviewOpen}>
-              <Bot className="size-4" />{t("actions.preview")}
-            </Button>
-          </div>
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 [@container(max-width:310px)]:[&>button]:px-2">
-            <Button variant="ghost" size="sm" onClick={props.onReset}
-              disabled={!isEdited}>{globalT("common.actions.reset")}</Button>
-            <Button variant="secondary" size="sm" onClick={props.onSaveDraft} disabled={!isEdited}>{t("versions.draft")}</Button>
-            <Button variant="primary" size="sm" onClick={props.onSave} disabled={!isEdited && !hasDraft}>{t("versions.publish")}</Button>
-          </div>
+          <Button variant="secondary" size="sm" onClick={props.onSaveDraft} disabled={!isEdited}>{t("versions.draft")}</Button>
+          <Button variant="primary" size="sm" onClick={props.onSave} disabled={!isEdited && !hasDraft}>{t("versions.publish")}</Button>
+          <RoleEditorMenu busy={busy} isEdited={isEdited} onManage={props.onManage}
+            onExport={props.onExport} onReset={props.onReset} />
         </>
       }
     >
@@ -100,26 +100,6 @@ export default function RoleEditor(props: RoleEditorProps) {
             onChange={props.onTagsChange} maxTags={3} placeholder={t("form.tagsPlaceholder")} />
         </div>
       )}
-      <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-text-secondary [overflow-wrap:anywhere]">
-          {props.versionStatus}
-        </div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 [&>button]:gap-1.5 [&>button]:px-2 [@container(max-width:310px)]:[&_svg]:hidden">
-          <Button variant="ghost" size="sm" onClick={props.onHistory}>
-            <History className="size-4" />{t("versions.history")}
-          </Button>
-          {props.onExport && (
-            <Button variant="ghost" size="sm" onClick={props.onExport}>
-              <Download className="size-4" />{t("versions.export")}
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" disabled={isEdited}
-            title={isEdited ? t("versions.saveBefore") : undefined} onClick={props.onManage}>
-            <Settings2 className="size-4" />{t("versions.manage")}
-          </Button>
-        </div>
-      </div>
-      {props.toolbar}
       {props.isCoreContentEmpty && (
         <p className="mb-2 text-xs leading-5 text-warning-text">{t("form.coreContentEmpty")}</p>
       )}

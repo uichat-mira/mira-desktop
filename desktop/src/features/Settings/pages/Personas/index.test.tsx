@@ -28,6 +28,7 @@ vi.mock("@/shared/avatars", () => ({
 vi.mock("./hooks/useRoles", () => ({
   useRoles: () => ({
     roles: [{ id: "role-1", name: "Reviewer", avatarId: "avatar-1" }],
+    library: { selectedId: "role-1", personal: [], entries: [] },
     isLoading: false,
     selectedRole: { id: "role-1", name: "Reviewer", avatarId: "avatar-1" },
     selectedRoleId: "role-1",

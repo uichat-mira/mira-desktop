@@ -6,6 +6,8 @@ import i18n from "@/shared/i18n";
 import "../i18n";
 import { Modal } from "@/shared/ui/Modal";
 import { useRoles } from "./useRoles";
+import { createRole, getRoleById } from "@/shared/api/roles";
+import { listBuiltinPersonas } from "@/shared/api/rolePackages";
 import RoleLlmProfileDrawer from "../components/RoleLlmProfileDrawer";
 import { showRoleRemoval } from "../components/RoleRemovalDialog";
 const loadHistory = vi.hoisted(() => vi.fn());
@@ -24,8 +26,9 @@ const updateRoleMock = vi.fn();
 const messageSuccessMock = vi.fn();
 const messageErrorMock = vi.fn();
 
+vi.mock("@/shared/api/rolePackages", () => ({ listBuiltinPersonas: vi.fn() }));
 vi.mock("@/shared/api/roles", () => ({
-  createRole: vi.fn(),
+  createRole: vi.fn(), getRoleById: vi.fn(),
   getRoleVersions: loadHistory, saveRoleDraft: saveDraft, publishRoleDraft: publish, rollbackRole: restore, cloneRole: clone,
   listRoles: (...args: unknown[]) => listRolesMock(...args),
   updateRole: (...args: unknown[]) => updateRoleMock(...args),
@@ -79,6 +82,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  vi.mocked(listBuiltinPersonas).mockReset().mockResolvedValue([]);
   loadPreferences.mockReset().mockResolvedValue({ personaId: baseRole.id, revision: 0 });
   removeRole.mockReset();
   listRolesMock.mockReset();
@@ -376,4 +380,57 @@ test("version previews retain their identity, and switching personas drops them"
   act(() => result.current.setSelectedRoleId("other"));
   assert.equal(result.current.snapshot, undefined);
   await waitFor(() => assert.equal(result.current.selectedRoleId, "other"));
+});
+
+test("placing a builtin keeps the selected original and an unbound trial until an explicit restart", async () => {
+  const item = { packageId: "example", name: baseRole.name, prompt: baseRole.prompt,
+    identity: baseRole.summary, archiveBase64: "" };
+  const selected = "builtin:example";
+  listRolesMock.mockResolvedValue([]);
+  vi.mocked(listBuiltinPersonas).mockResolvedValue([item]);
+  const role = { ...baseRole, generation: 1 };
+  vi.mocked(getRoleById).mockReset().mockResolvedValue(role);
+  loadHistory.mockResolvedValue({ personaId: role.id, generation: 1, currentRevisionId: role.revisionId,
+    draft: null, versions: [] });
+  loadActivation.mockResolvedValue({ enabled: true, generation: 1 });
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.equal(result.current.library.selectedId, selected));
+  act(() => result.current.startPreview(role));
+  const original = result.current.snapshot;
+  assert.equal(original?.enabled, false);
+  vi.mocked(listBuiltinPersonas).mockResolvedValue([{ ...item, installed: {
+    personaId: role.id, revisionId: role.revisionId,
+  } }]);
+  await act(async () => result.current.attachBuiltin(item.packageId, role.id, role.revisionId));
+  await waitFor(() => assert.equal(result.current.enabled, true));
+  assert.equal(result.current.library.selectedId, selected);
+  assert.equal(result.current.library.builtin?.name, item.name);
+  assert.deepEqual(result.current.library.personal, []);
+  assert.equal(result.current.snapshot, original);
+  await act(async () => result.current.attachBuiltin(item.packageId, role.id, role.revisionId));
+  assert.equal(result.current.snapshot, original);
+  assert.equal(vi.mocked(getRoleById).mock.calls.length, 1);
+  assert.equal(listRolesMock.mock.calls.length, 1);
+  act(() => result.current.openPreferences());
+  assert.equal(result.current.editingPreferences, true);
+  act(() => result.current.startPreview(role));
+  assert.equal(result.current.snapshot?.enabled, true);
+  assert.equal(result.current.snapshot?.revisionId, role.revisionId);
+});
+
+test("copying an official persona creates a separately named unpublished draft", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  const { name, summary, prompt } = baseRole;
+  const copied = { ...baseRole, name: name + " · My copy", id: "copy", status: "draft" as const };
+  vi.mocked(createRole).mockReset().mockResolvedValue(copied);
+  loadHistory.mockResolvedValue({ personaId: copied.id, generation: copied.generation,
+    currentRevisionId: null, draft: copied, versions: [] });
+  act(() => result.current.copyBuiltin({ name, summary, prompt, tags: [], avatarId: null }));
+  await waitFor(() => assert.equal(result.current.history?.personaId, copied.id));
+  assert.deepEqual(vi.mocked(createRole).mock.calls[0][0], {
+    name: copied.name, summary, prompt, tags: [], avatarId: null, status: "draft",
+  });
+  assert.equal(result.current.library.selectedId, copied.id);
+  assert.equal(publish.mock.calls.length, 0);
 });

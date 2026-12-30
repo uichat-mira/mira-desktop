@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import i18n from "@/shared/i18n";
 import { get, patch } from "@/shared/lib/request";
+import type { PersonaChoice } from "@/shared/api/personaSelection";
 import type { RoleSummary } from "@/shared/api/roles";
 import "../i18n";
 import RolePlacement from "./RolePlacement";
@@ -94,4 +95,38 @@ test("shows independently pinned revisions after restoring the published pointer
   expect(screen.getByText("Current chat · Example · v2")).toBeInTheDocument();
   expect(patch).not.toHaveBeenCalled();
   expect(runtime.upsertThread).not.toHaveBeenCalled();
+});
+
+test("keeps official selections visible and verifies the binding on every apply", async () => {
+  const installed = { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: null };
+  const useBuiltin = vi.fn(async (apply: (target: PersonaChoice) => Promise<void>) => apply(installed));
+  const { rerender } = render(<RolePlacement onUseBuiltin={useBuiltin} />);
+  const setDefault = screen.getByRole("button", { name: "Set as default" });
+  await waitFor(() => expect(setDefault).toBeEnabled());
+  fireEvent.click(setDefault);
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce());
+  rerender(<RolePlacement installed={installed} onUseBuiltin={useBuiltin} />);
+  expect(await screen.findByRole("button", { name: "Default for new chats" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Use in current chat" }));
+  expect(await screen.findByRole("button", { name: "In current chat" })).toBeDisabled();
+  expect(useBuiltin).toHaveBeenCalledTimes(2);
+  expect(patch).toHaveBeenCalledTimes(2);
+});
+
+test("lets a built-in recover after another window changes the new-chat default", async () => {
+  const installed = { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: null };
+  vi.mocked(patch).mockRejectedValueOnce(new Error("stale default"));
+  const notify = vi.fn();
+  const useBuiltin = async (apply: (target: PersonaChoice) => Promise<void>) => apply(installed).catch(notify);
+  render(<RolePlacement history={history} installed={installed} onUseBuiltin={useBuiltin} />);
+  const setDefault = screen.getByRole("button", { name: "Set as default" });
+  await waitFor(() => expect(setDefault).toBeEnabled());
+  fireEvent.click(setDefault);
+  const retry = await screen.findByRole("button", { name: "Reload chat selection" });
+  expect(notify).toHaveBeenCalledOnce();
+  vi.mocked(get).mockResolvedValueOnce({ ...installed, generation: 9 });
+  fireEvent.click(retry);
+  await screen.findByText("New chats · Example · v2");
+  expect(screen.getByRole("button", { name: "Default for new chats" })).toBeDisabled();
+  expect(patch).toHaveBeenCalledOnce();
 });

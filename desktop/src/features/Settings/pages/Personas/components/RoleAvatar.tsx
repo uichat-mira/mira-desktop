@@ -4,17 +4,27 @@ interface RoleAvatarProps {
   sizeClassName: string;
 }
 
+// Keep the same monogram in the library, the editor and trial messages.
+const tones = [
+  "bg-primary/10 text-primary",
+  "bg-info-soft text-info-text",
+  "bg-success-soft text-success-text",
+  "bg-warning-soft text-warning-text",
+];
+
 export default function RoleAvatar({
   src,
   name,
   sizeClassName,
 }: RoleAvatarProps) {
   if (!src) {
+    const letters = Array.from(name.trim());
+    const tone = tones[letters.reduce((sum, char) => sum + char.codePointAt(0)!, 0) % tones.length];
     return (
       <div aria-hidden="true"
-        className={`flex items-center justify-center rounded-full bg-primary/10 font-serif font-semibold text-primary ${sizeClassName}`}
+        className={`flex items-center justify-center rounded-full font-serif font-semibold ${tone} ${sizeClassName}`}
       >
-        {Array.from(name.trim())[0]}
+        {letters[0]}
       </div>
     );
   }

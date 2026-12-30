@@ -11,10 +11,10 @@ import { useRoleTranslation } from "../i18n/useRoleTranslation";
 // Settings shares the live chat runtime. Applying a version must not reload
 // the transcript or interrupt a pending tool/approval.
 type PlacementProps =
-  | { role: RoleSummary; history: RoleHistory; onUseBuiltin?: never }
-  | { role?: never; history?: never; onUseBuiltin: (apply: (choice: PersonaChoice) => Promise<void>) => Promise<void> };
+  | { role: RoleSummary; history: RoleHistory; installed?: never; onUseBuiltin?: never }
+  | { role?: never; history?: RoleHistory; installed?: PersonaChoice; onUseBuiltin: (apply: (choice: PersonaChoice) => Promise<void>) => Promise<void> };
 
-export default function RolePlacement({ role, history, onUseBuiltin }: PlacementProps) {
+export default function RolePlacement({ role, history, installed, onUseBuiltin }: PlacementProps) {
   const t = useRoleTranslation();
   const threadId = useChatRuntimeSelector(state => {
     const thread = state.threads.find(item => item.id === state.activeThreadId);
@@ -42,7 +42,7 @@ export default function RolePlacement({ role, history, onUseBuiltin }: Placement
     return () => { live = false; };
   }, [retry]);
 
-  const choice = role && { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: role.avatarId };
+  const choice = role ? { roleId: role.id, revisionId: role.revisionId, name: role.name, avatarId: role.avatarId } : installed;
   const isDefault = choice && defaults && samePersona(defaults, choice);
   const applied = choice && here.current && samePersona(here.current, choice);
 
@@ -50,13 +50,13 @@ export default function RolePlacement({ role, history, onUseBuiltin }: Placement
     if (failed) return "—";
     if (!value) return t("versions.loading");
     if (!value.roleId) return "Mira";
-    const version = role && value.roleId === role.id && value.revisionId && versionName(history, value.revisionId);
+    const version = history && value.roleId === history.personaId && value.revisionId && versionName(history, value.revisionId);
     return [value.name, version].filter(Boolean).join(" · ");
   }
 
   function apply(action: (target: PersonaChoice) => Promise<void>) {
+    if (onUseBuiltin) return onUseBuiltin(action);
     if (choice) return action(choice);
-    return onUseBuiltin?.(action);
   }
 
   async function makeDefault(target: PersonaChoice) {
@@ -65,8 +65,8 @@ export default function RolePlacement({ role, history, onUseBuiltin }: Placement
     try {
       setDefaults(await updatePersonaSelection(null, defaults.generation, target));
     } catch (reason) {
-      if (onUseBuiltin) throw reason;
       setError(true);
+      if (onUseBuiltin) throw reason;
     } finally {
       setSaving(false);
     }
@@ -77,26 +77,28 @@ export default function RolePlacement({ role, history, onUseBuiltin }: Placement
 
   return (
     <>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-border py-2 text-xs text-text-secondary">
+      <div className="grid min-w-0 flex-[1_1_246px] group-data-[compact=true]/studio:basis-0 grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-text-secondary">
         <span role="status" title={newChats} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
           {newChats}
         </span>
-        <Button variant="ghost" size="sm" disabled={!defaults || isDefault || saving || error} onClick={() => void apply(makeDefault)}>
-          {t(isDefault ? "versions.default" : "versions.useDefault")}
-        </Button>
         <span role="status" title={thisChat} className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
           {thisChat}
         </span>
-        <Button variant="ghost" size="sm" disabled={!threadId || !here.current || applied || here.reading || here.busy || here.error}
+        <Button variant="link" size="sm" className="min-h-6 justify-self-start !whitespace-normal text-left"
+          disabled={!defaults || isDefault || saving || error} onClick={() => void apply(makeDefault)}>
+          {t(isDefault ? "versions.default" : "versions.useDefault")}
+        </Button>
+        <Button variant="link" size="sm" className="min-h-6 justify-self-start !whitespace-normal text-left"
+          disabled={!threadId || !here.current || applied || here.reading || here.busy || here.error}
           title={!threadId ? t("versions.none") : undefined} onClick={() => void apply(here.choose)}>
           {t(applied ? "versions.applied" : "versions.useHere")}
         </Button>
       </div>
-      {(error || here.error) && <Button size="sm" variant="ghost" onClick={() => {
+      {(error || here.error) && <Button size="sm" variant="ghost" className="order-last w-full" onClick={() => {
         if (error) refresh(value => value + 1);
         if (here.error) here.retry();
       }}>{t("versions.retryChat")}</Button>}
-      {pending && <span className="w-full text-xs text-text-secondary">{t("versions.next")}</span>}
+      {pending && <span className="order-last w-full text-xs text-text-secondary">{t("versions.next")}</span>}
     </>
   );
 }

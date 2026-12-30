@@ -74,16 +74,18 @@ describe("RoleEditor", () => {
     const props = renderEditor();
 
     const title = screen.getByRole("heading", { name: "Reviewer" });
-    for (const name of ["preferences.title", "actions.preview", "common.actions.reset", "versions.draft", "versions.publish"]) {
+    for (const name of ["preferences.title", "actions.preview", "common.actions.more", "versions.draft", "versions.publish"]) {
       const button = screen.getByRole("button", { name });
-      expect(button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     await user.click(screen.getByRole("button", { name: "editorStudio.profile" }));
     fireEvent.change(screen.getByLabelText("form.name"), {
       target: { value: "New reviewer" },
     });
     await user.click(screen.getByRole("button", { name: "versions.publish" }));
-    await user.click(screen.getByRole("button", { name: "common.actions.reset" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "common.actions.more" }));
+    await user.click(screen.getByRole("menuitem", { name: "common.actions.reset" }));
     await user.click(screen.getByRole("button", { name: "actions.preview" }));
     await user.click(screen.getByRole("button", { name: "preferences.title" }));
     await user.click(screen.getByRole("button", { name: "versions.draft" }));
@@ -141,18 +143,23 @@ describe("RoleEditor", () => {
     const props = renderEditor({ versionStatus: "v3", onExport: vi.fn() });
     expect(screen.getByText("v3")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "versions.history" }));
-    await user.click(screen.getByRole("button", { name: "versions.export" }));
+    await user.click(screen.getByRole("button", { name: "common.actions.more" }));
+    expect(screen.getByRole("menuitem", { name: "versions.manage" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("menuitem", { name: "versions.export" }));
     expect(props.onHistory).toHaveBeenCalledOnce();
     expect(props.onExport).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "versions.manage" })).toBeDisabled();
   });
 
   it("can publish a stored draft and manage it without retyping a change", async () => {
     const props = renderEditor({ hasDraft: true, isEdited: false });
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "versions.publish" }));
-    expect(screen.queryByRole("button", { name: "versions.export" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "versions.manage" }));
+    const more = screen.getByRole("button", { name: "common.actions.more" });
+    more.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("menuitem", { name: "versions.export" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "common.actions.reset" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("menuitem", { name: "versions.manage" }));
     expect(props.onSave).toHaveBeenCalled();
     expect(props.onManage).toHaveBeenCalled();
   });
@@ -167,6 +174,6 @@ describe("RoleEditor", () => {
     expect(screen.getByText("form.coreContentEmpty")).toBeInTheDocument();
     expect(screen.getByText("Name required")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "versions.publish" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "common.actions.reset" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "versions.draft" })).toBeDisabled();
   });
 });

@@ -22,8 +22,6 @@ const roleTranslations = {
     edit: "编辑",
     toggleLibrary: "切换人格库",
     togglePreview: "切换试聊区",
-    start: "开始试聊",
-    hint: "可用当前设定试聊。之后的修改不会自动带入。",
     snapshot: "草稿快照 {{number}}",
     changed: "编辑稿已变化。继续提问仍用原设定，切换后会清空本次试聊。",
     switch: "用新稿试聊",

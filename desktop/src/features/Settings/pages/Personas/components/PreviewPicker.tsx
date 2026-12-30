@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { listLanguageModelProviders } from "@/shared/api/languageModels";
 import type { AgentLanguageModelBinding, LanguageModelProvider } from "@ui-chat-mira/core/language-models";
-import GroupedSearchSelect from "@/shared/ui/GroupedSearchSelect";
+import * as Popover from "@radix-ui/react-popover";
+import { ChevronDown } from "lucide-react";
+import GroupedSearchSelect, { GroupedSearchPanel } from "@/shared/ui/GroupedSearchSelect";
 import { Button } from "@/shared/ui/Button";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
@@ -57,7 +59,8 @@ export function PreviewPicker({ catalog, binding, disabled, onChange, allowMain,
     })),
   }));
   const placeholder = t(allowMain ? "compare.main" : "compare.model");
-  return <GroupedSearchSelect ariaLabel={side + t("compare.model")} disabled={disabled}
+  const Select = allowMain ? GroupedSearchPanel : GroupedSearchSelect;
+  return <Select ariaLabel={side + t("compare.model")} disabled={disabled}
     selectedLabel={binding ? modelLabel(catalog, binding) ?? t("compare.unavailable") : placeholder}
     value={binding ? JSON.stringify([binding.providerId, binding.modelId]) : "main"}
     groups={allowMain ? [{ id: "main", options: [{ value: "main", label: placeholder }] }, ...groups] : groups}
@@ -67,4 +70,36 @@ export function PreviewPicker({ catalog, binding, disabled, onChange, allowMain,
       const [providerId, modelId] = JSON.parse(value);
       onChange({ providerId, modelId });
     }} />;
+}
+
+// The chat trigger displays the live model. Only look up alternatives when
+// opened; the same grouped search is used by both comparison columns.
+export function PreviewModelButton({ label, binding, disabled, onChange }: {
+  label: string;
+  binding?: AgentLanguageModelBinding;
+  disabled: boolean;
+  onChange: (binding?: AgentLanguageModelBinding) => void;
+}) {
+  const t = useRoleTranslation();
+  const [open, setOpen] = useState(false);
+  const catalog = usePreviewCatalog(open);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger disabled={disabled} aria-label={t("compare.model")} title={label}
+        className="inline-flex h-7 min-w-0 flex-1 items-center gap-1 rounded-ui-control px-1 text-xs text-text-secondary hover:bg-surface-tertiary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-50">
+        <span className="truncate">{label}</span>
+        <ChevronDown className="size-3.5 shrink-0" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={5} collisionPadding={8} aria-label={t("compare.model")}
+          onEscapeKeyDown={event => { if (event.isComposing) event.preventDefault(); }}
+          className="z-[240] flex max-h-[min(340px,var(--radix-popover-content-available-height))] w-[min(320px,var(--radix-popover-content-available-width))] flex-col overflow-hidden rounded-ui-overlay border border-border bg-surface-elevated shadow-shadow-lg">
+          <PreviewPicker catalog={catalog} allowMain binding={binding} disabled={disabled} onChange={next => {
+            setOpen(false);
+            if (!disabled && (next?.providerId !== binding?.providerId || next?.modelId !== binding?.modelId)) onChange(next);
+          }} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }

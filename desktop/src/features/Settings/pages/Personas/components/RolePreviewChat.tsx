@@ -1,21 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, RotateCcw, Square } from "lucide-react";
-import { Button } from "@/shared/ui/Button";
+import { ArrowUp, Eraser, MessageSquareReply, RotateCcw, SlidersHorizontal, Square } from "lucide-react";
+import { Button, IconButton } from "@/shared/ui/Button";
 import { TextArea } from "@/shared/ui/Input";
 import SegmentedTabs from "@/shared/ui/SegmentedTabs";
-import {
-  UChatAssistantAvatar,
-  UChatAssistantBubbleShell,
-  UChatUserBubbleShell,
-} from "@/shared/uchat/ui/UChatMessageBubbleShells";
-import { ContextReceiptView } from "@/shared/uchat/ui/ContextReceiptView";
 import { useRolePreview } from "../hooks/useRolePreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import type { RoleDraft } from "../types";
-import PersonaBudgetSettings from "./PersonaBudgetSettings";
 import type { TrialDraft } from "@/shared/api/rolePreview";
-import { PreviewPicker, usePreviewCatalog } from "./PreviewPicker";
-import RolePreviewCoverage from "./RolePreviewCoverage";
+import { PreviewModelButton } from "./PreviewPicker";
+import RolePreviewTranscript from "./RolePreviewTranscript";
 
 interface RolePreviewChatProps {
   roleName: string;
@@ -30,14 +23,6 @@ interface RolePreviewChatProps {
 
 type Mode = "single" | "continuous";
 
-function UserQuestion({ text }: { text: string }) {
-  return (
-    <UChatUserBubbleShell>
-      <div className="whitespace-pre-wrap break-words">{text}</div>
-    </UChatUserBubbleShell>
-  );
-}
-
 export default function RolePreviewChat({
   roleName, roleAvatarSrc, roleId, revisionId, revisionLabel, prompt, lastQuestion, rememberQuestion,
 }: RolePreviewChatProps) {
@@ -47,21 +32,33 @@ export default function RolePreviewChat({
   const [aligned, setAligned] = useState(false);
   const [include, setInclude] = useState(false);
   const [binding, choose] = useState<TrialDraft["binding"]>();
-  const [picking, pick] = useState(false);
-  const catalog = usePreviewCatalog(picking);
   const { model, turns, attempt, busy, blocked, ask, clear, stop, reload } = useRolePreview(binding);
-  const transcript = useRef<HTMLDivElement>(null);
   const continuous = mode === "continuous";
   const last = turns.at(-1);
   const retry = !!lastQuestion && lastQuestion === question.trim() && (!continuous || !!attempt?.error);
 
+  const feed = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+
   useLayoutEffect(() => {
-    const list = transcript.current;
-    if (!list) return;
-    // Keep long answers readable from their beginning. Only this panel scrolls.
-    const latest = list.lastElementChild as HTMLElement | null;
-    if (latest) list.scrollTop = latest.offsetTop;
-  }, [turns, attempt]);
+    const list = feed.current;
+    const controls = toolbar.current;
+    if (!list || !controls) return;
+    const latest = list.lastElementChild?.lastElementChild as HTMLElement | null;
+    // Short panes scroll the controls with the conversation. On a taller
+    // pane leave room for the pinned controls above the latest question.
+    const pinnedHeight = () => getComputedStyle(controls).position === "sticky" ? controls.offsetHeight : 0;
+    let inset = pinnedHeight();
+    list.scrollTop = (last || attempt) && latest && attempt?.error !== "unavailable" ? latest.offsetTop - inset : 0;
+    const observer = new ResizeObserver(() => {
+      if (!list.clientHeight) return;
+      const next = pinnedHeight();
+      if (next !== inset && list.scrollTop > 0) list.scrollTop += inset - next;
+      inset = next;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [attempt, last]);
 
   async function send(regenerate = false) {
     const text = regenerate ? last?.question : question.trim();
@@ -84,92 +81,65 @@ export default function RolePreviewChat({
     setAligned(false);
   }
 
+  const modelLabel = model ? [model.modelId, model.effort !== "off" && model.effort].filter(Boolean).join(" · ")
+    : t(model === null ? "compare.model" : "preview.loading");
+  const profileAction = t(aligned ? "preview.resetProfile" : "preview.alignProfile");
+  const hasMessages = !!(last || attempt);
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <SegmentedTabs<Mode> value={mode} size="sm" onChange={next => { if (next !== mode) reset(next); }}
-            items={[
-              { value: "single", label: t("preview.single") },
-              { value: "continuous", label: t("preview.continuous") },
-            ]} />
-          <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
-            {model === undefined ? t("preview.loading") : model === null ? (
-              <>
-                <span role="alert">{t(binding ? "compare.unavailable" : "preview.unavailable")}</span>
-                <Button variant="secondary" size="sm" onClick={reload}>{t("preview.reload")}</Button>
-              </>
-            ) : <span className="break-all">{model.modelId}{model.effort !== "off" && " · " + model.effort}</span>}
+    <div className="flex h-full min-h-0 flex-col">
+      <div ref={feed} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [container-type:size]">
+        <div ref={toolbar} className="top-0 z-10 shrink-0 space-y-1 border-b border-border bg-surface-secondary pb-1 [@container(min-height:280px)]:sticky">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <SegmentedTabs<Mode> className="max-w-full" value={mode} size="sm" onChange={next => { if (next !== mode) reset(next); }}
+              items={[
+                { value: "single", label: t("preview.single") },
+                { value: "continuous", label: t("preview.continuous") },
+              ]} />
+            <IconButton size="xs" ariaLabel={t("preview.clear")} title={t("preview.clear")}
+              onClick={() => { reset(mode); rememberQuestion(""); }}>
+              <Eraser className="size-4" />
+            </IconButton>
           </div>
-        </div>
-        {picking ? (
-          <PreviewPicker catalog={catalog} binding={binding} disabled={busy} onChange={next => {
-            clear();
-            setInclude(false);
-            setAligned(false);
-            rememberQuestion("");
-            choose(next);
-            if (!next) pick(false);
-          }} allowMain />
-        ) : (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => pick(true)}>{t("compare.model")}</Button>
-        )}
-        <p className="text-xs leading-5 text-text-secondary">
-          {binding ? (aligned ? t("studio.profile") : t("compare.defaults")) : t(aligned ? "preview.profileSource" : "preview.outputSource")} {t(continuous ? "preview.continuousHint" : "preview.hint")}
-        </p>
-        {roleId && <Button size="sm" variant="secondary" aria-pressed={aligned}
-          disabled={busy || (continuous && !!(last || attempt))}
-          onClick={() => { clear(); setAligned(!aligned); }}>
-          {t(aligned ? "preview.resetProfile" : "preview.alignProfile")}
-        </Button>}
-      </div>
-
-      {(last || attempt) && (
-        <div ref={transcript} role="log" aria-label={t("preview.chat")}
-          className="relative min-h-28 flex-1 space-y-5 overflow-y-auto overscroll-contain pr-1">
-          {turns.map(({ question: text, reply, profile }, index) => (
-            <section className="space-y-4" key={reply.session?.revision ?? index}>
-              <UserQuestion text={text} />
-              <div className="flex items-start gap-3">
-                <UChatAssistantAvatar src={roleAvatarSrc} name={roleName} />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-medium">
-                    <span className="truncate">{roleName}</span>
-                    <span className="shrink-0 text-xs text-text-secondary">{t("preview.answer")}</span>
-                  </div>
-                  <div className="break-words text-xs leading-5 text-text-secondary">
-                    {revisionLabel && <span>{revisionLabel} · </span>}
-                    {reply.modelId} · {t(profile ? "studio.profile" : binding ? "compare.defaults" : "studio.main")}
-                  </div>
-                  <UChatAssistantBubbleShell>
-                    <div className="whitespace-pre-wrap break-words px-3 py-0.5">{reply.text}</div>
-                  </UChatAssistantBubbleShell>
-                  <RolePreviewCoverage reply={reply} />
-                  {reply.contextReceipt && <ContextReceiptView receipt={reply.contextReceipt} />}
-                </div>
-              </div>
-            </section>
-          ))}
-          {attempt && (
-            <div className="space-y-3">
-              {!attempt.retry && <UserQuestion text={attempt.question} />}
-              {!attempt.stopping && attempt.error !== "unavailable" && (
-                <p role="status" className="text-sm text-text-secondary">
-                  {t("preview." + (attempt.error ?? "thinking"))}
-                  {attempt.deficit && t("preview.deficit", { count: attempt.deficit })}
-                </p>
-              )}
-              {attempt.error === "budgetExceeded" && <PersonaBudgetSettings />}
+          <div className="flex min-w-0 items-center gap-1">
+            <PreviewModelButton label={modelLabel} binding={binding} disabled={busy} onChange={next => {
+              clear();
+              setInclude(false);
+              setAligned(false);
+              rememberQuestion("");
+              choose(next);
+            }} />
+            {roleId && <Button size="xs" className="min-w-0 max-w-[48%]" variant={aligned ? "secondary" : "ghost"} aria-pressed={aligned}
+              title={profileAction} aria-label={profileAction}
+              disabled={busy || (continuous && hasMessages)}
+              onClick={() => { clear(); setAligned(!aligned); }}>
+              <SlidersHorizontal className="size-3.5 shrink-0" /><span className="truncate">{t("studio.profile")}</span>
+            </Button>}
+          </div>
+          {model === null && (
+            <div className="flex flex-wrap items-center gap-1 text-xs text-text-secondary">
+              <span role="alert" className="min-w-24 flex-1">{t(binding ? "compare.unavailable" : "preview.unavailable")}</span>
+              <Button variant="secondary" size="sm" onClick={reload}>{t("preview.reload")}</Button>
             </div>
           )}
+          {hasMessages && <p className="text-xs leading-4 text-text-secondary">{t("preview.resetHint")}</p>}
         </div>
-      )}
 
-      <div className="space-y-3 border-t border-border pt-3">
-        <TextArea label={t("preview.question")} compact rows={3} value={question}
-          placeholder={t("preview.placeholder")} disabled={busy || blocked} onChange={setQuestion} />
+        {hasMessages ? (
+          <RolePreviewTranscript turns={turns} attempt={attempt} roleName={roleName} roleAvatarSrc={roleAvatarSrc}
+            revisionLabel={revisionLabel} customModel={!!binding} />
+        ) : (
+          <div className="flex grow flex-col px-2 py-2 text-center text-xs leading-5 text-text-secondary">
+            <div className="my-auto space-y-1">
+              <p>{t(continuous ? "preview.continuousHint" : "preview.hint")}</p>
+              <p>{binding ? t(aligned ? "studio.profile" : "compare.defaults") : t(aligned ? "preview.profileSource" : "preview.outputSource")}</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="shrink-0 space-y-1.5 border-t border-border pt-2">
         {roleId && (
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-xs leading-4 text-text-secondary">
             <input type="checkbox" checked={include}
               onChange={event => {
                 clear();
@@ -179,14 +149,17 @@ export default function RolePreviewChat({
             {t("preview.include")}
           </label>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => { reset(mode); rememberQuestion(""); }}>
-            {t("preview.clear")}
-          </Button>
+        <div className="[&_label]:sr-only [&_textarea]:max-h-[18vh] [&_textarea]:min-h-12">
+          <TextArea label={t("preview.question")} compact rows={2} value={question}
+            placeholder={t("preview.placeholder")} disabled={busy || blocked} onChange={setQuestion} />
+        </div>
+        <div className="flex items-center gap-1">
+          <p className="min-w-0 flex-1 text-xs leading-4 text-text-secondary">{t("preview.fees")}</p>
           {lastQuestion && !retry && !busy && !blocked && !question && (
-            <Button variant="secondary" size="sm" onClick={() => setQuestion(lastQuestion)}>{t("preview.reuse")}</Button>
+            <IconButton size="xs" ariaLabel={t("preview.reuse")} title={t("preview.reuse")} onClick={() => setQuestion(lastQuestion)}>
+              <MessageSquareReply className="size-4" />
+            </IconButton>
           )}
-          <div className="flex-1" />
           {busy ? (
             <Button size="sm" disabled={attempt?.stopping} onClick={stop}>
               <Square className="size-3" />{t(attempt?.stopping ? "preview.stopping" : "preview.stop")}
@@ -194,11 +167,12 @@ export default function RolePreviewChat({
           ) : (
             <>
               {continuous && last && !blocked && !question && (
-                <Button variant="secondary" size="sm" disabled={!model} onClick={() => send(true)}>
-                  <RotateCcw className="size-4" />{t("preview.regenerate")}
-                </Button>
+                <IconButton size="xs" ariaLabel={t("preview.regenerate")} title={t("preview.regenerate")}
+                  disabled={!model} onClick={() => send(true)}>
+                  <RotateCcw className="size-4" />
+                </IconButton>
               )}
-              <Button size="sm" disabled={!model || !question.trim() || !roleName.trim() || blocked} onClick={() => send()}>
+              <Button size="sm" variant="primary" disabled={!model || !question.trim() || !roleName.trim() || blocked} onClick={() => send()}>
                 {retry ? <RotateCcw className="size-4" /> : <ArrowUp className="size-4" />}
                 {t(retry ? "preview.retry" : "preview.send")}
               </Button>

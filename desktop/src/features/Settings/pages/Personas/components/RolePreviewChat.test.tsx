@@ -421,12 +421,10 @@ it("reports actual budget decisions in English independently of the full local e
 });
 
 it("leaves the studio preview idle until opened and discards private state when closed", async () => {
-  const onStart = vi.fn();
-  const panel = (open: boolean) => <RolePreviewDrawer {...props} open={open} onStart={onStart} />;
+  const panel = (open: boolean) => <RolePreviewDrawer {...props} open={open} inline />;
   const view = render(panel(false));
   expect(getPreviewModel).not.toHaveBeenCalled();
-  click("开始试聊");
-  expect(onStart).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "开始试聊" })).toBeNull();
   view.rerender(panel(true));
   await screen.findByText(/sample-main/);
   type("临时问题");
@@ -448,7 +446,7 @@ it("keeps the old revision usable until switching drafts, then releases it and r
     .mockResolvedValueOnce(answered("原稿追问", 2));
   const onSwitch = vi.fn();
   const studio = (changed: boolean) => <RolePreviewDrawer key="one:1" {...props}
-    revisionLabel="v3" revisionId="rev3" onStart={vi.fn()} changed={changed} onSwitch={onSwitch} />;
+    revisionLabel="v3" revisionId="rev3" inline changed={changed} onSwitch={onSwitch} />;
   const view = render(studio(false));
   await screen.findByText(/sample-main/);
   click("连续试聊");
@@ -470,7 +468,7 @@ it("keeps the old revision usable until switching drafts, then releases it and r
   click("用新稿试聊");
   expect(onSwitch).toHaveBeenCalledOnce();
   const fresh = { ...prompt, persona: "新稿" };
-  view.rerender(<RolePreviewDrawer key="one:2" {...props} prompt={fresh} onStart={vi.fn()} />);
+  view.rerender(<RolePreviewDrawer key="one:2" {...props} prompt={fresh} inline />);
   await screen.findByText(/sample-main/);
   expect(closePreviewSession).toHaveBeenCalledWith(start.id);
   expect(screen.queryByText("原稿回复")).toBeNull();
@@ -512,7 +510,7 @@ it("requires two explicit picks and keeps the successful answer when only A stop
     id, name: id, protocol: "openai-completions", endpoint: "http://localhost", hasApiKey: true,
     models: [{ id: id + "-model", name: id }],
   })));
-  render(<RolePreviewDrawer {...props} onStart={vi.fn()} revisionLabel="v3" revisionId="test-v3" />);
+  render(<RolePreviewDrawer {...props} inline revisionLabel="v3" revisionId="test-v3" />);
   await screen.findByText(/sample-main/);
   click("同题对照");
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "同题" } });
@@ -540,4 +538,29 @@ it("requires two explicit picks and keeps the successful answer when only A stop
   expect(screen.queryByText("late answer")).toBeNull();
   expect(screen.getByText("输入 8 · 输出 4")).toBeTruthy();
   expect(openPreviewSession).not.toHaveBeenCalled();
+});
+
+it("opens the model picker on demand and preserves a turn when the same selection is confirmed", async () => {
+  vi.mocked(listLanguageModelProviders).mockResolvedValue([{
+    id: "alpha", name: "Alpha", protocol: "openai-completions", endpoint: "http://localhost", hasApiKey: true,
+    models: [{ id: "alpha-model", name: "Alpha" }],
+  }]);
+  render(<RolePreviewDrawer {...props} inline revisionLabel="v3" />);
+  await screen.findByText(/sample-main/);
+  expect(listLanguageModelProviders).not.toHaveBeenCalled();
+  type("要带入的问题");
+  click("选择模型");
+  fireEvent.click(await screen.findByRole("option", { name: "alpha-model" }));
+  await waitFor(() => expect(getPreviewModel).toHaveBeenLastCalledWith(expect.any(AbortSignal),
+    { providerId: "alpha", modelId: "alpha-model" }));
+  expect(screen.getByRole("textbox", { name: "试聊问题" })).toHaveValue("要带入的问题");
+  expect(sendPreview).not.toHaveBeenCalled();
+  click("发送");
+  await screen.findByText(reply.text);
+  expect(screen.getByText(/计费/)).toBeVisible();
+  click("选择模型");
+  fireEvent.click(await screen.findByRole("option", { name: "alpha-model" }));
+  expect(screen.getByText(reply.text)).toBeVisible();
+  expect(sendPreview).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(sendPreview).mock.calls[0][0].binding).toEqual({ providerId: "alpha", modelId: "alpha-model" });
 });

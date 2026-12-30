@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { getPersonaBudget, updatePersonaBudget } from "@/shared/api/personaBudget";
+import { Gauge } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { TextInput } from "@/shared/ui/Input";
 import { message } from "@/shared/ui/Message";
 import { ModalShell } from "@/shared/ui/Modal";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
-export default function PersonaBudgetSettings() {
+export default function PersonaBudgetSettings({ iconOnly = false }: { iconOnly?: boolean }) {
   const t = useRoleTranslation();
   const { session } = useAuth();
   const [trigger, setTrigger] = useState<HTMLButtonElement>();
@@ -15,8 +16,9 @@ export default function PersonaBudgetSettings() {
   if (!session) return null;
   return (
     <>
-      <Button size="sm" aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
-        {t("budget.title")}
+      <Button size="sm" aria-haspopup="dialog" aria-label={t("budget.title")} title={t("budget.title")}
+        onClick={event => setTrigger(event.currentTarget)}>
+        {iconOnly ? <Gauge aria-hidden="true" className="size-4" /> : t("budget.title")}
       </Button>
       {trigger && <BudgetDialog key={session.user.id} onClose={() => {
         setTrigger(undefined);

@@ -93,6 +93,9 @@ it("lists bundled personas next to local ones and keeps them searchable and favo
   const builtin = { ...first, id: "builtin:editor", name: "慕思", summary: "文学编辑" };
   render(<RoleList {...props} builtins={[builtin]} />);
   expect(screen.getByRole("heading", { name: "Mira 内置" })).toBeVisible();
+  expect(button("慕思")).toHaveAccessibleDescription("文学编辑");
+  expect(screen.getByText("文学编辑")).toBeVisible();
+  expect(screen.getByText("Editor")).toBeVisible();
   await user.type(screen.getByRole("searchbox"), "文学");
   expect(screen.queryByText("Ada")).toBeNull();
   await user.click(button("收藏「慕思」"));

@@ -19,7 +19,7 @@ import RolePreviewDrawer from "./components/RolePreviewDrawer";
 import RoleTransfer from "./components/RoleTransfer";
 import RoleVersions from "./components/RoleVersions";
 import RolePlacement from "./components/RolePlacement";
-import { prepareBuiltin, useBuiltinLibrary } from "./hooks/useBuiltinLibrary";
+import { prepareBuiltin } from "./hooks/useBuiltinLibrary";
 import { useRoles } from "./hooks/useRoles";
 import { useRoleTranslation } from "./i18n/useRoleTranslation";
 import { isCoreContentEmpty, localRoleLabels, versionName } from "./utils";
@@ -36,23 +36,28 @@ export default function RoleSettings() {
 function PersonaManager() {
   const t = useRoleTranslation();
   const manager = useRoles();
-  const { selectedRole, history, roles, draft, isEdited, isLoading, enabled, failure } = manager;
+  const { selectedRole, library, history, draft, isEdited, isLoading, enabled, failure } = manager;
   const [applying, setApplying] = useState(false);
   const busy = manager.busy || applying;
-  const labeled = useMemo(() => localRoleLabels(roles), [roles]);
-  const library = useBuiltinLibrary(labeled, manager.selectedRoleId, isLoading);
+  const personal = localRoleLabels(library.personal);
   const { builtin } = library;
   const official = builtin && {
     name: builtin.name, summary: builtin.identity, prompt: builtin.prompt, avatarId: null, tags: [],
   };
-  const transferTarget = labeled.find(role => role.id === selectedRole?.id);
+  const transferTarget = official ? selectedRole : personal.find(role => role.id === selectedRole?.id);
   const [transfer, openTransfer] = useState<Transfer>();
   const [versions, showVersions] = useState(false);
-  const { snapshot, previewChanged } = manager;
+  const { snapshot } = manager;
+  const previewChanged = !official && manager.previewChanged;
+  const installed = official && selectedRole ? {
+    roleId: selectedRole.id, revisionId: selectedRole.revisionId, name: official.name, avatarId: official.avatarId,
+  } : undefined;
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
   const avatarSrcMap = useMemo(() => new Map(avatarOptions.map(option => [option.id, option.src])), [avatarOptions]);
   const [previewRequest, requestPreview] = useState(0);
   const preview = snapshot ?? official ?? draft;
+  const loading = isLoading || (!failure && (library.pending || (!!selectedRole && !history)));
+  const canPreview = snapshot || (!loading && failure !== "load");
   const image = usePersonaAvatar(draft?.avatarId);
   const previewImage = usePersonaAvatar(preview?.avatarId);
   const previewLabel = official ? t("transfer.builtins") : snapshot?.version || (snapshot
@@ -64,7 +69,7 @@ function PersonaManager() {
   function previewDraft(content?: RoleContent, revisionId?: string) {
     // Focusing a collapsed panel must not silently adopt edits.
     if (content && revisionId) manager.startPreview(content, revisionId);
-    else if (!snapshot) manager.startPreview(official);
+    else if (!snapshot) manager.startPreview(official, installed?.revisionId);
     showVersions(false);
     requestPreview(n => n + 1);
   }
@@ -75,12 +80,12 @@ function PersonaManager() {
     try {
       const choice = await prepareBuiltin(builtin);
       id = choice.roleId;
+      await manager.attachBuiltin(builtin.packageId, choice.roleId, choice.revisionId);
       await apply(choice);
     } catch {
       message.error(t(id ? "library.applyFailed" : "transfer.confirmFailed"));
     } finally {
       setApplying(false);
-      if (id) manager.refresh(id);
     }
   }
 
@@ -91,27 +96,27 @@ function PersonaManager() {
 
   return (
     <>
-      <StudioWorkspace actions={<PersonaBudgetSettings />} selectedId={manager.selectedRoleId} previewOpen={!!snapshot}
-        previewRequest={previewRequest}
+      <StudioWorkspace actions={iconOnly => <PersonaBudgetSettings iconOnly={iconOnly} />} selectedId={library.selectedId} previewOpen={!!snapshot}
+        previewRequest={previewRequest} onPreview={() => previewDraft()}
         library={returnToEditor => (
-          <RoleList roles={library.personal} builtins={library.entries} builtinError={library.failed}
+          <RoleList roles={personal} builtins={library.entries} builtinError={library.failed}
             onRetryBuiltins={library.retry} isLoading={isLoading} selectedRoleId={library.selectedId}
             avatarSrcMap={avatarSrcMap} onSelectRoleId={id => {
               if (id === library.selectedId) returnToEditor();
-              else manager.setSelectedRoleId(library.resolve(id));
+              else manager.setSelectedRoleId(id);
             }}
             onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
         )}
-        preview={preview && (snapshot || history || official) && !isLoading && failure !== "load" && (
-          <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
-            history={history} onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
+        preview={preview && canPreview && (
+          <RolePreviewDrawer key={library.selectedId + ":" + (snapshot?.sequence ?? 0)}
+            history={history} inline open={!!snapshot} roleName={preview.name}
             roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
             revisionId={snapshot?.revisionId} revisionLabel={previewLabel}
             onSwitch={previewChanged && !busy && draft?.name.trim() ? () => manager.startPreview() : undefined}
             changed={previewChanged} prompt={preview.prompt} onClose={manager.closePreview} />
         )}
       >
-        {isLoading || (!history && selectedRole && !failure) ? (
+        {loading && !official ? (
           <p role="status" className="m-auto text-sm text-text-secondary">{t("versions.loading")}</p>
         ) : failure === "load" ? (
           <div role="alert" className="m-auto space-y-3 text-center text-sm text-text-secondary">
@@ -119,7 +124,12 @@ function PersonaManager() {
             <Button size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
           </div>
         ) : official ? (
-          <BuiltinPersonaView key={library.selectedId} content={official} busy={busy}
+          <BuiltinPersonaView key={library.selectedId} content={official} busy={busy || loading}
+            installed={installed} history={history} disabled={!!history && !enabled}
+            onOpenPreferences={installed ? manager.openPreferences : undefined}
+            onOpenLlmProfile={installed ? manager.openLlmProfileDrawer : undefined}
+            onManage={installed ? () => openTransfer("lifecycle") : undefined}
+            onExport={active ? () => openTransfer("export") : undefined}
             onPreview={() => previewDraft()} onCopy={() => manager.copyBuiltin(official)} onUse={applyBuiltin} />
         ) : selectedRole && draft && history ? (
           <RoleEditor key={selectedRole.id} onFieldChange={manager.setDraftField}
@@ -147,13 +157,13 @@ function PersonaManager() {
             toolbar={
               <>
                 {failure === "save" && (
-                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-danger-text">
+                  <div role="alert" className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-danger-text">
                     {t("versions.conflict")}
                     <Button variant="secondary" size="sm" onClick={manager.retry}>{t("versions.retry")}</Button>
                   </div>
                 )}
                 {active && modified && (
-                  <p className="mb-2 text-xs text-text-secondary [overflow-wrap:anywhere]">
+                  <p className="mb-2 w-full text-xs text-text-secondary [overflow-wrap:anywhere]">
                     {t("versions.target", { name: selectedRole.name, version: versionName(history, active) })}
                     {" · "}{t("versions.publishedOnly")}
                   </p>

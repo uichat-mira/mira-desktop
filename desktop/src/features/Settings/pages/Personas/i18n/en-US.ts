@@ -22,8 +22,6 @@ const roleTranslations = {
     edit: "Edit",
     toggleLibrary: "Toggle library",
     togglePreview: "Toggle preview",
-    start: "Start preview",
-    hint: "Start with the current setup. Later edits stay separate.",
     snapshot: "Draft snapshot {{number}}",
     changed: "Edits are pending. Questions still use the original setup. Switching clears this preview.",
     switch: "Use latest draft",

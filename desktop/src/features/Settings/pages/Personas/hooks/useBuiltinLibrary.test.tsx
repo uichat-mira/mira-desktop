@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { get, post } from "@/shared/lib/request";
 import type { RoleSummary } from "@/shared/api/roles";
@@ -35,7 +35,7 @@ it("shows the same official row for an existing revision and preserves separate 
   const { result, rerender } = renderHook(role => useBuiltinLibrary([role], role.id, false), { initialProps: local });
   await waitFor(() => expect(result.current.personal).toEqual([]));
   expect(result.current.resolve(result.current.selectedId)).toBe(local.id);
-  rerender({ ...local, revisionId: "new" });
+  await act(async () => { rerender({ ...local, revisionId: "new" }); });
   expect(result.current.personal).toHaveLength(1);
   expect(result.current.selectedId).toBe(local.id);
   expect(post).not.toHaveBeenCalled();
@@ -57,5 +57,23 @@ it("rechecks other windows before applying and refuses changed content", async (
     .mockResolvedValueOnce([{ ...item, prompt: { ...item.prompt, persona: "different" } }]);
   await expect(prepareBuiltin(item)).resolves.toMatchObject({ roleId: local.id });
   await expect(prepareBuiltin(item)).rejects.toThrow("Bundled persona changed");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it.each([
+  { draft: { name: "Unpublished" }, versions: [{}] },
+  { draft: null, versions: [{}, {}] },
+])("keeps personal work accessible separately from the read-only package", async history => {
+  const role = { ...local, generation: 2 };
+  vi.mocked(get).mockResolvedValueOnce([{ ...item, installed }])
+    .mockResolvedValueOnce(history);
+  const { result, rerender } = renderHook(id => useBuiltinLibrary([role], id, false),
+    { initialProps: "builtin:example.editor" });
+  await waitFor(() => expect(result.current.builtin?.name).toBe(item.name));
+  expect(result.current.resolve(result.current.selectedId)).toBe(role.id);
+  expect(result.current.personal).toEqual([role]);
+  rerender(role.id);
+  expect(result.current.selectedId).toBe(role.id);
+  expect(result.current.builtin).toBeUndefined();
   expect(post).not.toHaveBeenCalled();
 });

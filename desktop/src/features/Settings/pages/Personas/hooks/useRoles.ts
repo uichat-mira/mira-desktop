@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import {
-  cloneRole, createRole, getRoleVersions, listRoles, publishRoleDraft, rollbackRole,
+  cloneRole, createRole, getRoleById, getRoleVersions, listRoles, publishRoleDraft, rollbackRole,
   saveRoleDraft, updateRole, type RoleContent, type RoleHistory, type RoleSummary,
 } from "@/shared/api/roles";
 import { getRoleActivation } from "@/shared/api/roleLifecycle";
 import { message } from "@/shared/ui/Message";
 import { Modal } from "@/shared/ui/Modal";
 import type { RoleField, RoleLlmProfile } from "../types";
+import { useBuiltinLibrary } from "./useBuiltinLibrary";
 import { useStudioPreview } from "./useStudioPreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
-import { normalizeLlmProfile, patchLlmProfileNumber, validateRoleForm, type RoleFormErrors } from "../utils";
+import { ROLE_NAME_LIMIT, normalizeLlmProfile, patchLlmProfileNumber, validateRoleForm, type RoleFormErrors } from "../utils";
 
 function content({ name, summary, tags, avatarId, prompt }: RoleContent): RoleContent {
   return { name, summary, tags, avatarId, prompt };
@@ -37,8 +38,10 @@ export function useRoles() {
   const [fieldEditorKey, setFieldEditorKey] = useState(0);
   const [profile, setProfile] = useState<ReturnType<typeof profileFields>>();
 
-  const selectedRole = roles.find(role => role.id === selectedRoleId);
-  const history = details?.history.personaId === selectedRoleId &&
+  const library = useBuiltinLibrary(roles, selectedRoleId, isLoading);
+  const localId = library.resolve(library.selectedId);
+  const selectedRole = roles.find(role => role.id === localId);
+  const history = details?.history.personaId === localId &&
     details.history.generation === selectedRole?.generation ? details.history : undefined;
   const saved = history?.draft ?? (selectedRole && content(selectedRole));
   const draft = edits ?? saved;
@@ -91,7 +94,18 @@ export function useRoles() {
       setDetails({ history: versions, enabled: activation.enabled });
     }).catch(() => { if (active) setFailure("load"); });
     return () => { active = false; };
-  }, [selectedRole, revokePreview]);
+  }, [selectedRole, selectedRoleId, revokePreview]);
+
+  // First use creates a local target, not a new selection. Keep the current
+  // trial pinned to its original prompt and consent until explicitly closed.
+  async function attachBuiltin(packageId: string, id: string, revisionId: string) {
+    if (selectedRole?.id === id && selectedRole.revisionId === revisionId) return;
+    const role = await getRoleById(id);
+    if (role.revisionId !== revisionId) throw new Error("Bundled persona changed");
+    select(library.selectedId);
+    library.link(packageId, role);
+    setRoles(current => [...current.filter(item => item.id !== role.id), role]);
+  }
 
   function beforeLeaving(action: () => void) {
     if (busy) return;
@@ -191,7 +205,7 @@ export function useRoles() {
   }
 
   return {
-    roles, isLoading, selectedRole, selectedRoleId, history, busy, failure, draft,
+    roles, library, attachBuiltin, isLoading, selectedRole, selectedRoleId, history, busy, failure, draft,
     enabled,
     refresh: (id = selectedRoleId) => {
       preview.closePreview();
@@ -213,7 +227,11 @@ export function useRoles() {
     setDraftSummary: (summary: string) => edit({ summary }),
     setDraftTags: (tags: string[]) => edit({ tags }),
     setDraftAvatarId: (avatarId: string | null) => edit({ avatarId }),
-    copyBuiltin: (source: RoleContent) => add(() => createRole({ ...source, status: "draft" })),
+    copyBuiltin: (source: RoleContent) => add(() => {
+      const suffix = " · " + t("library.copySuffix");
+      const name = source.name.slice(0, ROLE_NAME_LIMIT - suffix.length).trimEnd() + suffix;
+      return createRole({ ...source, name, status: "draft" });
+    }),
     handleNewRole: () => add(() => createRole({ name: t("defaults.newName"), status: "draft" })),
     handleSave: () => save(true),
     saveDraft: () => save(false),

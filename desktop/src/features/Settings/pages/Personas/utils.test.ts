@@ -12,7 +12,7 @@ test("disambiguates local instances without changing the original name or relyin
   const b = { id: "23456789", name: "澜音" };
   const c = { id: "c", name: "月" };
   const labels = localRoleLabels([a, b, c]);
-  assert.equal(labels[0].name, "#abcd12 · 澜音");
+  assert.equal(labels[0].name, "澜音 · #abcd12");
   assert.equal(labels[2], c);
   assert.equal(localRoleLabels([b, a])[1].name, labels[0].name);
   const collision = localRoleLabels([a, { ...a, id: "abcd1235" }]);

@@ -2,6 +2,8 @@ import type { RoleHistory } from "@/shared/api/roles";
 import type { TFunction } from "i18next";
 import type { RoleDraft, RoleLlmProfile, RoleStatus } from "./types";
 
+export const ROLE_NAME_LIMIT = 50;
+
 export interface RoleFormErrors {
   name?: string;
   summary?: string;
@@ -107,7 +109,7 @@ export function localRoleLabels<T extends { id: string; name: string }>(roles: T
   const keys = roles.map(role => role.id.slice(0, 6));
   const short = new Set(keys).size === roles.length;
   return roles.map((role, index) => repeated.has(role.name)
-    ? { ...role, name: "#" + (short ? keys[index] : role.id) + " · " + role.name }
+    ? { ...role, name: role.name + " · #" + (short ? keys[index] : role.id) }
     : role);
 }
 
@@ -153,8 +155,8 @@ export function validateRoleForm(
   const trimmedName = draft.name.trim();
   if (!trimmedName) {
     errors.name = t("form.errors.nameRequired");
-  } else if (trimmedName.length > 50) {
-    errors.name = t("form.errors.nameTooLong", { max: 50 });
+  } else if (trimmedName.length > ROLE_NAME_LIMIT) {
+    errors.name = t("form.errors.nameTooLong", { max: ROLE_NAME_LIMIT });
   }
 
   if (draft.summary.trim().length > 120) {
