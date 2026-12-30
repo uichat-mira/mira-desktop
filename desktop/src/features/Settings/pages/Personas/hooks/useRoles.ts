@@ -7,6 +7,7 @@ import { getRoleActivation } from "@/shared/api/roleLifecycle";
 import { message } from "@/shared/ui/Message";
 import { Modal } from "@/shared/ui/Modal";
 import type { RoleField, RoleLlmProfile } from "../types";
+import { useStudioPreview } from "./useStudioPreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 import { normalizeLlmProfile, patchLlmProfileNumber, validateRoleForm, type RoleFormErrors } from "../utils";
 
@@ -31,7 +32,6 @@ export function useRoles() {
   const [edits, setEdits] = useState<RoleContent>();
   const [formErrors, setFormErrors] = useState<RoleFormErrors>({});
   const [preferencesId, setPreferencesId] = useState<string>();
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [activeField, setActiveField] = useState<RoleField | null>(null);
   const [fieldEditorValue, setFieldEditorValue] = useState("");
   const [fieldEditorKey, setFieldEditorKey] = useState(0);
@@ -43,6 +43,8 @@ export function useRoles() {
   const saved = history?.draft ?? (selectedRole && content(selectedRole));
   const draft = edits ?? saved;
   const isEdited = !!edits && JSON.stringify(edits) !== JSON.stringify(saved);
+  const enabled = !!history && details?.enabled === true;
+  const { revokePreview, ...preview } = useStudioPreview(draft, history, isEdited, enabled);
   const { sampling, output } = profile ?? profileFields(selectedRole?.llmProfile);
   const limit = Number(output);
   const invalidOutput = output !== "" && (!/^\d+$/.test(output) || !Number.isSafeInteger(limit) || limit <= 0);
@@ -57,7 +59,7 @@ export function useRoles() {
     setActiveField(null);
     setProfile(undefined);
     setPreferencesId(undefined);
-    setPreviewOpen(false);
+    preview.closePreview();
   }
 
   useEffect(() => {
@@ -85,10 +87,11 @@ export function useRoles() {
         setFailure("load");
         return;
       }
+      if (!activation.enabled) revokePreview();
       setDetails({ history: versions, enabled: activation.enabled });
     }).catch(() => { if (active) setFailure("load"); });
     return () => { active = false; };
-  }, [selectedRole]);
+  }, [selectedRole, revokePreview]);
 
   function beforeLeaving(action: () => void) {
     if (busy) return;
@@ -101,7 +104,6 @@ export function useRoles() {
 
   function edit(fields: Partial<RoleContent>) {
     if (!draft || busy) return;
-    if (fields.prompt || fields.name !== undefined) setPreviewOpen(false);
     setEdits({ ...draft, ...fields });
   }
 
@@ -175,6 +177,7 @@ export function useRoles() {
         expectedGeneration: selectedRole.generation,
         llmProfile: clear ? { ...sampling, maxTokens: null } : draftLlmProfile,
       }));
+      preview.closePreview();
       setProfile(undefined);
       message.success(t("llmProfile.messages.saved"));
     });
@@ -189,8 +192,11 @@ export function useRoles() {
 
   return {
     roles, isLoading, selectedRole, selectedRoleId, history, busy, failure, draft,
-    enabled: !!history && details?.enabled === true,
-    refresh: (id = selectedRoleId) => setReload({ id }),
+    enabled,
+    refresh: (id = selectedRoleId) => {
+      preview.closePreview();
+      setReload({ id });
+    },
     retry: () => beforeLeaving(() => setReload({ id: selectedRoleId })),
     setSelectedRoleId: (id: string) => {
       if (selectedRoleId !== id) beforeLeaving(() => focus(id));
@@ -213,11 +219,10 @@ export function useRoles() {
     clone: (revisionId: string) => selectedRole && add(() => cloneRole(selectedRole.id, revisionId)),
     restore,
     resetDraft: () => {
-      setPreviewOpen(false);
       setEdits(undefined);
       setFormErrors({});
     },
-    previewOpen, setPreviewOpen,
+    ...preview,
     activeField, fieldEditorValue, setFieldEditorValue, fieldEditorKey,
     openFieldDrawer: (field: RoleField) => resetFieldEditor(field),
     closeFieldDrawer: () => setActiveField(null),

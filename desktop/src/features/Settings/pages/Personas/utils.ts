@@ -1,3 +1,4 @@
+import type { RoleHistory } from "@/shared/api/roles";
 import type { TFunction } from "i18next";
 import type { RoleDraft, RoleLlmProfile, RoleStatus } from "./types";
 
@@ -169,4 +170,12 @@ export function isCoreContentEmpty(draft: RoleFormDraft): boolean {
     !draft.prompt.persona.trim() &&
     !draft.prompt.scenario.trim()
   );
+}
+
+export function versionName(history: RoleHistory, id: string) {
+  const versions = history.versions.filter(v => v.status === "active");
+  const index = versions.findIndex(v => v.revisionId === id);
+  if (index === -1) return "";
+  const source = versions[index].source;
+  return "v" + (versions.length - index) + (source ? " · " + source.version : "");
 }

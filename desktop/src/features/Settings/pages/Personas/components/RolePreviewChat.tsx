@@ -20,6 +20,7 @@ interface RolePreviewChatProps {
   roleAvatarSrc: string | null;
   roleId?: string;
   revisionId?: string;
+  revisionLabel?: string;
   prompt: RoleDraft;
   lastQuestion: string;
   rememberQuestion: (question: string) => void;
@@ -36,7 +37,7 @@ function UserQuestion({ text }: { text: string }) {
 }
 
 export default function RolePreviewChat({
-  roleName, roleAvatarSrc, roleId, revisionId, prompt, lastQuestion, rememberQuestion,
+  roleName, roleAvatarSrc, roleId, revisionId, revisionLabel, prompt, lastQuestion, rememberQuestion,
 }: RolePreviewChatProps) {
   const t = useRoleTranslation();
   const [mode, setMode] = useState<Mode>("single");
@@ -109,7 +110,7 @@ export default function RolePreviewChat({
       {(last || attempt) && (
         <div ref={transcript} role="log" aria-label={t("preview.chat")}
           className="relative min-h-28 flex-1 space-y-5 overflow-y-auto overscroll-contain pr-1">
-          {turns.map(({ question: text, reply }, index) => (
+          {turns.map(({ question: text, reply, profile }, index) => (
             <section className="space-y-4" key={reply.session?.revision ?? index}>
               <UserQuestion text={text} />
               <div className="flex items-start gap-3">
@@ -118,6 +119,10 @@ export default function RolePreviewChat({
                   <div className="flex items-center gap-2 text-sm font-medium">
                     <span className="truncate">{roleName}</span>
                     <span className="shrink-0 text-xs text-text-secondary">{t("preview.answer")}</span>
+                  </div>
+                  <div className="break-words text-xs leading-5 text-text-secondary">
+                    {revisionLabel && <span>{revisionLabel} · </span>}
+                    {reply.modelId} · {t(profile ? "studio.profile" : "studio.main")}
                   </div>
                   <UChatAssistantBubbleShell>
                     <div className="whitespace-pre-wrap break-words px-3 py-0.5">{reply.text}</div>

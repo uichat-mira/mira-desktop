@@ -1,3 +1,4 @@
+import { versionName } from "../utils";
 import { useEffect, useState } from "react";
 import { getRoleVersion, type RoleContent, type RoleHistory } from "@/shared/api/roles";
 import Drawer from "@/shared/ui/Drawer";
@@ -16,14 +17,6 @@ type Props = {
   onClone: (revisionId: string) => void;
   onPreview: (content: RoleContent, revisionId: string) => void;
 };
-
-export function versionName(history: RoleHistory, id: string) {
-  const versions = history.versions.filter(v => v.status === "active");
-  const index = versions.findIndex(v => v.revisionId === id);
-  if (index === -1) return "";
-  const source = versions[index].source;
-  return "v" + (versions.length - index) + (source ? " · " + source.version : "");
-}
 
 export default function RoleVersions({ history, draft, isEdited, busy,
   onClose, onRestore, onClone, onPreview }: Props) {

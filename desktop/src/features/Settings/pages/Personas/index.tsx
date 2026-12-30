@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useAuth } from "@/app/providers/AuthProvider";
 import { History } from "lucide-react";
 import { getBuiltinAvatarPack16Options } from "@/shared/avatars";
 import type { RoleContent } from "@/shared/api/roles";
@@ -16,17 +17,19 @@ import RoleLlmProfileDrawer from "./components/RoleLlmProfileDrawer";
 import RolePreferencesDrawer from "./components/RolePreferencesDrawer";
 import RolePreviewDrawer from "./components/RolePreviewDrawer";
 import RoleTransfer from "./components/RoleTransfer";
-import RoleVersions, { versionName } from "./components/RoleVersions";
+import RoleVersions from "./components/RoleVersions";
 import RolePlacement from "./components/RolePlacement";
 import { useRoles } from "./hooks/useRoles";
 import { useRoleTranslation } from "./i18n/useRoleTranslation";
-import { isCoreContentEmpty, localRoleLabels } from "./utils";
+import { isCoreContentEmpty, localRoleLabels, versionName } from "./utils";
 import "./i18n";
 
 type Transfer = "import" | "export" | "lifecycle";
 
 export default function RoleSettings() {
-  return <PersonaAvatarScope><PersonaManager /></PersonaAvatarScope>;
+  const { session } = useAuth();
+  if (!session) return null;
+  return <PersonaAvatarScope key={session.user.id}><PersonaManager /></PersonaAvatarScope>;
 }
 
 function PersonaManager() {
@@ -37,23 +40,25 @@ function PersonaManager() {
   const transferTarget = labeled.find(role => role.id === selectedRole?.id);
   const [transfer, openTransfer] = useState<Transfer>();
   const [versions, showVersions] = useState(false);
-  const [sample, setSample] = useState<{ content: RoleContent; revisionId: string }>();
+  const { snapshot, previewChanged } = manager;
   const avatarOptions = useMemo(() => getBuiltinAvatarPack16Options(), []);
   const avatarSrcMap = useMemo(() => new Map(avatarOptions.map(option => [option.id, option.src])), [avatarOptions]);
-  const image = usePersonaAvatar(draft?.avatarId);
   const [previewRequest, requestPreview] = useState(0);
-  const currentSample = manager.previewOpen ? sample : undefined;
-  const preview = currentSample?.content ?? draft;
-  const previewRevision = currentSample?.revisionId ?? (isEdited || history?.draft ? undefined : history?.currentRevisionId ?? undefined);
-  const previewImage = usePersonaAvatar(currentSample?.content.avatarId);
+  const preview = snapshot ?? draft;
+  const image = usePersonaAvatar(draft?.avatarId);
+  const previewImage = usePersonaAvatar(preview?.avatarId);
+  const previewLabel = snapshot?.version || (snapshot
+    ? t("studio.snapshot", { number: snapshot.sequence })
+    : t("status.draft"));
   const active = selectedRole && history?.currentRevisionId;
   const modified = !!history?.draft || isEdited;
 
   function previewDraft(content?: RoleContent, revisionId?: string) {
-    setSample(content && revisionId ? { content, revisionId } : undefined);
+    // Focusing a collapsed panel must not silently adopt edits.
+    if (content && revisionId) manager.startPreview(content, revisionId);
+    else if (!snapshot) manager.startPreview();
     showVersions(false);
     requestPreview(n => n + 1);
-    manager.setPreviewOpen(true);
   }
   function openImport() {
     if (isEdited) return message.info(t("versions.saveBefore"));
@@ -64,7 +69,7 @@ function PersonaManager() {
     <>
       <SettingsPageLayout miniTitle={t("page.miniTitle")} title={t("page.title")}
         slot={<PersonaBudgetSettings />} contentClassName="pt-4" scrollBody={false}>
-        <StudioWorkspace selectedId={manager.selectedRoleId} previewOpen={manager.previewOpen}
+        <StudioWorkspace selectedId={manager.selectedRoleId} previewOpen={!!snapshot}
           previewRequest={previewRequest}
           library={returnToEditor => (
             <RoleList roles={labeled} isLoading={isLoading} selectedRoleId={manager.selectedRoleId}
@@ -74,13 +79,13 @@ function PersonaManager() {
               }}
               onNewRole={manager.handleNewRole} onImport={openImport} disabled={busy || isLoading} />
           )}
-          preview={preview && history && !isLoading && failure !== "load" && (
-            <RolePreviewDrawer key={manager.selectedRoleId} onStart={() => previewDraft()}
-              open={manager.previewOpen} roleName={preview.name}
-              roleAvatarSrc={currentSample ? previewImage : image} roleId={enabled ? selectedRole?.id : undefined}
-              revisionId={previewRevision}
-              revisionLabel={previewRevision ? versionName(history, previewRevision) : t("status.draft")}
-              prompt={preview.prompt} onClose={() => manager.setPreviewOpen(false)} />
+          preview={preview && (snapshot || history) && !isLoading && failure !== "load" && (
+            <RolePreviewDrawer key={manager.selectedRoleId + ":" + (snapshot?.sequence ?? 0)}
+              onStart={() => previewDraft()} open={!!snapshot} roleName={preview.name}
+              roleAvatarSrc={previewImage} roleId={snapshot?.enabled ? selectedRole?.id : undefined}
+              revisionId={snapshot?.revisionId} revisionLabel={previewLabel}
+              onSwitch={previewChanged && !busy && draft?.name.trim() ? () => manager.startPreview() : undefined}
+              changed={previewChanged} prompt={preview.prompt} onClose={manager.closePreview} />
           )}
         >
           {isLoading || (!history && selectedRole && !failure) ? (

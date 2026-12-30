@@ -19,6 +19,8 @@ function failure(error: unknown) {
       case "ROLE_PREVIEW_CANCELLED": return "cancelled";
       case "ROLE_PREVIEW_LIMIT": return "limit";
       case "ROLE_PREVIEW_CONFLICT": return "conflict";
+      case "FORBIDDEN":
+      case "UNAUTHORIZED":
       case "ROLE_PREVIEW_EXPIRED": return "expired";
       case "NOT_FOUND":
       case "VALIDATION_ERROR": return "invalid";
@@ -27,7 +29,7 @@ function failure(error: unknown) {
   return "failed";
 }
 
-type Turn = { question: string; reply: TrialReply };
+type Turn = { question: string; reply: TrialReply; profile: boolean };
 type Attempt = { question: string; retry: boolean; deficit?: number; stopping?: boolean; error?: ReturnType<typeof failure> };
 
 function release(id: string) {
@@ -124,20 +126,28 @@ export function useRolePreview() {
       }, request.controller.signal);
       if (pending.current !== request || request.stopping) return false;
       if (continuous) {
-        if (!reply.session || reply.session.id !== cursor?.id) {
+        if (!cursor || !reply.session || reply.session.id !== cursor.id ||
+            reply.session.revision !== cursor.revision + 1 ||
+            reply.session.turns !== cursor.turns + (retry ? 0 : 1)) {
+          dispose();
           setAttempt({ question, retry, error: "conflict" });
           return false;
         }
         session.current = reply.session;
       }
       // A failed or cancelled retry leaves the last committed answer intact.
-      setTurns(old => [...(retry ? old.slice(0, -1) : old), { question, reply }]);
+      setTurns(old => [...(retry ? old.slice(0, -1) : old), { question, reply, profile: !!draft.profileRoleId }]);
       setAttempt(undefined);
       setModel({ modelId: reply.modelId, effort: reply.effort });
       return true;
     } catch (error) {
       if (pending.current !== request || request.stopping) return false;
       const reason = failure(error);
+      if (reason === "expired" || reason === "conflict" || reason === "limit") dispose();
+      // An idle timeout keeps accepted answers readable, but a denied
+      // grant must not leave a private projection on screen.
+      if (error instanceof ApiError && (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED" ||
+          (reason === "expired" && (draft.preferencesRoleId || draft.profileRoleId)))) setTurns([]);
       if (reason === "unavailable") setModel(null);
       const deficit = error instanceof ApiError ? error.errors?.[0]?.deficit : undefined;
       setAttempt({ question, retry, error: reason,

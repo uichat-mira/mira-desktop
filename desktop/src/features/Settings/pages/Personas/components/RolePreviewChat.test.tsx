@@ -438,3 +438,68 @@ it("leaves the studio preview idle until opened and discards private state when 
   expect(sendPreview).not.toHaveBeenCalled();
   expect(openPreviewSession).not.toHaveBeenCalled();
 });
+
+it("keeps the old revision usable until switching drafts, then releases it and resets consent", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("原稿回复", 1))
+    .mockResolvedValueOnce(answered("原稿追问", 2));
+  const onSwitch = vi.fn();
+  const studio = (changed: boolean) => <RolePreviewDrawer key="one:1" {...props}
+    revisionLabel="v3" revisionId="rev3" onStart={vi.fn()} changed={changed} onSwitch={onSwitch} />;
+  const view = render(studio(false));
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  click("使用角色生成参数");
+  fireEvent.click(screen.getByRole("checkbox"));
+  type("第一问");
+  click("发送");
+  await screen.findByText("原稿回复");
+  view.rerender(studio(true));
+  expect(screen.getByText("原稿回复")).toBeVisible();
+  expect(screen.getByText(/sample-main · 角色参数/)).toHaveTextContent("v3");
+  expect(getPreviewModel).toHaveBeenCalledOnce();
+  expect(closePreviewSession).not.toHaveBeenCalled();
+  type("第二问");
+  click("发送");
+  await screen.findByText("原稿追问");
+  expect(vi.mocked(sendPreview).mock.calls[1][0]).toMatchObject({ prompt, revisionId: "rev3",
+    profileRoleId: "one", preferencesRoleId: "one", session: { id: start.id, revision: 1 } });
+  click("用新稿试聊");
+  expect(onSwitch).toHaveBeenCalledOnce();
+  const fresh = { ...prompt, persona: "新稿" };
+  view.rerender(<RolePreviewDrawer key="one:2" {...props} prompt={fresh} onStart={vi.fn()} />);
+  await screen.findByText(/sample-main/);
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  expect(screen.queryByText("原稿回复")).toBeNull();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(sendPreview).toHaveBeenCalledTimes(2);
+  type("新问题");
+  click("发送");
+  await screen.findByText(reply.text);
+  expect(vi.mocked(sendPreview).mock.calls[2][0]).toEqual({ name: props.roleName, prompt: fresh, question: "新问题" });
+});
+
+it("releases an invalidated private session and rejects a stale answer cursor", async () => {
+  vi.mocked(openPreviewSession).mockResolvedValue(start);
+  vi.mocked(sendPreview).mockResolvedValueOnce(answered("仅授权可见", 1))
+    .mockRejectedValueOnce(apiError("ROLE_PREVIEW_EXPIRED"))
+    .mockResolvedValueOnce(answered("错误游标", 9, 1));
+  render(<RolePreviewDrawer {...props} />);
+  await screen.findByText(/sample-main/);
+  click("连续试聊");
+  fireEvent.click(screen.getByRole("checkbox"));
+  type("私有问题");
+  click("发送");
+  await screen.findByText("仅授权可见");
+  type("继续");
+  click("发送");
+  await screen.findByText(/试聊已失效/);
+  expect(screen.queryByText("仅授权可见")).toBeNull();
+  expect(closePreviewSession).toHaveBeenCalledWith(start.id);
+  click("清空");
+  type("重新开始");
+  click("发送");
+  await screen.findByText(/试聊进度已变化/);
+  expect(screen.queryByText("错误游标")).toBeNull();
+  expect(closePreviewSession).toHaveBeenCalledTimes(2);
+});

@@ -303,13 +303,14 @@ test("keeps a draft when publishing fails and reloads the saved generation", asy
   assert.equal(publish.mock.calls.length, 1);
 });
 
-test("inline and expanded edits keep verbatim text, end preview and guard the draft on selection", async () => {
+test("inline and expanded edits keep verbatim text, preserve the preview and guard the draft on selection", async () => {
   const { result } = renderHook(() => useRoles());
   await waitFor(() => assert.ok(result.current.history));
   const text = "  第一行\n\n    indented line  \n";
-  act(() => result.current.setPreviewOpen(true));
+  act(() => result.current.startPreview());
   act(() => result.current.setDraftField("persona", text));
-  assert.equal(result.current.previewOpen, false);
+  assert.equal(result.current.snapshot?.prompt.persona, baseRole.prompt.persona);
+  assert.equal(result.current.previewChanged, true);
   act(() => result.current.openFieldDrawer("persona"));
   assert.equal(result.current.fieldEditorValue, text);
   act(() => result.current.handleSaveField());
@@ -328,4 +329,51 @@ test("inline and expanded edits keep verbatim text, end preview and guard the dr
   await waitFor(() => assert.equal(result.current.history?.generation, 5));
   assert.deepEqual(saveDraft.mock.calls[0][2].prompt, prompt);
   assert.equal(publish.mock.calls.length, 0);
+});
+
+test("a draft snapshot survives saving, resetting and refocusing until explicitly replaced or closed", async () => {
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  act(() => result.current.setDraftField("persona", "first draft"));
+  act(() => result.current.startPreview());
+  const original = result.current.snapshot!;
+  assert.equal(original.revisionId, undefined);
+  assert.equal(original.prompt.persona, "first draft");
+  assert.equal(result.current.previewChanged, false);
+  act(() => result.current.setDraftField("persona", "second draft"));
+  const next = result.current.draft!;
+  saveDraft.mockResolvedValue({ ...baseRole, generation: 5 });
+  loadActivation.mockResolvedValue({ enabled: true, generation: 5 });
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, generation: 5,
+    currentRevisionId: "rev1", draft: next, versions: [] });
+  act(() => result.current.saveDraft());
+  await waitFor(() => assert.equal(result.current.history?.generation, 5));
+  assert.equal(result.current.snapshot, original);
+  assert.equal(result.current.previewChanged, true);
+  act(() => result.current.startPreview());
+  assert.equal(result.current.snapshot?.prompt.persona, "second draft");
+  assert.notEqual(result.current.snapshot?.sequence, original.sequence);
+  act(() => result.current.setDraftField("style", "changed"));
+  act(() => result.current.resetDraft());
+  assert.equal(result.current.previewChanged, false);
+  assert.equal(result.current.snapshot?.prompt.persona, "second draft");
+  act(() => result.current.closePreview());
+  assert.equal(result.current.snapshot, undefined);
+});
+
+test("version previews retain their identity, and switching personas drops them", async () => {
+  loadHistory.mockResolvedValue({ personaId: baseRole.id, generation: 4, currentRevisionId: "rev1",
+    versions: ["rev1", "old"].map(revisionId => ({ revisionId, status: "active" })) });
+  listRolesMock.mockResolvedValue([baseRole, { ...baseRole, id: "other" }]);
+  const { result } = renderHook(() => useRoles());
+  await waitFor(() => assert.ok(result.current.history));
+  act(() => result.current.startPreview(baseRole, "old"));
+  assert.equal(result.current.snapshot?.version, "v1");
+  assert.equal(result.current.previewChanged, true);
+  act(() => result.current.startPreview());
+  assert.equal(result.current.snapshot?.version, "v2");
+  assert.equal(result.current.snapshot?.revisionId, "rev1");
+  act(() => result.current.setSelectedRoleId("other"));
+  assert.equal(result.current.snapshot, undefined);
+  await waitFor(() => assert.equal(result.current.selectedRoleId, "other"));
 });

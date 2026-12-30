@@ -12,6 +12,8 @@ import RolePreviewChat from "./RolePreviewChat";
 interface RolePreviewDrawerProps {
   open: boolean;
   onStart?: () => void;
+  changed?: boolean;
+  onSwitch?: () => void;
   roleName: string;
   roleAvatarSrc?: string | null;
   roleId?: string;
@@ -46,7 +48,7 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
       {open && (
         <div hidden={mode !== "chat"} className="min-h-0 w-full flex-1 overflow-y-auto">
           <RolePreviewChat key={JSON.stringify([roleId, props.revisionId, roleName, prompt])}
-            revisionId={props.revisionId}
+            revisionId={props.revisionId} revisionLabel={props.revisionLabel}
             roleId={roleId} roleName={roleName} roleAvatarSrc={props.roleAvatarSrc ?? null}
             prompt={prompt} lastQuestion={lastQuestion} rememberQuestion={setLastQuestion} />
         </div>
@@ -75,6 +77,14 @@ export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
             <X className="size-4" />
           </IconButton>}
         </div>
+        {open && props.changed && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-soft px-4 py-3">
+            <p role="status" className="min-w-36 flex-1 text-xs leading-5 text-text-secondary">{t("studio.changed")}</p>
+            <Button size="sm" variant="secondary" disabled={!props.onSwitch} onClick={props.onSwitch}>
+              {t("studio.switch")}
+            </Button>
+          </div>
+        )}
         {open ? <div className="min-h-0 flex-1 p-4">{content}</div> : (
           <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-6 py-6 text-center">
             <div className="my-auto flex w-full flex-col items-center gap-3">

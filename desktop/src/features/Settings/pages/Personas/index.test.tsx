@@ -9,7 +9,7 @@ const actions = vi.hoisted(() => ({
   handleSave: vi.fn(),
   openFieldDrawer: vi.fn(),
   openLlmProfileDrawer: vi.fn(),
-  setPreviewOpen: vi.fn(),
+  startPreview: vi.fn(),
   setSelectedRoleId: vi.fn(),
 }));
 
@@ -46,8 +46,8 @@ vi.mock("./hooks/useRoles", () => ({
     setDraftName: vi.fn(),
     setDraftSummary: vi.fn(),
     setDraftTags: vi.fn(),
-    previewOpen: false,
-    setPreviewOpen: actions.setPreviewOpen,
+    snapshot: undefined,
+    startPreview: actions.startPreview,
     activeField: null,
     closeFieldDrawer: vi.fn(),
     openFieldDrawer: actions.openFieldDrawer,
@@ -127,6 +127,6 @@ describe("RoleSettings", () => {
     expect(actions.handleSave).toHaveBeenCalled();
     expect(actions.openFieldDrawer).toHaveBeenCalledWith("description");
     expect(actions.openLlmProfileDrawer).toHaveBeenCalled();
-    expect(actions.setPreviewOpen).toHaveBeenCalledWith(true);
+    expect(actions.startPreview).toHaveBeenCalledOnce();
   });
 });
