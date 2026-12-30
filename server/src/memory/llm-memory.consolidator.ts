@@ -122,6 +122,9 @@ confidence 必须是 0 到 1。没有足够可靠的长期信息时返回空数�
 
 export class LlmMemoryConsolidator implements MemoryConsolidator {
   async propose(input: ConsolidationInput): Promise<MemoryPatchProposal[]> {
+    // Preserve V1's source exposure boundary without turning a partial
+    // statement into a proposed fact. V2 never enters this consolidator.
+    if (input.userText.length > 6000 || input.assistantText.length > 6000) return [];
     const existing = input.existing.slice(0, 40).map((record) => ({
       id: record.id,
       kind: record.kind,
@@ -139,12 +142,12 @@ export class LlmMemoryConsolidator implements MemoryConsolidator {
           content: JSON.stringify({
             existing,
             turn: {
-              user: input.userText.slice(0, 6000),
-              assistant: input.assistantText.slice(0, 6000),
+              user: input.userText,
+              assistant: input.assistantText,
             },
           }),
         },
-    ], { maxTokens: 4096 });
+    ], { task: "consolidation" });
 
     return parseProposals(raw);
   }

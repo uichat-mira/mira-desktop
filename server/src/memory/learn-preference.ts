@@ -22,7 +22,7 @@ export async function learnPreference(runId: string, ticket: string, signal: Abo
         { role: "system", content: classify },
         { role: "user", content: JSON.stringify({ statement: text }) },
       ],
-      { maxTokens: 256, signal, [beforeModelSend]: verify },
+      { task: "preference", signal, [beforeModelSend]: verify },
     );
     if (verdict.trim() !== "SAVE") return "skipped";
     await memoryService.chatAction(userId, "preference:" + runId, verify, (store) => {

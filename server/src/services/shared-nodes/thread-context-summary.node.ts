@@ -20,7 +20,6 @@ export interface ThreadContextSummaryResult {
 }
 
 const MAX_SUMMARY_MESSAGES = 24;
-const MAX_PART_TEXT_LENGTH = 1200;
 
 const describeMessage = (message: MessageResponse) => {
   const textParts = message.parts
@@ -118,17 +117,15 @@ export const threadContextSummaryNode = {
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({ id: m.id, role: m.role, content: describeMessage(m) }));
     const blocked = view && obsoleteEvidence(target.threadId, view.excluded, history);
-    const transcript = ConversationTrimmer.take(history, MAX_SUMMARY_MESSAGES, "tail")
+    const units = ConversationTrimmer.take(history, MAX_SUMMARY_MESSAGES, "tail")
       .filter((m) => m.content && !blocked?.omit(m))
-      .map(
-        (m) =>
-          `${m.role === "user" ? "用户" : "助手"}: ${ConversationTrimmer.trimText(m.content, MAX_PART_TEXT_LENGTH, { ellipsis: false })}`,
-      )
-      .join("\n\n");
-    if (!transcript) {
+      .map(m => `${m.role === "user" ? "用户" : "助手"}: ${m.content}`);
+    if (!units.length) {
       return { contextSummary: "", contextSummaryUpdatedAt: nowIso(), canPublish: current };
     }
 
+    const render = (count: number) =>
+      "请为下面这段对话生成可复用的线程上下文摘要：\n\n" + units.slice(-count).join("\n\n");
     const contextSummary = (
       await utilityModel
         .generateText(
@@ -147,11 +144,12 @@ export const threadContextSummaryNode = {
             },
             {
               role: "user",
-              content: `请为下面这段对话生成可复用的线程上下文摘要：\n\n${transcript}`,
+              content: render(units.length),
             },
           ],
           {
-            maxTokens: 4096,
+            task: "summary",
+            units: { count: units.length, render },
             [beforeModelSend]: () => {
               if (!current()) throw unsafeSummary();
             },

@@ -95,7 +95,7 @@ export type OutputDecision = {
 
 // One binding per request. Retain only the root reply's numbers, never the
 // transcript, tool arguments, provider payload or a child / summary estimate.
-export function createOutputGuard(budget: ModelBudget) {
+export function createOutputGuard(budget: ModelBudget, onValidated?: (decision: OutputDecision) => void) {
   let rootSession: string | undefined;
   let reply: OutputDecision | undefined;
   let plan: ProjectedInputs | undefined;
@@ -172,6 +172,7 @@ export function createOutputGuard(budget: ModelBudget) {
         blocked = false;
         deficit = undefined;
       }
+      onValidated?.({ input, requested, clamped, wire, thinking });
       return final;
     };
   }

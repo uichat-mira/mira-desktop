@@ -4,11 +4,12 @@ import { z } from "zod";
 import { badRequest, createRouteError } from "@/utils/route-errors.js";
 import { languageModelProviders } from "./repository.js";
 import { createProxyAwareFetch } from "@/services/model-network.js";
+import { auxiliaryTasks } from "./auxiliary-budget.js";
 import { bindLanguageModel } from "./pi-runtime.js";
 import { getBuiltinModels } from "pi-ai-durable/providers/all";
 import { workersAiAccount, type LanguageModelEntry } from "@ui-chat-mira/core/language-models";
 
-const TEST_MAX_TOKENS = 2048;
+
 const failed = (message: string) => createRouteError({ statusCode: 502, code: "LANGUAGE_MODEL_PROVIDER_FAILED", message });
 const advertised = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().catch(undefined);
 const modalities = z.array(z.string()).max(32).optional().catch(undefined);
@@ -85,14 +86,14 @@ export async function testLanguageModel(userId: number, providerId: string, mode
   // This short smoke request has an explicit output cap, not inferred model metadata.
   const binding = bindLanguageModel(connection, modelId, {
     input: challenge ? ["text", "image"] : ["text"], reasoning: false,
-    contextWindow: 0, maxTokens: TEST_MAX_TOKENS,
+    contextWindow: 0, maxTokens: auxiliaryTasks.probe.tokens,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   }, createProxyAwareFetch({streamResponse:true,strictSettings:true}));
   const deadline = AbortSignal.timeout(30_000);
   const requestSignal = signal ? AbortSignal.any([deadline, signal]) : deadline;
   let message;
   try {
-    const stream = binding.stream({ messages: [{ role: "user", content: challenge?.content ?? "Reply with OK.", timestamp: Date.now() }] }, { maxTokens: TEST_MAX_TOKENS, maxRetries: 0, signal: requestSignal, timeoutMs: 30_000 });
+    const stream = binding.stream({ messages: [{ role: "user", content: challenge?.content ?? "Reply with OK.", timestamp: Date.now() }] }, { task: "probe", maxRetries: 0, signal: requestSignal, timeoutMs: 30_000 });
     message = await stream.result();
   } catch { throw failed("Model invocation failed"); }
   if (message.stopReason === "error" || message.stopReason === "aborted") throw failed("Model invocation failed or was cancelled");

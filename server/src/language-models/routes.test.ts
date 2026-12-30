@@ -9,6 +9,8 @@ import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { languageModelProviders } from "./repository.js";
 import { resolveMainModel } from "./main-model.js";
 import languageModelRoutes from "./routes.js";
+import { generateThreadTitleFromQuestion } from "@/services/thread-title.service.js";
+import { LlmMemoryConsolidator } from "@/memory/llm-memory.consolidator.js";
 import { utilityModel } from "./utility-model.js";
 
 const path = "/language-models/providers";
@@ -310,6 +312,7 @@ describe("independent language model configuration", () => {
   });
 
   it("uses only the current account's explicitly bound auxiliary model for real text generation", async () => {
+    let response = "Auxiliary answer";
     const requests: { model: string; authorization?: string; messages: unknown[]; maxTokens: number }[] = [];
     upstream = createServer(async (req, res) => {
       const parts: Buffer[] = [];
@@ -318,13 +321,18 @@ describe("independent language model configuration", () => {
       requests.push({ model: body.model, authorization: req.headers.authorization, messages: body.messages, maxTokens: body.max_completion_tokens ?? body.max_tokens });
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish_reason: string | null) => ({ id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] });
-      res.write("data: " + JSON.stringify(chunk({ content: "Auxiliary answer" }, null)) + "\n\n");
+      res.write("data: " + JSON.stringify(chunk({ content: response }, null)) + "\n\n");
       res.write("data: " + JSON.stringify(chunk({}, "stop")) + "\n\n");
       res.end("data: [DONE]\n\n");
     });
     await new Promise<void>(resolve => upstream!.listen(0, "127.0.0.1", resolve));
     const endpoint = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port + "/v1";
-    const provider = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, models: [{ id: "main", name: "Main" }, { id: "utility", name: "Utility" }] } });
+    const provider = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, models: [
+      { id: "main", name: "Main", contextWindow: 65536, maxTokens: 8192 },
+      { id: "utility", name: "Utility" },
+      { id: "small", name: "Small", contextWindow: 8192, maxTokens: 384 },
+      { id: "tiny", name: "Tiny", maxTokens: 2 },
+    ] } });
     expect(provider.statusCode).toBe(200);
     const id = provider.json().data.id;
     const bind = (role: string, modelId: string) => app.inject({ method: "PUT", url: "/language-models/bindings/" + role, payload: { binding: { providerId: id, modelId } } });
@@ -339,6 +347,38 @@ describe("independent language model configuration", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ model: "utility", authorization: "Bearer fixture-only-key", maxTokens: 2048 });
     expect(requests[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({ content: "Summarize" }), expect.objectContaining({ content: "Input" })]));
+
+    expect((await bind("utility", "small")).statusCode).toBe(200);
+    const intro = "A".repeat(2000) + "。";
+    const question = intro + "B".repeat(40000) + "！";
+    const decisions: unknown[] = [];
+    await generateThreadTitleFromQuestion({
+      question,
+      generateText: (input, units) => utilityModel.generateText(1, input, { task: "title", units, onDecision: d => decisions.push(d) }),
+    });
+    expect(decisions).toEqual([expect.objectContaining({
+      task: "title", defaultTokens: 2048, requested: 2048, modelMaxTokens: 384, override: undefined, wire: 384, omitted: 1,
+    })]);
+    expect(requests[1]).toMatchObject({ model: "small", maxTokens: 384 });
+    expect(JSON.stringify(requests[1].messages)).toContain(intro);
+    expect(JSON.stringify(requests[1].messages)).not.toContain("BBBB");
+    await utilityModel.generateText(1, messages, { task: "task", maxTokens: 120 });
+    expect(requests[2].maxTokens).toBe(120);
+
+    const patch = { operation: "create", kind: "fact", content: "Synthetic", confidence: 0.99, reason: "fixture" };
+    response = JSON.stringify({ patches: [patch] });
+    const propose = (userText = "Synthetic") => new LlmMemoryConsolidator().propose({
+      userId: 1, existing: [], userText, assistantText: "OK",
+      source: { type: "conversation", threadId: "t", userMessageId: "u", assistantMessageId: "a" },
+    });
+    await expect(propose("a".repeat(6001))).resolves.toEqual([]);
+    await expect(propose()).resolves.toMatchObject([patch]);
+    expect(requests[3].maxTokens).toBe(384);
+    await expect(utilityModel.generateText(1, [{ role: "user", content: question }], { task: "evidence" }))
+      .rejects.toThrow(/budget/);
+    expect((await bind("utility", "tiny")).statusCode).toBe(200);
+    await expect(propose()).rejects.toThrow(/budget/);
+    expect(requests).toHaveLength(4);
   });
 
 });

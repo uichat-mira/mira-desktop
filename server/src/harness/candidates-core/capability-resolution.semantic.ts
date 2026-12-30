@@ -58,7 +58,7 @@ export const createTaskModelCapabilityResolver = (
       if(!userId)throw Error("Semantic resolution requires an authenticated model owner");
       output = await utilityModel.generateText(userId,
         [{ role: "user", content: prompt }],
-        { maxTokens: 64, temperature: 0 },
+        { task: "capability", temperature: 0 },
       );
     } catch (error) {
       writeStructuredLog("warn", {

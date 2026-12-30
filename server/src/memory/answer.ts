@@ -83,7 +83,7 @@ export async function askMemory(userId: number, question: string, signal: AbortS
         { role: "system", content: instruction },
         { role: "user", content: JSON.stringify({ question, candidates }) },
       ],
-      { maxTokens: 512, signal, [beforeModelSend]: verify },
+      { task: "evidence", signal, [beforeModelSend]: verify },
     );
   } catch (e) {
     if (e instanceof MemoryChangeError) throw e;

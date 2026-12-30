@@ -130,6 +130,20 @@ async function conversation() {
 }
 
 describe("Host summary publication", () => {
+  it("packs the recent complete message and never publishes a partial latest unit", async () => {
+    const c = await conversation();
+    const recent = "keep-" + "Z".repeat(5400) + "-end";
+    c.add("user", "old-" + "X".repeat(40000));
+    c.add("assistant", recent);
+    await c.run();
+    expect(wires).toHaveLength(1);
+    expect(wires[0]).toContain(recent);
+    expect(wires[0]).not.toContain("old-");
+    c.add("user", "Y".repeat(40000));
+    await expect(c.run()).rejects.toThrow();
+    expect(wires).toHaveLength(1);
+    expect(c.saved()).toBe(answer);
+  });
   it("filters the original exchange and copies before Pi's actual fetch while preserving unrelated numbers", async () => {
     const c = await conversation();
     await c.forget();

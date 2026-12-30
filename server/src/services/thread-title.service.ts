@@ -1,3 +1,4 @@
+import type { InputUnits } from "@/language-models/auxiliary-budget.js";
 import { trimEdges } from "@/utils/trim-edges.js";
 import { threadService } from "@/services/thread.service.js";
 import { utilityModel } from "@/language-models/utility-model.js";
@@ -59,13 +60,17 @@ export const generateThreadTitleFromQuestion = async ({
       role: "user";
       content: string;
     }>,
+    units: InputUnits,
   ) => Promise<string>;
 }) => {
-  const prompt =
+  const prefix =
     "请根据以下首条用户消息生成一个简短的中文标题（不超过20个字符），只返回标题本身，不要解释。\n\n" +
-    `用户：${question}`;
-
-  const title = await generateText([{ role: "user", content: prompt }]);
+    "用户：";
+  const segments = question.split(/(?<=[。！？!?\n])|(?<=\. )/u);
+  const title = await generateText([{ role: "user", content: prefix + question }], {
+    count: segments.length,
+    render: count => prefix + segments.slice(0, count).join(""),
+  });
 
   return cleanGeneratedTitle(title) || "新对话";
 };
@@ -128,7 +133,7 @@ export function generateFirstTurnTitle(input: {
       try {
         title = await generateThreadTitleFromQuestion({
           question,
-          generateText: messages => utilityModel.generateText(userId, messages, { maxTokens: 2048, signal: AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS) }),
+          generateText: (messages, units) => utilityModel.generateText(userId, messages, { task: "title", units, signal: AbortSignal.timeout(TITLE_REQUEST_TIMEOUT_MS) }),
         });
         if (shouldGenerateTitle(title)) title = getFallbackThreadTitle(question);
       } catch (error) {
