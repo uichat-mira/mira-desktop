@@ -12,6 +12,7 @@ import { AppChatRuntimeProvider, useChatRuntimeSelector } from "@/features/chat/
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+import { TeamRegistration } from "@/features/chat/team/TeamSurface";
 import { TrajectoryRegistration } from "@/features/trajectory/TrajectorySurface";
 import { UserTerminalRegistration } from "@/features/user-terminal/UserTerminalSurface";
 import { WorkspaceFilesRegistration } from "@/features/workspace-files/WorkspaceFilesSurface";
@@ -96,6 +97,7 @@ export function ChatApplicationStateBoundary() {
             <WorkspaceFilesRegistration />
             <UserTerminalRegistration />
             <TrajectoryRegistration />
+            <TeamRegistration userId={session.user.id} />
               <ChatWorkbenchScopeBinding />
               <Outlet context={scheduleContext} />
           </BrowserWorkbenchNativeProvider>

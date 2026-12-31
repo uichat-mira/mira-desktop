@@ -1,6 +1,8 @@
 import { cloudTurn } from "./cloud-turn";
 import { memoryToolAllowed, isMemoryTool } from "./memory-authority";
 import { MEMORY_TOOL, SESSION_SEARCH } from "@/tools/native/memory.tool";
+import { forgeAllowed, isForgeTool } from "@/tools/native/forge.tool";
+import { FORGE_CLI, FORGE_INSPECT } from "@ui-chat-mira/core";
 import { PROPOSE_SCHEDULE } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { availableTargets, channelTool } from "@/integrations/pi-channel/delivery";
@@ -86,6 +88,7 @@ export async function prepareDurableContext(state: DurableHostContext): Promise<
   const cloud = [...(cloudTurn(state)?.tools.values() ?? [])].map(tool => tool.definition);
   return { toolExposure: projectAdmittedDefinitions(exposure.exposedDefinitions.filter(
     d => isMemoryTool(d.id) ? memoryToolAllowed(state)
+      : isForgeTool(d.id) ? forgeAllowed(state)
       : d.id === PROPOSE_SCHEDULE ? !state.channelAccess && !state.scheduleSource && !!proposalAuthor(state)
       : d.id === "channel_history" ? history
       : channelTool(d.id) ? messaging
@@ -175,10 +178,13 @@ export function createDurableCapabilitySections(
         if (!members.length) continue;
         if (profile.source === "external") continue;
         if (profile.fallback) {
-          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history" && d.id !== PROPOSE_SCHEDULE && !isMemoryTool(d.id)).map(d => d.title));
+          ungrouped.push(...members.filter(d => !channelTool(d.id) && d.id !== "channel_history" && d.id !== PROPOSE_SCHEDULE && !isForgeTool(d.id) && !isMemoryTool(d.id)).map(d => d.title));
         } else {
           entries.push(`- ${profile.title}: ${members.length === profile.supportingToolIds.length ? profile.description : members.map(d => d.title).join(", ")}`);
         }
+      }
+      if (available.has(FORGE_INSPECT) && available.has(FORGE_CLI)) {
+        entries.push("- Local CLI experts: use tool_search for forge_inspect and forge_cli. No project required. Both forge_cli and delegate_task accept mode conversation, selected or blind and sourceIds for exact text. Use fresh blind calls for independent opinions. Report the actual reply or failure.");
       }
       if (available.has(SESSION_SEARCH)) {
         entries.push("- For an owner's question about prior conversations or agreements use tool_search for session_search. Check evidence, distinguish old dates from current facts and do not assume the closest match answers the question.");

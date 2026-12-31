@@ -1,4 +1,4 @@
-import { createHashRouter } from "react-router-dom";
+import { createHashRouter, Navigate } from "react-router-dom";
 import App from "../App";
 import { GuestOnly } from "./route-guards/GuestOnly";
 import { RequireAuth } from "./route-guards/RequireAuth";
@@ -28,6 +28,11 @@ export const router = createHashRouter([
               { path: "schedules", ...lazyPage(() => import("@/features/schedules/ScheduleWorkspace")) },
               { path: "forge", ...lazyPage(() => import("@/features/forge/pages/CuixingPage")) },
               ...standaloneRoutes,
+              ...(import.meta.env.DEV ? [
+                // Keep old development windows on the live UChat surface.
+                { path: "agent-team", element: <Navigate to="/chat" replace /> },
+                { path: "chat/team-preview", element: <Navigate to="/chat" replace /> },
+              ] : []),
               {
                 path: "chat",
                 element: <BaseLayout />,

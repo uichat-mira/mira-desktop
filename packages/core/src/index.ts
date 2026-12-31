@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./forge-team";
 export * from "./embedding-model";
 
 export * from "./workspace-reference";

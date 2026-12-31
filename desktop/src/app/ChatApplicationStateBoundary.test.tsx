@@ -136,7 +136,7 @@ test("passes the authenticated user id to the UChat application state host", () 
   expect(container.querySelector("[data-session-key='7']")).toBeInTheDocument();
 });
 
-test("production routes place home, chat, and settings below one application state boundary", () => {
+test("application routes place home, chat, and settings below one application state boundary", () => {
   const rootRoute = appRouter.routes[0];
   const authenticatedRoute = rootRoute?.children?.find(
     (route) =>
@@ -159,6 +159,7 @@ test("production routes place home, chat, and settings below one application sta
       "atlas",
       "help",
       "extensions",
+      ...(import.meta.env.DEV ? ["agent-team", "chat/team-preview"] : []),
       "chat",
       "settings",
     ]);

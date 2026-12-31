@@ -528,7 +528,7 @@ function UChatMessageRow({
                 onClick={() => setProcessOpen(!processOpen)}
                 className="mb-2 flex min-h-8 w-full min-w-0 items-center gap-1 border-b border-border/60 bg-transparent pb-2 text-left text-chat-trace text-text-tertiary enabled:hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
               >
-                <UChatDurableOutcomeLabel item={turnProcess.outcome} />
+                <UChatDurableOutcomeLabel item={turnProcess.outcome} hasChildQuestion={turnProcess.hasChildQuestion} />
                 {turnProcess.collapsible && <ChevronDown className={`size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100 ${processOpen ? "rotate-180" : ""}`} aria-hidden="true" />}
               </button>
             )}

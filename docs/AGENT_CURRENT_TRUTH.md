@@ -67,6 +67,8 @@ Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main �
 ## 4. 现行执行合同
 
 - `durable-runtime/candidate.ts` 以 Pi 原生任务和 Entries 持有 Main 执行；`delegation.ts` 以 native Child owner、submission 与 scope 持有单层委派。`delegate_task` 是运行时协议，非普通 Harness invocation。保持既有参数合同：goal、1–8 条 acceptanceCriteria、可选 includeImageEvidence；Child 不再委派 Child。
+- 本机普通 Agent 对话的原生 Child 可以用 `notify_parent` 回报重要发现并继续工作，或单独用 `ask_parent` 结束本次委托并交回问题。问题回执为 `needs_input`，通信不算业务动作证据。主会话在原委托结算时读取，结合已有信息决定是否询问用户。指定资料、盲读、临时及渠道会话不开放这两个工具。
+- 公共活动流只提供通信动作和状态。UChat 在当前成员的回复页按原运行及子会话身份读取本地轨迹结果；补充内容由用户确认后追加到主会话草稿。不会自动发送、恢复已结束的 Child 或启动另一个后台驱动。
 - `durable-runtime/skill.ts` 发现已安装标准 Skill，以原生 Section 呈现目录并按真实授权读取 `skill://`；Skill 不自动授予工具。旧 forked Skill Agent 与私有 runtime adapter 已删除，实际 Office 能力使用已注册的 Harness 工具。历史 Skill Flow 和报告资料仍保留读取，不激活旧 controller。
 - `invocation.ts` 从实际 Pi ToolTask 参数归一化、schema 校验、冻结及调用现有权限函数，再进入真实 Harness。`approval-gate.ts` 通过原生 memo/signal 维持 exact-input 授权、账号/线程/调用身份与原生恢复；旧 planner discriminator 仅用于既有原生 memo 身份读取。
 - Harness 调用生命周期与工具实际 isError 是不同事实，原生 ToolResult、Child 交接、公开 Activity 和证据保持错误状态；结构化工具错误的 code、retryable、suggestedAction 从现有回执保留，不增加失败推理器。普通错误由原生模型循环处理。真实授权、撤销、取消与不确定副作用保护不因退役而改变。

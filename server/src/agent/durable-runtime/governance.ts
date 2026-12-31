@@ -3,6 +3,7 @@ import { messageText } from "../configured-context-window";
 import { personaSlot, redactSettings } from "./persona-projection";
 import { MEMORY_TOOL, SESSION_SEARCH, memoryCall, memoryTool, sessionSearchTool } from "@/tools/native/memory.tool";
 import { currentMemoryScope, memoryToolAllowed, isMemoryTool } from "./memory-authority";
+import { forgeAllowed, forgeCall, forgeCliTool, forgeInspectTool, isForgeTool } from "@/tools/native/forge.tool";
 import { PROPOSE_SCHEDULE, scheduleProposalCall, scheduleProposalTool } from "@/tools/native/schedule-proposal.tool";
 import { proposalAuthor } from "@/schedules/proposal-authority";
 import { safeCall } from "./public-events";
@@ -34,6 +35,7 @@ import { estimateTextAndImageContentTokens } from "pi-ai-durable/utils/estimate"
 import { nativePageLimits } from "@/tools/core/model-page";
 import { projectNativeResult } from "./native-images";
 import { gateBeforeTool, executeGatedTool } from "./approval-gate";
+import { childCommunication, isChildCommunication } from "./child-communication";
 import { createDurableCapabilitySections } from "./capability-projection";
 
 /** Native diagnostics survive even when restart-limit handling skips afterTool. */
@@ -97,6 +99,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   contextWindow?: number;
   parentAllows?: (name: string) => boolean;
   delegation?: ToolRegistration;
+  childCommunication?: boolean;
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
@@ -128,6 +131,8 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   const allowed = (name: string) => withAuthority(()=>{
     if(revoked.has(name))return false;
     if (isCloudTool(name) && (!durableApproval || options.parentAllows || source)) return false;
+    if (isForgeTool(name) && (!durableApproval || options.parentAllows || !forgeAllowed(state) ||
+        getToolImplementation(name) !== (name === forgeCliTool.definition.id ? forgeCliTool : forgeInspectTool))) return false;
     if (isMemoryTool(name) && (!durableApproval || options.parentAllows ||
         getToolImplementation(name) !== (name === MEMORY_TOOL ? memoryTool : sessionSearchTool) || !memoryToolAllowed(state))) return false;
     if (source && (!source.file || !initial.has(name) || !isScheduleRead(name))) return false;
@@ -186,9 +191,12 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
         return withAuthority(async()=>{
         const id=canonicalId(call.name);
         const discovery=call.name===TOOL_SEARCH_TOOL_NAME;
+        // These child-only messages never dispatch to the external tool registry.
+        const communication=options.childCommunication && options.parentAllows &&
+          api.conversationId !== ROOT_CONVERSATION_ID && isChildCommunication(call.name);
         if (id && isCloudTool(id) && api.conversationId !== ROOT_CONVERSATION_ID)
           return { block: "This action requires the original local conversation." };
-        if ((source && discovery) || blocked() || (!discovery && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
+        if ((source && discovery) || blocked() || (!discovery && !communication && (!id || !allowed(id)))) return { block: "Tool is unavailable in the current governed scope." };
         if (state.persona?.privateTerms?.length) {
           const args = JSON.stringify(call.arguments);
           if (redactSettings(state.persona, args, messageText(state.messages.at(-1)!)) !== args)
@@ -233,7 +241,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
               return {block:"Prior effects are uncertain; only the exact authorized read-only observation may run. Do not repeat or change the action."};
           }
         }
-        if (discovery || id===options.delegation?.name) return undefined;
+        if (discovery || communication || id===options.delegation?.name) return undefined;
         if (durableApproval && id) {
           const gate = gateBeforeTool(state, { ...call, name: id }, api, context);
           return source ? gate.catch(() => ({ block: "Scheduled authorization is no longer valid." })) : gate;
@@ -286,9 +294,12 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
             result=await skillReadScope.run(skillRead,async()=>{
               if (durableApproval) {
                 const execute = () => executeGatedTool(state, meta.toolId, args as Record<string,unknown>, api, context);
-                if (meta.toolId !== PROPOSE_SCHEDULE && !isMemoryTool(meta.toolId)) return execute();
+                if (meta.toolId !== PROPOSE_SCHEDULE && !isMemoryTool(meta.toolId) && !isForgeTool(meta.toolId)) return execute();
                 if (api.conversationId !== ROOT_CONVERSATION_ID)
                   return { status: "blocked" as const, text: "This action requires the original Main conversation." };
+                if (isForgeTool(meta.toolId)) {
+                  return forgeCall.run({ userId: state.userId, threadId: state.threadId }, execute);
+                }
                 const search = meta.toolId === SESSION_SEARCH ? {
                   state,
                   async lookup(query: string, signal: AbortSignal) {
@@ -385,6 +396,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
     }
     const tools: ToolRegistration[] = [];
     if (options.delegation) tools.push(options.delegation);
+    if (options.childCommunication && options.parentAllows) tools.push(...childCommunication);
     if (toolMeta.some(meta => !initial.has(meta.toolId) && allowedIds.has(meta.toolId))) tools.push(search);
     for (const meta of toolMeta) {
       if (meta.toolId !== options.delegation?.name && allowedIds.has(meta.toolId)) tools.push(registrationFor(meta));

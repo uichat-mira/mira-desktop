@@ -1,5 +1,6 @@
 import { isToolApprovalThreshold, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 
+import { TeamButton, TeamActivityAction } from "../team/TeamSurface";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRoleModelConfigs } from "@/app/providers/RoleModelConfigProvider";
@@ -56,7 +57,7 @@ import { setAgentLanguageModelBinding } from "@/shared/api/languageModels";
 import { ComposerDictation } from "./ComposerDictation";
 import { AgentExecutionComposerContext, AgentExecutionComposerControl } from "./AgentExecutionComposerControl";
 import { isAgentExecutionStrength, type AgentExecutionStrength } from "@/shared/api/agentExecution";
-import { TrajectoryActivityAction, useTrajectoryNavigation } from "@/features/trajectory/navigation";
+import { useTrajectoryNavigation } from "@/features/trajectory/navigation";
 import { messageBinding, sameBinding } from "@/features/trajectory/identity";
 import { ChatMemoryActions, TemporaryChatBar, TemporaryWelcome } from "./TemporaryChatBar";
 import { MemorySourceNavigation } from "./MemoryChatOutput";
@@ -67,7 +68,7 @@ const desktopChatThreadSlots = {
   assistantIdentity,
   WorkspaceReferenceLink,
   WebLink: ChatWebLink,
-  DurableActivityAction: TrajectoryActivityAction,
+  DurableActivityAction: TeamActivityAction,
   ComposerTools: ({ inputRef, disabled, threadId }) => <>
     <AgentExecutionComposerControl />
     {!disabled && <ComposerDictation key={threadId} inputRef={inputRef} />}
@@ -78,7 +79,13 @@ const desktopChatThreadSlots = {
 
 function ChatCorner() {
   const runtime = useChatRuntime();
-  return <><ChatMemoryActions runtime={runtime}/><WorkbenchWindowToggle/></>;
+  return (
+    <>
+      <TeamButton />
+      <ChatMemoryActions runtime={runtime}/>
+      <WorkbenchWindowToggle/>
+    </>
+  );
 }
 
 function TemporaryCorner(){

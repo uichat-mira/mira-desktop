@@ -1,3 +1,4 @@
+import { isChildCommunication } from "./child-communication";
 import { isDocumentSource } from "@ui-chat-mira/core/durable-events";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -30,7 +31,7 @@ export const toolStatus=(task:NativeTask):ToolStatus=>{
 };
 export const safeCall=(call:string)=>createHash("sha256").update(call).digest("hex");
 export const publicTool=(name:string)=>{
-  if(name==="delegate_task"||name==="tool_search"||getToolImplementation(name))return name;
+  if(isChildCommunication(name)||name==="delegate_task"||name==="tool_search"||getToolImplementation(name))return name;
   const matches=listToolDefinitions().filter(d=>d.source==="external"&&d.id.startsWith("mcp:")&&externalMcpModelName(d.id)===name);
   return matches.length===1?matches[0]!.id:"unavailable_tool";
 };

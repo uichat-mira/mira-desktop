@@ -21,6 +21,8 @@ const issueStatuses = new Set(["failed", "cancelled", "uncertain", "approval_wai
 const toolLabels: Record<string, string> = {
   read: "read", list: "list", edit: "edit", write: "write",
   web_search: "search", web_fetch: "fetch", terminal: "terminal",
+  forge_cli: "forgeCli", forge_inspect: "forgeInspect",
+  ask_parent: "askParent", notify_parent: "notifyParent",
   memory: "memory", delegate_task: "delegate", unavailable_tool: "unavailable",
 };
 
@@ -82,7 +84,10 @@ function ActivityRow({ node, owners, nested = false, focus, action }: {
   const name = item.kind === "child"
     ? t(labelKey + "child", { number: owner?.ordinal ?? "" })
     : Object.hasOwn(toolLabels, item.toolId) ? t(labelKey + "tool." + toolLabels[item.toolId]) : item.toolId;
-  const status = t(statusKey + item.status);
+  const asked = item.kind === "child" && item.status === "completed" && descendantItems.some(
+    entry => entry.kind === "tool" && entry.toolId === "ask_parent" && entry.status === "completed",
+  );
+  const status = asked ? t(labelKey + "tool.questionRaised") : t(statusKey + item.status);
   const row = (
     <>
       {item.kind === "child" ? <GitBranch className="size-3.5 shrink-0 text-text-tertiary" aria-hidden="true" /> : <ToolIcon toolId={item.toolId} />}
@@ -211,9 +216,11 @@ export function UChatDurableActivity({ items, thinking = [], owners, focus, acti
   );
 }
 
-export function UChatDurableOutcomeLabel({ item }: { item: RunOutcome }) {
+export function UChatDurableOutcomeLabel({ item, hasChildQuestion }: { item: RunOutcome; hasChildQuestion?: boolean }) {
   const { t } = useTranslation();
-  const status=t(labelKey + (item.reason ? "outcome." + item.reason : "outcome." + item.status));
+  const status = hasChildQuestion && !item.reason && item.status === "answered"
+    ? t(labelKey + "tool.questionSummary")
+    : t(labelKey + "outcome." + (item.reason ?? item.status));
   let duration: string | undefined;
   if (item.elapsedMs !== undefined) {
     if (item.elapsedMs < 1000) duration = t(labelKey + "elapsedUnderSecond");

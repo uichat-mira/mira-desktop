@@ -1,3 +1,4 @@
+import type { TeamMode } from "@ui-chat-mira/core";
 import { randomUUID } from "node:crypto";
 import type { ForgeRuntimeState } from "../runtime/state.js";
 
@@ -71,7 +72,8 @@ export interface MainThreadProviderEvent {
 
 export interface MainThreadRecord {
   id: string;
-  projectId: string;
+  projectId: string | null;
+  chatMode?: TeamMode;
   adapter: MainThreadAdapterId;
   title: string;
   model: string | null;
@@ -85,7 +87,7 @@ export interface MainThreadRecord {
 export interface MainThreadEventRecord {
   id: string;
   threadId: string;
-  projectId: string;
+  projectId: string | null;
   type: MainThreadEventType;
   role: string | null;
   text: string | null;
@@ -253,8 +255,9 @@ export function createMainThread(
     title?: unknown;
     model?: unknown;
   },
+  chatMode?: TeamMode,
 ): MainThreadRecord {
-  const project = requireProject(state, input?.projectId);
+  const project = chatMode ? null : requireProject(state, input?.projectId);
   const adapter = requiredString(input?.adapter, "adapter");
   if (!(MAIN_THREAD_ADAPTERS as readonly string[]).includes(adapter)) {
     throw new Error("unsupported main thread adapter: " + adapter);
@@ -263,11 +266,12 @@ export function createMainThread(
   const timestamp = now();
   const thread: MainThreadRecord = {
     id: nextUniqueId(threads(state), input?.id, "MT", "thread"),
-    projectId: project.id,
+    projectId: project?.id ?? null,
+    ...(chatMode ? { chatMode } : {}),
     adapter: adapter as MainThreadAdapterId,
     title:
       optionalString(input?.title, 160) ??
-      project.name + " main thread",
+      (project ? project.name + " main thread" : adapter),
     model: optionalString(input?.model, 160),
     status: "idle",
     externalThreadId: null,
@@ -307,7 +311,7 @@ export function appendMainThreadEvent(
     projectId: thread.projectId,
     type: type as MainThreadEventType,
     role: optionalString(input?.role, 32),
-    text: optionalString(input?.text, 16_384),
+    text: optionalString(input?.text, thread.chatMode ? 65_536 : 16_384),
     tool: input?.tool
       ? {
           name: requiredString(input.tool.name, "tool.name").slice(0, 160),
