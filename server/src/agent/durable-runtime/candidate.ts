@@ -319,7 +319,7 @@ export async function openPreparedDurableMain(
       }):undefined;
       startQueued = delegation?.startQueued;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,afterDelegation:startQueued,teamInstructions:delegation?.teamInstructions,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
+        {delegation:delegation?.tool,afterDelegation:startQueued,queueOpenCode:delegation?.queueOpenCode,teamInstructions:delegation?.teamInstructions,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);

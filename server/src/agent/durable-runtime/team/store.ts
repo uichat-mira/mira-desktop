@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
-import type { TeamReport } from "@ui-chat-mira/core";
+import { isRunning, staleTeam, transition } from "./control";
+import type { TeamControl, TeamReport } from "@ui-chat-mira/core";
 import { getSqlite } from "@/db";
 import type { GenericTaskSpec } from "../../delegation/contract";
 import type { ModelRef } from "@earendil-works/pi-durable";
@@ -7,12 +8,15 @@ import type { AgentEffort } from "@ui-chat-mira/core/agent-effort";
 
 export interface Assignment extends GenericTaskSpec {
   id: string;
+  executor?: "native" | "opencode";
   material: string;
+  workspaceRoot?: string | null;
   mode: TeamReport["members"][number]["mode"];
   reads: string[];
 }
 export interface TeamWork {
   userId: number;
+  resumedAt?: number;
   request: string;
   model: ModelRef;
   effort?: AgentEffort;
@@ -61,16 +65,46 @@ function readRow(id: string, user: number) {
     .get(user, id) as Stored | undefined;
 }
 
-export function pendingWork(id: string, user: number): TeamWork | undefined {
+function savedWork(id: string, user: number): TeamWork | undefined {
   const row = readRow(id, user);
   if (!row?.work) return;
   return { ...JSON.parse(row.work), report: JSON.parse(row.report) };
 }
 
+export function pendingWork(id: string, user: number) {
+  const work = savedWork(id, user);
+  return work && isRunning(work.report) ? work : undefined;
+}
+
+export function controlTeam(
+  user: number,
+  thread: string,
+  id: string,
+  action: TeamControl,
+  valid: (work: TeamWork) => boolean,
+) {
+  const db = database();
+  const work = db
+    .transaction(() => {
+      const work = savedWork(id, user);
+      if (!work || work.report.threadId !== thread || !valid(work))
+        throw staleTeam();
+      transition(work, action);
+      const { report, ...input } = work;
+      db.prepare(
+        "UPDATE chat_team_reports SET work=?,report=? WHERE user_id=? AND thread_id=? AND run_id=?",
+      ).run(JSON.stringify(input), JSON.stringify(report), user, thread, id);
+      return work;
+    })
+    .immediate();
+  changed(work);
+  return work.report;
+}
+
 export function pendingTeams(user: number) {
   return database()
     .prepare(
-      "SELECT run_id FROM chat_team_reports WHERE user_id=? AND work IS NOT NULL ORDER BY rowid",
+      "SELECT run_id FROM chat_team_reports WHERE user_id=? AND work IS NOT NULL AND json_extract(report,'$.phase') IN ('queued','running','summarizing') ORDER BY rowid",
     )
     .pluck()
     .all(user) as string[];
@@ -118,7 +152,11 @@ export function enqueueTeam(proposed: TeamWork) {
             throw Error("Assignment changed during retry.");
           continue;
         }
-        if (existing.report.phase !== "queued" || existing.items.length >= 3)
+        if (
+          existing.report.phase !== "queued" ||
+          existing.report.revision ||
+          existing.items.length >= 3
+        )
           throw Error("A team is already working. Do not dispatch again.");
         existing.items.push(item);
         existing.report.members.push(report.members[index]);
@@ -138,16 +176,23 @@ export function saveProgress(work: TeamWork) {
   const saved = database()
     .prepare(
       `UPDATE chat_team_reports SET report=?,
-    work=CASE WHEN ? THEN NULL ELSE work END WHERE run_id=? AND user_id=? AND thread_id=? AND work IS NOT NULL`,
+    work=CASE WHEN ? THEN NULL ELSE work END WHERE run_id=? AND user_id=? AND thread_id=? AND work IS NOT NULL
+    AND coalesce(json_extract(report,'$.revision'),0)=? AND json_extract(report,'$.phase') IN ('queued','running','summarizing')`,
     )
     .run(
       JSON.stringify(view),
-      view.body ? 1 : 0,
+      view.body &&
+        !view.retryable &&
+        !view.members.some((m) => m.state === "needs_input")
+        ? 1
+        : 0,
       view.id,
       work.userId,
       view.threadId,
+      view.revision ?? 0,
     );
   if (saved.changes) changed(work);
+  return saved.changes > 0;
 }
 
 export function reports(userId: number, threadId: string): TeamReport[] {
@@ -167,29 +212,31 @@ export function markPresented(
   threadId: string,
   id: string,
   after: string,
+  revision = 0,
 ) {
   const db = database();
   return (
     db
       .prepare(
         `UPDATE chat_team_reports SET report=json_set(report,'$.deliveredAfter',?)
-    WHERE user_id=? AND thread_id=? AND run_id=? AND work IS NULL
+    WHERE user_id=? AND thread_id=? AND run_id=? AND json_extract(report,'$.body') IS NOT NULL AND coalesce(json_extract(report,'$.revision'),0)=?
     AND json_extract(report,'$.deliveredAfter') IS NULL
     AND EXISTS(SELECT 1 FROM messages m JOIN messages o ON o.id=chat_team_reports.origin
       WHERE m.id=? AND m.thread_id=chat_team_reports.thread_id AND m.role='assistant' AND m.rowid>=o.rowid
       AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.thread_id=m.thread_id AND later.rowid>m.rowid))`,
       )
-      .run(after, userId, threadId, id, after).changes > 0
+      .run(after, userId, threadId, id, revision, after).changes > 0
   );
 }
 
 export function presentedReports(user: number, thread: string) {
-  return database()
-    .prepare(
-      `SELECT json_extract(report,'$.deliveredAfter') AS "after",
- json_extract(report,'$.body') AS body FROM chat_team_reports
- WHERE user_id=? AND thread_id=? AND work IS NULL AND json_extract(report,'$.deliveredAfter') IS NOT NULL
- ORDER BY rowid`,
-    )
-    .all(user, thread) as { after: string; body: string }[];
+  return reports(user, thread).flatMap((r) => {
+    const prior = (r.history ?? []).map((h) => ({
+      after: h.deliveredAfter,
+      body: h.body,
+    }));
+    if (r.deliveredAfter && r.body)
+      prior.push({ after: r.deliveredAfter, body: r.body });
+    return prior;
+  });
 }

@@ -1,4 +1,4 @@
-import { BackgroundRoster, useReports } from "./BackgroundTeams";
+import { BackgroundRoster, useReports, useTeamChanges } from "./BackgroundTeams";
 import { FORGE_CLI } from "@ui-chat-mira/core";
 import { readActivity } from "@/shared/uchat/ui/durableActivityPresentation";
 import { useEffect, useMemo, useState } from "react";
@@ -143,6 +143,7 @@ function Board({
   const [error, setError] = useState(false);
   const [version, setVersion] = useState(0);
   const [request, setRequest] = useState<Invitation>();
+  const reloadTeams = useTeamChanges();
   const refresh = () => setVersion((v) => v + 1);
   useEffect(() => {
     if (!visible) return;
@@ -192,7 +193,7 @@ function Board({
           {members.length + reports.reduce((total, r) => total + r.members.length, 0)}
         </span>
         <div className="ml-auto flex items-center gap-1">
-          <IconButton size="sm" ariaLabel={tr("refresh")} onClick={refresh}>
+          <IconButton size="sm" ariaLabel={tr("refresh")} onClick={() => { reloadTeams(); refresh(); }}>
             <RefreshCw size={14} />
           </IconButton>
           <Button

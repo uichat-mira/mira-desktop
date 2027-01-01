@@ -1,4 +1,4 @@
-import type { TeamReport } from "@ui-chat-mira/core";
+import type { TeamControl, TeamReport } from "@ui-chat-mira/core";
 import { get, post } from "@/shared/lib/request";
 import { getSession } from "@/shared/lib/sessionStorage";
 import { readSseFrames } from "@/shared/lib/sse";
@@ -14,7 +14,7 @@ export function present(
 ) {
   return post<{ after: string | null }>(
     path(report.threadId) + "/" + encodeURIComponent(report.id) + "/presented",
-    { after },
+    { after, revision: report.revision ?? 0 },
     { signal },
   );
 }
@@ -91,4 +91,19 @@ export function observeReports(
     controller.abort();
     clearTimeout(retry);
   };
+}
+
+export async function controlTeam(
+  current: TeamReport,
+  command: TeamControl,
+  signal: AbortSignal,
+) {
+  const { report } = await post<{ report: TeamReport }>(
+    path(current.threadId) + "/" + encodeURIComponent(current.id) + "/control",
+    command,
+    { signal },
+  );
+  if (report.threadId !== current.threadId || report.id !== current.id)
+    throw Error("Invalid team identity");
+  return report;
 }

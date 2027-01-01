@@ -103,6 +103,7 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
   backgroundCurrent?: () => boolean;
   afterDelegation?: () => void;
   teamInstructions?: string;
+  queueOpenCode?: import("@/tools/native/forge.tool").QueueOpenCode;
   fingerprints?: Record<string,string>;
   browserAuthority?:LocalChujieAuthorityBinding;
   vision?:boolean;
@@ -247,6 +248,9 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
           }
         }
         if (discovery || communication || id===options.delegation?.name) return undefined;
+        if (id === forgeCliTool.definition.id && (call.arguments.background === true || call.arguments.parallel !== undefined)
+          && (!options.queueOpenCode || call.arguments.adapter !== "opencode" || call.arguments.background !== true || call.arguments.threadId !== undefined))
+          return { block: "Use delegate_task for native teammates. A new external team requires an explicit OpenCode request." };
         if (durableApproval && id) {
           const gate = gateBeforeTool(state, { ...call, name: id }, api, context);
           return source ? gate.catch(() => ({ block: "Scheduled authorization is no longer valid." })) : gate;
@@ -303,7 +307,9 @@ export function createDurableGovernance(state: DurableHostContext, durableApprov
                 if (api.conversationId !== ROOT_CONVERSATION_ID)
                   return { status: "blocked" as const, text: "This action requires the original Main conversation." };
                 if (isForgeTool(meta.toolId)) {
-                  return forgeCall.run({ userId: state.userId, threadId: state.threadId }, execute);
+                  const queue = options.queueOpenCode;
+                  return forgeCall.run({ userId: state.userId, threadId: state.threadId,
+                    queueOpenCode: queue ? args => queue(args, api.callId) : undefined }, execute);
                 }
                 const search = meta.toolId === SESSION_SEARCH ? {
                   state,

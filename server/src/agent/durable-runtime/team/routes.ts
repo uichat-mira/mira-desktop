@@ -5,7 +5,8 @@ import { success } from "@/utils";
 import { forbidden, notFound, routeHandler } from "@/utils/route-errors";
 import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 import { hasActiveDurableChat } from "../chat-transport";
-import { recoverTeams } from "./host";
+import type { TeamControl } from "@ui-chat-mira/core";
+import { changeTeam, recoverTeams } from "./host";
 import { markPresented, observeTeam, reports } from "./store";
 
 function owner(request: FastifyRequest, thread: string) {
@@ -29,9 +30,35 @@ export function registerTeamRoutes(app: FastifyInstance) {
       return success({ threadId, reports: reports(user, threadId) });
     }),
   );
+  app.post<{ Params: { threadId: string; id: string }; Body: TeamControl }>(
+    base + "/:id/control",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["action", "revision"],
+          additionalProperties: false,
+          properties: {
+            action: {
+              type: "string",
+              enum: ["stop", "resume", "reply", "retry"],
+            },
+            revision: { type: "integer", minimum: 0 },
+            memberId: { type: "string", minLength: 1, maxLength: 128 },
+            text: { type: "string", minLength: 1, maxLength: 4000 },
+          },
+        },
+      },
+    },
+    routeHandler("变更团队工作失败", async (request) => {
+      const { threadId, id } = request.params;
+      const user = owner(request, threadId);
+      return success({ report: changeTeam(user, threadId, id, request.body) });
+    }),
+  );
   app.post<{
     Params: { threadId: string; id: string };
-    Body: { after: string };
+    Body: { after: string; revision?: number };
   }>(
     base + "/:id/presented",
     {
@@ -41,6 +68,7 @@ export function registerTeamRoutes(app: FastifyInstance) {
           required: ["after"],
           additionalProperties: false,
           properties: {
+            revision: { type: "integer", minimum: 0 },
             after: { type: "string", minLength: 1, maxLength: 128 },
           },
         },
@@ -50,11 +78,19 @@ export function registerTeamRoutes(app: FastifyInstance) {
       const { threadId, id } = request.params;
       const user = owner(request, threadId);
       if (!hasActiveDurableChat(threadId, user))
-        markPresented(user, threadId, id, request.body.after);
+        markPresented(
+          user,
+          threadId,
+          id,
+          request.body.after,
+          request.body.revision,
+        );
       return success({
         after:
-          reports(user, threadId).find((r) => r.id === id)?.deliveredAfter ??
-          null,
+          reports(user, threadId).find(
+            (r) =>
+              r.id === id && (r.revision ?? 0) === (request.body.revision ?? 0),
+          )?.deliveredAfter ?? null,
       });
     }),
   );

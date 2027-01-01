@@ -1,4 +1,5 @@
-import { acceptBackground, desktopTeam, teamPrompt } from "./team/admission";
+import { messageText } from "../configured-context-window";
+import { acceptBackground, desktopTeam, mixedTeamPrompt, namesOpenCode, teamPrompt } from "./team/admission";
 import { startTeam } from "./team/host";
 import { handoffProperties, parseHandoff, teamMaterial } from "../team-context";
 import { resolveContextPreferences } from "@ui-chat-mira/core/context-preferences";
@@ -162,6 +163,14 @@ export function createDurableDelegation(input: {
   }
   const background = allowCommunication && desktopTeam(parent);
   let queued = false;
+  const request = parent.messages.at(-1);
+  const queueOpenCode = background && request?.role === "user" && namesOpenCode(messageText(request)) ? (args:Record<string,unknown>, callId:string) => {
+    const goal=typeof args.message==="string" ? args.message.trim() : "";
+    if(!goal) throw Error("A CLI assignment requires a brief.");
+    const receipt=acceptBackground(input, {goal,acceptanceCriteria:["Return the requested independent analysis based on supplied material."]}, args,callId,"opencode");
+    queued=true;
+    return receipt.output[0].text;
+  } : undefined;
   function startQueued() {
     if (!queued) return;
     try {
@@ -343,5 +352,5 @@ export function createDurableDelegation(input: {
       return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
     },
   });
-  return {tool,restore,startQueued,teamInstructions:background ? teamPrompt : undefined};
+  return {tool,restore,startQueued,queueOpenCode,teamInstructions:background ? teamPrompt + (queueOpenCode ? " " + mixedTeamPrompt : "") : undefined};
 }

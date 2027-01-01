@@ -1,3 +1,4 @@
+import { withGenericTaskDelegationTool } from "@/agent/delegation/contract";
 import { handoffProperties, parseHandoff } from "@/agent/team-context";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { FORGE_CLI, FORGE_INSPECT } from "@ui-chat-mira/core";
@@ -13,7 +14,15 @@ import {
 } from "@/forge/main-thread/domain";
 import { dispatchForge, inspectForge } from "@/forge/chat";
 
-type Identity = { userId: number; threadId: string };
+export type QueueOpenCode = (
+  args: Record<string, unknown>,
+  callId: string,
+) => string;
+type Identity = {
+  userId: number;
+  threadId: string;
+  queueOpenCode?: (args: Record<string, unknown>) => string;
+};
 export const forgeCall = new AsyncLocalStorage<Identity>();
 export { isForgeTool } from "@ui-chat-mira/core";
 
@@ -110,7 +119,7 @@ export const forgeCliTool: ToolImplementation = {
     id: FORGE_CLI,
     title: "Consult a local Forge CLI agent",
     description:
-      "Ask a local CLI expert to read, analyze or design. No project required. CLI may use an external model. Use mode and sourceIds for new requests. For follow-up pass threadId and omit mode and sourceIds. Check status with forge_inspect before retrying an interrupted call.",
+      "Ask a local CLI expert to read, analyze or design. No project required. CLI may use an external model. Use mode and sourceIds for new requests. For follow-up pass threadId and omit mode and sourceIds. Check status with forge_inspect before retrying an interrupted call. Only if the user explicitly names OpenCode, use adapter opencode and background=true with additional native goals in parallel for a new mixed team. Acknowledge acceptance without waiting.",
     capabilities: {
       sideEffect: "process",
       requiresApproval: true,
@@ -129,6 +138,22 @@ export const forgeCliTool: ToolImplementation = {
       required: ["adapter", "message"],
       properties: {
         ...handoffProperties,
+        background: {
+          type: "boolean",
+          description:
+            "Queue a new OpenCode assignment with a later report, without waiting. Omit for direct CLI chat.",
+        },
+        parallel: {
+          type: "array",
+          minItems: 1,
+          maxItems: 2,
+          description:
+            "Additional native Mira teammates sharing this handoff. Requires background=true.",
+          items: withGenericTaskDelegationTool({
+            exposedTools: [],
+            toolMeta: [],
+          }).toolMeta[0].inputSchema,
+        },
         adapter: { type: "string", enum: [...MAIN_THREAD_ADAPTERS] },
         threadId,
         message: {
@@ -142,8 +167,25 @@ export const forgeCliTool: ToolImplementation = {
     },
   },
   async execute(input) {
+    const { adapter, threadId, message, background, parallel } = input.args;
+    if (background === true || parallel !== undefined) {
+      const call = forgeCall.getStore();
+      input.signal.throwIfAborted();
+      if (
+        !call?.queueOpenCode ||
+        call.userId !== input.userId ||
+        call.threadId !== input.threadId ||
+        !forgeAllowed(call) ||
+        adapter !== "opencode" ||
+        threadId !== undefined ||
+        background !== true
+      ) {
+        throw Error("A background team requires a new local OpenCode request.");
+      }
+      const text = call.queueOpenCode(input.args);
+      return { content: [{ type: "text", text }] };
+    }
     const { service, owner } = await context(input);
-    const { adapter, threadId, message } = input.args;
     const text = await dispatchForge(service, owner, {
       ...parseHandoff(input.args),
       adapter: adapter as MainThreadAdapterId,

@@ -69,7 +69,9 @@ Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main �
 - `durable-runtime/candidate.ts` 以 Pi 原生任务和 Entries 持有 Main 执行；`delegation.ts` 以 native Child owner、submission 与 scope 持有单层委派。`delegate_task` 是运行时协议，非普通 Harness invocation。保持既有参数合同：goal、1–8 条 acceptanceCriteria、可选 includeImageEvidence；Child 不再委派 Child。
 - 本机持久 Agent 对话可用 `delegate_task(background=true)` 交接独立文本分析或已开放的网页读取。Mira 在主会话的 Pi Section 中判断是否需要分工。用户要求亲自处理、简单直答、需要立即使用结果的任务继续走原路径。临时、远程、渠道和定时运行不提供后台入口。
 - `durable-runtime/team/` 在工具受理时固定原请求、模型和交接正文。主任务和 `parallel` 中的附加任务共用交接资料，整组校验后一次受理。同一轮最多三项，Pi 的 `afterTools` 收齐后启动。每个账号按批次排队，批内最多两名成员并行。成员与汇总使用独立于前台的 Pi 存储、原生 Conversation、Submission、请求 ID 和终态回执。成员不能派工或执行写操作，汇总不加载工具，不读之后的聊天。后台任务自受理起最长 15 分钟。
-- `chat_team_reports` 保存待执行输入与展示结果。登录或重新打开对话时核对未完批次，再用 Pi 已提交的记录恢复。回报通过本机 SSE 通知 UChat 刷新，在前台回复、审批和草稿结束后定位到原对话的助手消息，仅展示一次。后续本机请求将已交付文字作为助手历史纳入原上下文预算。团队侧栏显示每位成员的任务、交接方式、状态和正文，不依赖侧栏打开。CLI 继续沿用原有入口。
+- `chat_team_reports` 保存待执行输入与展示结果。登录或重新打开对话时核对未完批次，再用 Pi 已提交的记录恢复。回报通过本机 SSE 通知 UChat 刷新，在前台回复、审批和草稿结束后定位到原对话的助手消息，仅展示一次。后续本机请求将已交付文字作为助手历史纳入原上下文预算。团队侧栏显示每位成员的任务、交接方式、状态和正文。关闭侧栏不影响回报。
+- 后台原生成员通过 `ask_parent` 交回问题。用户可在报告或团队侧栏补充，内容进入原成员的 Pi Conversation，保留已展示的问答与其他成员的结果。整组停止先写入新版本，再中断本轮执行。恢复只处理未完成项，整理失败可单独重试汇总。旧版本的执行回执和展示确认不会覆盖后续操作。
+- 默认派给原生成员。用户在本轮点名 OpenCode 时，Mira 可通过原有 `forge_cli` 审批入口发起 `adapter=opencode, background=true`，用 `parallel` 同时交给原生成员。基础 CLI 直聊保留。混合团队使用同一份冻结材料和同一个报告，不依赖 Forge 项目。外派使用本机只读 CLI，禁止再派工。只有同一外部会话的有效终态、可见正文和正常退出才能作为回执。已经启动但失去回执的任务标为结果未确认，恢复时不自动重发。
 - 本机普通 Agent 对话的原生 Child 可以用 `notify_parent` 回报重要发现并继续工作，或单独用 `ask_parent` 结束本次委托并交回问题。问题回执为 `needs_input`，通信不算业务动作证据。主会话在原委托结算时读取，结合已有信息决定是否询问用户。指定资料、盲读、临时及渠道会话不开放这两个工具。
 - 前台委派的公共活动流只提供通信动作和状态。UChat 在当前成员的回复页按原运行及子会话身份读取本地轨迹结果；补充内容由用户确认后追加到主会话草稿。不会自动发送、恢复已结束的 Child 或启动另一个后台驱动。
 - `durable-runtime/skill.ts` 发现已安装标准 Skill，以原生 Section 呈现目录并按真实授权读取 `skill://`；Skill 不自动授予工具。旧 forked Skill Agent 与私有 runtime adapter 已删除，实际 Office 能力使用已注册的 Harness 工具。历史 Skill Flow 和报告资料仍保留读取，不激活旧 controller。

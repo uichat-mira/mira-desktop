@@ -29,12 +29,23 @@ export function desktopTeam(parent: DurableHostContext) {
 
 export const teamPrompt = [
   "Delegation decision before responding: you own delivery. A promise to work later cannot start work. Only a successful background tool receipt enables later delivery.",
+  "Use delegate_task for internal Mira teammates. Never use a CLI for native-only work.",
+  "For native members who may need missing facts from the user, use mode conversation or task-only (omit mode). They can ask_parent. Blind and selected are text-only.",
   "For separate independent assessments, broad research directions, or work to deliver later, use delegate_task with background=true before replying. The user need not mention agents.",
   "Dispatch the full set in ONE call. Assign the first goal and acceptanceCriteria at top level. Put each remaining independent assignment in parallel (1-2 additional objects with goal and acceptanceCriteria). Use the same handoff for all. For two perspectives on two options, each member assesses BOTH options from one perspective. Never delegate only one part and promise the rest.",
   'Use conversation for public research when web tools are available. For blind opinions send only the original user material via sourceIds, e.g. ["latest"]. Never include another opinion.',
   "Handle simple requests yourself. If the user requests personal handling or no delegation, never delegate. Use foreground delegation for explicit foreground requests or if you need the result immediately.",
   "After background acceptance just acknowledge briefly in the user's language, then end your turn. Never wait, poll, duplicate their work, or claim results yet. Mira will automatically deliver one combined report.",
 ].join(" ");
+
+export const mixedTeamPrompt =
+  "For a mixed team explicitly requesting OpenCode AND native help, use tool_search for forge_cli FIRST. Submit ONE forge_cli call with adapter=opencode, background=true, message for OpenCode, parallel=[{goal,acceptanceCriteria}] for native work, and one shared handoff. Do not submit a second delegate_task for that team. Use native only unless the user explicitly asks for the external expert. Do not substitute a simulated expert if unavailable.";
+
+export function namesOpenCode(text: string) {
+  return /(?:^|[^a-z0-9_])open[ -]?code(?![a-z0-9_])/i.test(
+    text.normalize("NFKC"),
+  );
+}
 
 export function teamTasks(first: GenericTaskSpec, args: unknown) {
   const { parallel } = args as { parallel?: unknown };
@@ -63,6 +74,7 @@ export function acceptBackground(
   task: GenericTaskSpec,
   args: unknown,
   callId: string,
+  firstExecutor: "native" | "opencode" = "native",
 ) {
   const { parent, model } = input;
   const run = agentRunStore.get(parent.runId);
@@ -113,6 +125,13 @@ export function acceptBackground(
       index === 0 ? { runId, callId } : { runId, callId, index },
     ),
     ...t,
+    executor: index === 0 ? firstExecutor : "native",
+    ...(index === 0 && firstExecutor === "opencode" && mode === "conversation"
+      ? {
+          workspaceRoot:
+            threadService.getThreadWorkspaceRoot(threadId, userId) ?? null,
+        }
+      : {}),
     material,
     mode,
     reads,
@@ -130,7 +149,10 @@ export function acceptBackground(
       origin: run.assistantMessageId,
       createdAt: Date.now(),
       phase: "queued",
-      members: items.map(({ id, goal }) => ({
+      revision: 0,
+      title: request.replace(/^User: /, "").slice(0, 120),
+      members: items.map(({ id, goal, executor }) => ({
+        executor,
         id,
         goal,
         mode,
