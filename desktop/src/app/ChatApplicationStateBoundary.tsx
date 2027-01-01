@@ -12,6 +12,7 @@ import { AppChatRuntimeProvider, useChatRuntimeSelector } from "@/features/chat/
 import { ChatWorkbenchScopeBinding } from "@/features/chat/core/ChatWorkbenchScopeBinding";
 import { AppNavigationRail } from "@/app/Layouts/AppNavigationRail";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
+import { TeamReportsProvider } from "@/features/chat/team/BackgroundTeams";
 import { TeamRegistration } from "@/features/chat/team/TeamSurface";
 import { TrajectoryRegistration } from "@/features/trajectory/TrajectorySurface";
 import { UserTerminalRegistration } from "@/features/user-terminal/UserTerminalSurface";
@@ -92,6 +93,7 @@ export function ChatApplicationStateBoundary() {
       <RuntimeRail onSchedules={isDesktopShell() ? () => openSchedules() : undefined} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkbenchApplicationStateProvider sessionKey={accountKey ?? session.user.id} recovery={recovery}>
+          <TeamReportsProvider account={scheduleContext.accountKey} visible={pathname === "/chat"}>
           <BrowserWorkbenchNativeProvider>
             <BrowserWorkbenchRegistration />
             <WorkspaceFilesRegistration />
@@ -101,6 +103,7 @@ export function ChatApplicationStateBoundary() {
               <ChatWorkbenchScopeBinding />
               <Outlet context={scheduleContext} />
           </BrowserWorkbenchNativeProvider>
+          </TeamReportsProvider>
         </WorkbenchApplicationStateProvider>
       </div>
     </div>

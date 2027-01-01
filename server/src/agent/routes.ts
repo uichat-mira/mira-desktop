@@ -9,6 +9,7 @@ import { isCloudTool, localCloudReader } from "./durable-runtime/cloud-turn";
 import type { AgentRun } from "./types";
 import { getAgentRunById } from "./run-read";
 import { attachDurableChat, cancelDurableChat, decideDurableChat, isDurableChatRun, readDurableChatRun, recoverDurableChat } from "./durable-runtime/chat-transport";
+import { registerTeamRoutes } from "./durable-runtime/team/routes";
 import { registerTrajectoryRoutes } from "./durable-runtime/trajectory-routes";
 import { prepareEventStreamReply } from "@/routes/proxy-provider/stream-protocol";
 
@@ -104,6 +105,7 @@ const localBrowserToken=(request:FastifyRequest)=>{
 const registerAgentRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   app.addHook("preHandler", requireAuth);
   registerTrajectoryRoutes(app);
+  registerTeamRoutes(app);
 
   app.get<{ Params: AgentRouteParams }>(
     "/agent/runs/:runId",

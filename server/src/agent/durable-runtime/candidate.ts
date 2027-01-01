@@ -170,6 +170,7 @@ export async function openPreparedDurableMain(
     settings: { toolExecution: "sequential", compaction },
   });
   const { conversation, context: ctx } = session;
+  let startQueued: (() => void) | undefined;
   let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
   let submission: Awaited<ReturnType<typeof conversation.submit>>;
   const scopeKind = "mira.main.approval-scope.v2";
@@ -186,6 +187,7 @@ export async function openPreparedDurableMain(
     if (closed) return;
     closed = true;
     publicEvents?.close();
+    startQueued?.();
     signal.removeEventListener("abort", onAbort);
     try{await abortOperation;}finally{await session.close();}
   };
@@ -315,8 +317,9 @@ export async function openPreparedDurableMain(
         childModel:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId),
         devRuntime,
       }):undefined;
+      startQueued = delegation?.startQueued;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
+        {delegation:delegation?.tool,afterDelegation:startQueued,teamInstructions:delegation?.teamInstructions,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);

@@ -1,3 +1,4 @@
+import { BackgroundRoster, useReports } from "./BackgroundTeams";
 import { FORGE_CLI } from "@ui-chat-mira/core";
 import { readActivity } from "@/shared/uchat/ui/durableActivityPresentation";
 import { useEffect, useMemo, useState } from "react";
@@ -171,6 +172,7 @@ function Board({
       clearTimeout(timer);
     };
   }, [visible, threadId, scope, version, revision, dispatching]);
+  const reports = useReports().filter(r => r.threadId === threadId);
   const members: Member[] = [...native, ...(threads ?? [])];
   const selected =
     members.find((m) => m.id === context.instance.resourceAddress) ??
@@ -187,7 +189,7 @@ function Board({
       <header className="mira-window-no-drag flex h-[var(--mira-workspace-header-height)] shrink-0 items-center gap-2 border-b border-border px-4">
         <h2 className="font-medium">{tr("members")}</h2>
         <span className="rounded bg-surface-tertiary px-1.5 text-xs">
-          {members.length}
+          {members.length + reports.reduce((total, r) => total + r.members.length, 0)}
         </span>
         <div className="ml-auto flex items-center gap-1">
           <IconButton size="sm" ariaLabel={tr("refresh")} onClick={refresh}>
@@ -218,7 +220,8 @@ function Board({
           {tr("older")}
         </button>
       )}
-      {!selected ? (
+      <BackgroundRoster reports={reports} compact={!!selected} />
+      {!selected ? reports.length ? null : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-text-secondary">
           <UsersRound size={26} strokeWidth={1.4} />
           <p>

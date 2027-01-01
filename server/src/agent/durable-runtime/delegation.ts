@@ -1,3 +1,5 @@
+import { acceptBackground, desktopTeam, teamPrompt } from "./team/admission";
+import { startTeam } from "./team/host";
 import { handoffProperties, parseHandoff, teamMaterial } from "../team-context";
 import { resolveContextPreferences } from "@ui-chat-mira/core/context-preferences";
 import { planInputRoom } from "@/language-models/input-room";
@@ -158,6 +160,18 @@ export function createDurableDelegation(input: {
       live.set(c.id,projection);
     }
   }
+  const background = allowCommunication && desktopTeam(parent);
+  let queued = false;
+  function startQueued() {
+    if (!queued) return;
+    try {
+      startTeam(parent.runId, parent.userId);
+      queued = false;
+    } catch {
+      // A committed assignment remains discoverable through recovery.
+      console.warn("Team launch deferred until recovery");
+    }
+  }
   const communicationHint = allowCommunication
     ? " A non-text-only member can notify you of material findings or return a blocking question. Use known facts before asking the user. A question is not completion."
     : "";
@@ -165,9 +179,15 @@ export function createDurableDelegation(input: {
   const tool = defineTool({
     name: GENERIC_TASK_DELEGATE_TOOL_ID,
     outputLimits: nativePageLimits,
-    description: meta.description+" Always supply goal and a nonempty acceptanceCriteria array. Blind and selected are text-only opinions, with no tools. Return bounded actual image evidence only when Main needs to inspect pixels itself; set includeImageEvidence explicitly. Otherwise return findings and Entry references." + communicationHint,
+    description: (background ? "Delegate one task, or dispatch all independent work together with background=true and parallel for the additional goals." : meta.description)+" Always supply goal and a nonempty acceptanceCriteria array. Blind and selected are text-only opinions, with no tools. Return bounded actual image evidence only when Main needs to inspect pixels itself; set includeImageEvidence explicitly. Otherwise return findings and Entry references." + communicationHint,
     parameters: createProviderVisibleInputSchema({...meta.inputSchema!,
-      properties:{...handoffProperties,...(meta.inputSchema!.properties as Record<string,unknown>),includeImageEvidence:{type:"boolean",description:"Include actual image evidence in the result only if Main must directly inspect pixels. Defaults to false."}}}),
+      properties:{...handoffProperties,
+        ...(background ? {
+          background: { type:"boolean", description:"Queue independent work (text or public web reads) and return immediately. No writes or approvals. Default false waits for the result." },
+          parallel: { type:"array", minItems:1, maxItems:2, items:meta.inputSchema,
+            description:"Additional independent goals, one per teammate, in the same background batch. Share the handoff. For two perspectives pass the second here. Requires background=true." },
+        } : {}),
+        ...(meta.inputSchema!.properties as Record<string,unknown>),includeImageEvidence:{type:"boolean",description:"Include actual image evidence in the result only if Main must directly inspect pixels. Defaults to false."}}}),
     executionMode: "sequential",
     // No replay of an interrupted execute phase. Ordinary native park/wake
     // continues the original task with its original authority projection.
@@ -180,6 +200,18 @@ export function createDurableDelegation(input: {
       if(wantsImages(args)&&!input.parentVision)return fail("Main model does not support image input; delegate without image transfer if Child can verify the task.");
       if (context.abortSignal?.aborted || parent.roleCurrent?.() === false)
         return fail("Parent is blocked or cancelled.");
+      const batch = args as {background?:boolean; parallel?:unknown};
+      if (batch.parallel !== undefined && batch.background !== true) return fail("Parallel assignments require background=true.");
+      if (batch.background === true) {
+        if (!background || wantsImages(args)) return fail("Background assignment is unavailable here.");
+        try {
+          const result = acceptBackground(input, parsed.task, args, api.callId);
+          queued = true;
+          return result;
+        } catch (error) {
+          return fail(error instanceof Error && !error.message.includes("SQLITE") ? error.message : "Cannot queue team assignment.");
+        }
+      }
       const existing = await api.commit(async tx => (await tx.scanConversations({ownerTaskId:api.taskId},1)).items[0],context);
       const settled = await api.readSignal(SubmissionSettled,SIGNAL,context);
       if (existing) {
@@ -311,5 +343,5 @@ export function createDurableDelegation(input: {
       return {kind:"sleep" as const,signals:[SubmissionSettled.key(SIGNAL)]};
     },
   });
-  return {tool,restore};
+  return {tool,restore,startQueued,teamInstructions:background ? teamPrompt : undefined};
 }

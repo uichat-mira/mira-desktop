@@ -166,6 +166,14 @@ const app = {
     },
     workbench: {
       agentTeam: {
+        inBackground: "Team working in the background · Keep chatting",
+        report: "Mira · Team report",
+        queued: "Queued",
+        summarizing: "Summarizing",
+        ready: "Complete",
+        partialReport: "Partially complete",
+        needs_input: "Input needed",
+        returned: "Returned",
         inviteNative: "Invite a native agent",
         title: "Agent team",
         entry: "Members, responses and handoffs in this chat",

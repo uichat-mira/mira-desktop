@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./forge-team";
+export type { TeamReport, TeamMemberReport } from "./team-reports";
 export * from "./embedding-model";
 
 export * from "./workspace-reference";

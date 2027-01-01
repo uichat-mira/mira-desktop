@@ -19,6 +19,7 @@ import { autoReadEnabled, AUTO_READ_CHANGED, REPLY_COMPLETED } from "@/shared/li
 import { CloudChatOutput } from "./CloudChatOutput";
 import { MemoryChatOutput } from "./MemoryChatOutput";
 import { ScheduleProposalOutput } from "./ScheduleProposalOutput";
+import { TeamReportOutput } from "../team/BackgroundTeams";
 import { SkillReportOutput } from "./SkillReportOutput";
 
 const actionButtonClassName =
@@ -306,6 +307,7 @@ export function DesktopChatMessageExtensions({
           onPreviewImage={onPreviewImage}
         />
         <SkillReportOutput message={message} />
+        <TeamReportOutput message={message} onRequestLayout={onRequestLayout} />
         <ScheduleProposalOutput message={message} />
         <CloudChatOutput message={message} copyText={copyText} onRequestLayout={onRequestLayout} />
         <MemoryChatOutput message={message} onRequestLayout={onRequestLayout} />

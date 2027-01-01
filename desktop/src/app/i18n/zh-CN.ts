@@ -166,6 +166,14 @@ const app = {
     },
     workbench: {
       agentTeam: {
+        inBackground: "团队在后台处理，可以继续聊",
+        report: "Mira · 团队回报",
+        queued: "排队中",
+        summarizing: "正在汇总",
+        ready: "已完成",
+        partialReport: "部分完成",
+        needs_input: "需要补充",
+        returned: "已交回",
         inviteNative: "邀请原生智能体",
         title: "智能体团队",
         entry: "查看当前对话的成员、回复和交接记录",

@@ -175,7 +175,12 @@ function recoverLearning(owner?: number) {
 }
 
 const scheduleHost = new ScheduleHost({
-  onLogin: recoverLearning,
+  onLogin(owner) {
+    recoverLearning(owner);
+    void import("./agent/durable-runtime/team/host")
+      .then(({ recoverTeams }) => recoverTeams(owner))
+      .catch(() => app.log.warn("Could not resume background teams"));
+  },
   onStatus: (nextAt) => scheduleIpc?.publish(nextAt),
   readOnline: () => scheduleIpc?.readOnline() ?? Promise.resolve(false),
   db: getSqlite,

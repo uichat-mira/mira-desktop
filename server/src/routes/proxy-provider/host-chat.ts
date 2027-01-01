@@ -24,6 +24,7 @@ import {
   type ProxyChatMessageInput,
 } from "@/services/provider-proxy.message-protocol.js";
 import { hasActiveDurableChat, startDurableChat } from "@/agent/durable-runtime/chat-transport";
+import { withTeamHistory } from "@/agent/durable-runtime/team/history";
 import { assertDurableHostRuntime } from "@/agent/runtime-selection";
 import { persistVisibleUserMessage } from "./message-persistence.js";
 import { resolveChatToolSurface } from "./chat-tool-surface.js";
@@ -221,6 +222,9 @@ export async function submitHostChat({
   const roleParams = applyReplyLimit(contextPreferences, resolveThreadRoleLlmParams(roleId, userId));
   const selected = threadModel(threadId);
   const roleLlmParams = selected ? { ...roleParams, threadModel: selected } : roleParams;
+  if (desktopPersona && localBrowserToken && !scope.temporary) {
+    messages = withTeamHistory(userId, threadId, messages);
+  }
   const prepared = await preflightHostChat({
     userId, messages, requestContextMessages, params: roleLlmParams, personaSource, contextPreferences,
   });
