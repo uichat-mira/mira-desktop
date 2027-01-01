@@ -32,11 +32,14 @@ export default function RoleList(props: RoleListProps) {
 
 function readFavorites(key: string) {
   const raw = localStorage.getItem(key);
-  const ids: unknown = raw ? JSON.parse(raw) : [];
-  if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) {
-    throw Error("Invalid persona favorites");
+  if (raw === null) return new Set<string>();
+  let ids: unknown;
+  try {
+    ids = JSON.parse(raw);
+  } catch {
+    return null;
   }
-  return new Set<string>(ids);
+  return Array.isArray(ids) && ids.every(id => typeof id === "string") ? new Set<string>(ids) : null;
 }
 
 function LibraryPane({
@@ -55,7 +58,8 @@ function LibraryPane({
 
   function toggle(id: string) {
     try {
-      const next = readFavorites(storageKey);
+      // Repair invalid data only on an explicit edit. Storage access errors still abort the write.
+      const next = readFavorites(storageKey) ?? new Set(favorites);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       localStorage.setItem(storageKey, JSON.stringify([...next]));

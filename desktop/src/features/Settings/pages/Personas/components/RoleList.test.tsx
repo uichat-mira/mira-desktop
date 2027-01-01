@@ -88,6 +88,32 @@ it("preserves the list on a local preference read failure and keeps the entry po
   expect(props.onImport).toHaveBeenCalledTimes(1);
 });
 
+it.each(["bad-json", '{"invalid":true}'])("repairs damaged favorites only when a star is clicked (%s)", async raw => {
+  const user = userEvent.setup();
+  const key = "mira:persona-favorites:1";
+  const other = "mira:persona-favorites:2";
+  localStorage.setItem(key, raw);
+  localStorage.setItem(other, '["a"]');
+  render(<RoleList {...props} />);
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(localStorage.getItem(key)).toBe(raw);
+  await user.click(button("收藏「Robin」"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("取消收藏「Robin」")).toBeVisible();
+  expect(localStorage.getItem(key)).toBe('["b"]');
+  expect(localStorage.getItem(other)).toBe('["a"]');
+});
+
+it("uses the latest valid favorites if another window repaired them first", async () => {
+  const user = userEvent.setup();
+  const key = "mira:persona-favorites:1";
+  localStorage.setItem(key, "bad-json");
+  render(<RoleList {...props} />);
+  localStorage.setItem(key, '["a"]');
+  await user.click(button("收藏「Robin」"));
+  expect(localStorage.getItem(key)).toBe('["a","b"]');
+});
+
 it("lists bundled personas next to local ones and keeps them searchable and favoritable", async () => {
   const user = userEvent.setup();
   const builtin = { ...first, id: "builtin:editor", name: "慕思", summary: "文学编辑" };
