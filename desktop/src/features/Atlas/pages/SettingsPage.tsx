@@ -149,7 +149,7 @@ export default function SettingsPage({
 
   const applyModelView = useCallback((view: AtlasModelView, initializeForm: boolean) => {
     setModelView(view);
-    if (initializeForm || !formInitialized.current) {
+    if (!formTouched.current && (initializeForm || !formInitialized.current)) {
       setForm(formFromView(view));
       formInitialized.current = true;
     }
@@ -164,7 +164,7 @@ export default function SettingsPage({
           getAtlasModel(),
           getAtlasRetrieval(),
         ]);
-        applyModelView(nextModel, initializeForm && !formTouched.current);
+        applyModelView(nextModel, initializeForm);
         setRetrievalView(nextRetrieval);
         if (!retrievalTouched.current) {
           setRetrievalForm(retrievalFormFromPolicy(nextRetrieval.policy));
@@ -221,10 +221,18 @@ export default function SettingsPage({
     setTestError("");
     try {
       const next = await saveAtlasModel(input);
-      setCredential("");
-      formTouched.current = false;
+      if (action === "save") {
+        setCredential("");
+        formTouched.current = false;
+      } else {
+        // The saved service lost its grant. Keep edits local, but require
+        // fresh consent before a later save can turn cloud egress back on.
+        if (formTouched.current) {
+          setForm((draft) => ({ ...draft, allowCloudTextEgress: false }));
+        }
+        setRevokeOpen(false);
+      }
       applyModelView(next, true);
-      if (action === "revoke") setRevokeOpen(false);
       setActionNotice(t(action === "save" ? "atlas.settings.model.saved" : "atlas.settings.model.revoked"));
       await loadAll(false);
       await onRefreshOverview();

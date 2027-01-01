@@ -371,6 +371,42 @@ describe("Atlas SettingsPage", () => {
     expect(api.saveAtlasModel.mock.calls[0][0]).not.toHaveProperty("credential");
   });
 
+  it("revokes the saved grant without submitting or dropping draft edits", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const revoked = {
+      ...configuredModel,
+      config: { ...configuredModel.config, allowCloudTextEgress: false },
+    };
+    api.saveAtlasModel.mockResolvedValue(revoked);
+    api.getAtlasModel.mockResolvedValueOnce(configuredModel).mockResolvedValue(revoked);
+    renderPage(configuredModel, indexStatus, onClose);
+
+    const model = await screen.findByLabelText("atlas.settings.model.model");
+    await user.clear(model);
+    await user.type(model, "draft-model");
+    await user.type(screen.getByLabelText("atlas.settings.model.credential"), "draft-key");
+    await user.click(screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ }));
+    await user.click(screen.getByRole("button", { name: "atlas.settings.model.revoke" }));
+    const dialog = screen.getAllByRole("dialog").find((item) =>
+      within(item).queryByText("atlas.settings.model.revokeDescription"),
+    )!;
+    await user.click(within(dialog).getByRole("button", { name: "atlas.common.confirm" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "atlas.settings.model.save" })).toBeEnabled());
+    expect(api.saveAtlasModel).toHaveBeenCalledTimes(1);
+    expect(api.saveAtlasModel).toHaveBeenCalledWith({
+      provider: "cloudflare", model: "@cf/baai/bge-m3", dimensions: 1024,
+      endpoint: "0123456789abcdef0123456789abcdef", allowCloudTextEgress: false,
+    });
+    expect(screen.getByLabelText("atlas.settings.model.model")).toHaveValue("draft-model");
+    expect(screen.getByLabelText("atlas.settings.model.credential")).toHaveValue("draft-key");
+    expect(screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ })).not.toBeChecked();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("atlas.settings.unsavedDescription")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("gates connection tests on an authorized provider and states that success is not an index", async () => {
     const user = userEvent.setup();
     api.getAtlasModel.mockResolvedValue(unconfiguredModel);
