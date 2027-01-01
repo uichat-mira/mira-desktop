@@ -2,18 +2,21 @@ import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 import { languageModelProviders } from "./repository.js";
+import { resolveMainModel } from "./main-model.js";
 import languageModelRoutes from "./routes.js";
+import { generateThreadTitleFromQuestion } from "@/services/thread-title.service.js";
+import { LlmMemoryConsolidator } from "@/memory/llm-memory.consolidator.js";
 import { utilityModel } from "./utility-model.js";
 
 const path = "/language-models/providers";
 const input = { name: "Custom", endpoint: "https://example.test/custom/api/v1", protocol: "openai-completions", apiKey: "fixture-only-key", models: [{ id: "@cf/meta/model", name: "Model" }] };
 let dbPath: string;
-let app: ReturnType<typeof Fastify>;
+let app: FastifyInstance;
 let owner: number | null;
 let upstream: Server | undefined;
 beforeEach(async () => {
@@ -237,6 +240,49 @@ describe("independent language model configuration", () => {
     expect(requests).toEqual(["/custom/v1/models", "/custom/v1/models?after_id=claude-one"]);
   });
 
+  it("resolves the chosen thread model and output sources after settings changes without sending a request", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected model request"));
+    try {
+      const main = { id: "gpt-5-relay", name: "Main" };
+      const alternate = { id: "alternate", name: "Other", discovered: { contextWindow: 32768, maxTokens: 4096 } };
+      const manual = { ...alternate, maxTokens: 1024 };
+      const provider = languageModelProviders.create(1, { ...input, models: [main, manual] });
+      const binding = { providerId: provider.id, modelId: main.id };
+      const bind = await app.inject({ method: "PUT", url: "/language-models/bindings/main", payload: { binding } });
+      expect(bind.statusCode).toBe(200);
+      const original = resolveMainModel(1);
+      expect(original.sourceModel).toMatchObject({ id: main.id, contextWindow: 0, maxTokens: 0 });
+      expect(original.budget).toMatchObject({
+        contextWindow: 0, maxTokens: 0, sources: { contextWindow: "unknown", modelMaxTokens: "unknown" },
+        local: { modelContextTokens: 8192, reservedOutputTokens: 1024, estimatedWindow: true, estimatedOutput: true },
+      });
+      const threadModel = { ...binding, modelId: alternate.id };
+      const selected = resolveMainModel(1, { threadModel, maxTokens: 512 });
+      expect(selected.sourceModel).toMatchObject({ id: alternate.id, contextWindow: 32768, maxTokens: 512 });
+      expect(selected.budget).toMatchObject({
+        contextWindow: 32768, modelMaxTokens: 1024, requestedMaxTokens: 512, maxTokens: 512,
+        sources: { contextWindow: "discovered", modelMaxTokens: "manual", maxTokens: "request" },
+      });
+      expect(() => resolveMainModel(1, { threadModel, maxTokens: null })).toThrow(/positive safe integer/);
+      for (const model of [alternate, manual]) {
+        const update = await app.inject({
+          method: "PUT", url: path + "/" + provider.id, payload: { ...input, models: [main, model] },
+        });
+        expect(update.statusCode).toBe(200);
+        const settings = (await app.inject({ url: path + "?resolved=1" })).json().data[0].resolved[model.id];
+        const { budget, sourceModel } = resolveMainModel(1, { threadModel, maxTokens: 8192 });
+        expect(budget).toMatchObject({
+          modelMaxTokens: settings.maxTokens, maxTokens: settings.maxTokens, requestedMaxTokens: 8192,
+          sources: { contextWindow: settings.sources.contextWindow, modelMaxTokens: settings.sources.maxTokens,
+            maxTokens: settings.sources.maxTokens },
+        });
+        expect(sourceModel.maxTokens).toBe(model === manual ? 1024 : 4096);
+      }
+      expect(resolveMainModel(1).budget).toStrictEqual(original.budget);
+      expect(network).not.toHaveBeenCalled();
+    } finally { network.mockRestore(); }
+  });
+
   it("persists independent main and utility selections without fallback and protects bound models", async () => {
     const bindingPath = "/language-models/bindings";
     expect((await app.inject({ url: bindingPath })).json().data).toEqual({ main: null, utility: null });
@@ -266,6 +312,7 @@ describe("independent language model configuration", () => {
   });
 
   it("uses only the current account's explicitly bound auxiliary model for real text generation", async () => {
+    let response = "Auxiliary answer";
     const requests: { model: string; authorization?: string; messages: unknown[]; maxTokens: number }[] = [];
     upstream = createServer(async (req, res) => {
       const parts: Buffer[] = [];
@@ -274,13 +321,18 @@ describe("independent language model configuration", () => {
       requests.push({ model: body.model, authorization: req.headers.authorization, messages: body.messages, maxTokens: body.max_completion_tokens ?? body.max_tokens });
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish_reason: string | null) => ({ id: "fixture", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] });
-      res.write("data: " + JSON.stringify(chunk({ content: "Auxiliary answer" }, null)) + "\n\n");
+      res.write("data: " + JSON.stringify(chunk({ content: response }, null)) + "\n\n");
       res.write("data: " + JSON.stringify(chunk({}, "stop")) + "\n\n");
       res.end("data: [DONE]\n\n");
     });
     await new Promise<void>(resolve => upstream!.listen(0, "127.0.0.1", resolve));
     const endpoint = "http://127.0.0.1:" + (upstream.address() as AddressInfo).port + "/v1";
-    const provider = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, models: [{ id: "main", name: "Main" }, { id: "utility", name: "Utility" }] } });
+    const provider = await app.inject({ method: "POST", url: path, payload: { ...input, endpoint, models: [
+      { id: "main", name: "Main", contextWindow: 65536, maxTokens: 8192 },
+      { id: "utility", name: "Utility" },
+      { id: "small", name: "Small", contextWindow: 8192, maxTokens: 384 },
+      { id: "tiny", name: "Tiny", maxTokens: 2 },
+    ] } });
     expect(provider.statusCode).toBe(200);
     const id = provider.json().data.id;
     const bind = (role: string, modelId: string) => app.inject({ method: "PUT", url: "/language-models/bindings/" + role, payload: { binding: { providerId: id, modelId } } });
@@ -295,6 +347,38 @@ describe("independent language model configuration", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ model: "utility", authorization: "Bearer fixture-only-key", maxTokens: 2048 });
     expect(requests[0].messages).toEqual(expect.arrayContaining([expect.objectContaining({ content: "Summarize" }), expect.objectContaining({ content: "Input" })]));
+
+    expect((await bind("utility", "small")).statusCode).toBe(200);
+    const intro = "A".repeat(2000) + "。";
+    const question = intro + "B".repeat(40000) + "！";
+    const decisions: unknown[] = [];
+    await generateThreadTitleFromQuestion({
+      question,
+      generateText: (input, units) => utilityModel.generateText(1, input, { task: "title", units, onDecision: d => decisions.push(d) }),
+    });
+    expect(decisions).toEqual([expect.objectContaining({
+      task: "title", defaultTokens: 2048, requested: 2048, modelMaxTokens: 384, override: undefined, wire: 384, omitted: 1,
+    })]);
+    expect(requests[1]).toMatchObject({ model: "small", maxTokens: 384 });
+    expect(JSON.stringify(requests[1].messages)).toContain(intro);
+    expect(JSON.stringify(requests[1].messages)).not.toContain("BBBB");
+    await utilityModel.generateText(1, messages, { task: "task", maxTokens: 120 });
+    expect(requests[2].maxTokens).toBe(120);
+
+    const patch = { operation: "create", kind: "fact", content: "Synthetic", confidence: 0.99, reason: "fixture" };
+    response = JSON.stringify({ patches: [patch] });
+    const propose = (userText = "Synthetic") => new LlmMemoryConsolidator().propose({
+      userId: 1, existing: [], userText, assistantText: "OK",
+      source: { type: "conversation", threadId: "t", userMessageId: "u", assistantMessageId: "a" },
+    });
+    await expect(propose("a".repeat(6001))).resolves.toEqual([]);
+    await expect(propose()).resolves.toMatchObject([patch]);
+    expect(requests[3].maxTokens).toBe(384);
+    await expect(utilityModel.generateText(1, [{ role: "user", content: question }], { task: "evidence" }))
+      .rejects.toThrow(/budget/);
+    expect((await bind("utility", "tiny")).statusCode).toBe(200);
+    await expect(propose()).rejects.toThrow(/budget/);
+    expect(requests).toHaveLength(4);
   });
 
 });

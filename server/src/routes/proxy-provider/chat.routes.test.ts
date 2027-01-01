@@ -786,10 +786,12 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
   delete process.env.MIRA_AGENT_RUNTIME;
   configureAgentRunPersistence({get:agentRunRepository.get.bind(agentRunRepository),update:agentRunRepository.update.bind(agentRunRepository),complete:agentRunRepository.complete.bind(agentRunRepository)});
   let calls=0, titleCalls=0;
+  const prompts: string[] = [];
   const endpoint=http.createServer((req,res)=>{
     let raw="";req.on("data",c=>raw+=c);req.on("end",()=>{
       const body=JSON.parse(raw);calls++;
       const title=JSON.stringify(body.messages).includes("生成一个简短的中文标题");
+      if (!title) prompts.push(JSON.stringify(body.messages));
       if(title){
         titleCalls++;
         assert.equal(body.model,"title-utility");
@@ -821,6 +823,8 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
     const workspace=threadService.createChatWorkspace({userId:user.id,name:"Bound workspace",rootPath:defaultWorkspaceRoot});
     const {agentExecutionSettingsRepository}=await import("@/db/repositories/agent-execution-settings.repository");
     agentExecutionSettingsRepository.set(user.id,"high");
+    const { rolePreferencesService } = await import("@/services/role-preferences.service");
+    rolePreferencesService.update(role.id, user.id, 0, { selfName: "local-persona-781" });
     for(const source of ["local","paired","cloud"] as const){
       const thread=threadService.createThread({userId:user.id,title:source==="local"?"新对话":"Host "+source,roleId:role.id,contextSummary:"Fixture context summary",...(source==="local"?{workspaceId:workspace.id,agentExecutionStrength:"low" as const}:{})});
       let historicalRunId:string|undefined;
@@ -853,7 +857,16 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.ok(stored.runtimeInput?.workspaceRoot);
       if(source==="local")assert.equal(stored.runtimeInput.workspaceRoot,defaultWorkspaceRoot);
       const context=stored.runtimeInput?.requestContextMessages??[];
-      assert.match(context[0]?.content??"",/Fixture programmer role/);
+      const expression = stored.runtimeInput?.persona;
+      const local = source === "local";
+      assert.equal(Boolean(expression), local);
+      assert.deepEqual(binding.persona, local
+        ? { name: role.name, avatarId: role.avatarId, roleId: role.id, revisionId: role.revisionId } : undefined);
+      assert.ok(!JSON.stringify(binding).includes("local-persona-781"));
+      assert.equal(JSON.stringify(context).includes("Fixture programmer role"), !local);
+      assert.equal(prompts.at(-1)?.split("Fixture programmer role").length, 2);
+      assert.equal(prompts.at(-1)?.includes("local-persona-781"), local);
+      assert.equal(JSON.stringify(context).includes("local-persona-781"), false);
       assert.ok(context.some(m=>m.content.includes("Fixture context summary")));
       assert.ok(context.some(m=>m.requestContextScope==="agent-execution"&&m.content.includes(stored.runtimeInput!.workspaceRoot!)));
       const persisted=threadService.getMessages(thread.id,user.id);
@@ -862,7 +875,11 @@ test("Durable alone admits local, paired and Cloud turns; context, workspace, hi
       assert.equal(persisted.at(-2)?.id,id);
       assert.equal(persisted.at(-1)?.id,binding.messageId);
       assert.equal(persisted.at(-1)?.content,"Actual Host answer");
-      assert.deepEqual(persisted.at(-1)?.metadata.agent,{runId:binding.runId,traceId:stored.traceId,runtime:"durable",status:"completed"});
+      assert.deepEqual(persisted.at(-1)?.metadata.agent, {
+        runId: binding.runId, traceId: stored.traceId, runtime: "durable", status: "completed",
+        ...(local && { persona: { name: role.name, avatarId: role.avatarId, roleId: role.id, revisionId: role.revisionId } }),
+      });
+      assert.ok(!JSON.stringify(persisted).includes("local-persona-781"));
       if(historicalRunId)assert.equal(agentRunRepository.get(historicalRunId)?.status,"waiting_approval");
       const url="/agent/runs/"+binding.runId;
       assert.equal((await app.inject({method:"GET",url,headers:readOnly})).statusCode,200);

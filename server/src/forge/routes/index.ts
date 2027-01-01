@@ -1,3 +1,4 @@
+import { registerChatRoutes } from "./chat-routes.js";
 import type { FastifyPluginAsync } from "fastify";
 import { success } from "@/utils/index.js";
 import { routeHandler } from "@/utils/route-errors.js";
@@ -75,6 +76,8 @@ const forgeRoutes: FastifyPluginAsync<ForgeRoutesOptions> = async (
 ) => {
   const service = options.getService ?? getDefaultForgeRouteService;
   const useService = () => service();
+
+  registerChatRoutes(app, useService);
 
   app.get(
     "/forge/meta",
@@ -440,7 +443,8 @@ const forgeRoutes: FastifyPluginAsync<ForgeRoutesOptions> = async (
     },
     routeHandler("Failed to list Forge Main Threads", async (request) => {
       const api = await useService();
-      return success(await api.mainThread.listThreads(request.query.projectId));
+      const threads = await api.mainThread.listThreads(request.query.projectId);
+      return success(threads.filter((thread) => !thread.id.startsWith("uchat:")));
     }),
   );
 
@@ -477,6 +481,7 @@ const forgeRoutes: FastifyPluginAsync<ForgeRoutesOptions> = async (
     },
     routeHandler("Failed to open Forge Main Thread", async (request, reply) => {
       const api = await useService();
+      if (request.body.id?.trim().startsWith("uchat:")) throw Error("Reserved thread id.");
       const result = await api.mainThread.openThread(request.body);
       reply.code(201);
       return success(result);
@@ -488,7 +493,9 @@ const forgeRoutes: FastifyPluginAsync<ForgeRoutesOptions> = async (
     { schema: { tags: ["Tools"], security, params: threadParams } },
     routeHandler("Failed to load Forge Main Thread", async (request) => {
       const api = await useService();
-      return success(await api.mainThread.getThread(request.params.threadId));
+      const id = request.params.threadId.trim();
+      if (id.startsWith("uchat:")) throw Error("Use the chat thread view.");
+      return success(await api.mainThread.getThread(id));
     }),
   );
 
@@ -893,6 +900,7 @@ const forgeRoutes: FastifyPluginAsync<ForgeRoutesOptions> = async (
     },
     routeHandler("Failed to load Forge inspector", async (request) => {
       const api = await useService();
+      if (request.query.threadId?.trim().startsWith("uchat:")) throw Error("Use the chat thread view.");
       return success(await api.inspector(request.query));
     }),
   );

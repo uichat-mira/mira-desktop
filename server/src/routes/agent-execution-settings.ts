@@ -1,3 +1,4 @@
+import { registerContextSettingsRoutes } from "./agent-context-settings";
 import { configuredMainEffort } from "@/agent/durable-runtime/configured-model";
 import { TOOL_APPROVAL_THRESHOLDS, type ToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import type { FastifyPluginAsync } from "fastify";
@@ -13,6 +14,7 @@ const bodySchema = {type:"object",additionalProperties:false,required:["strength
 const patchSchema = {type:"object",additionalProperties:false,minProperties:1,properties} as const;
 const approvalSchema = { type: "object", additionalProperties: false, required: ["threshold"], properties: { threshold: { enum: TOOL_APPROVAL_THRESHOLDS } } } as const;
 const route: FastifyPluginAsync = async app => {
+  registerContextSettingsRoutes(app);
   app.get("/agent-approval-settings", { schema: { response: { 200: successEnvelope(approvalSchema) } } }, routeHandler("Failed to read approval settings", async request => {
     if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Local Agent settings only");
     return success({threshold:agentExecutionSettingsRepository.getApproval(request.authUser!.id)});

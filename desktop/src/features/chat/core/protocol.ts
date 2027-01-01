@@ -1,5 +1,7 @@
+import { readPersona } from "./persona";
 import { isToolApprovalThreshold } from "@ui-chat-mira/core/tool-risk";
 import { isAgentExecutionStrength } from "@/shared/api/agentExecution";
+import { updateLocalAnswer } from "./local-answer";
 import { createDurablePublicAdapter } from "./durable-public-adapter";
 import type { ChatMessagePart, ChatRunEvent } from "@/shared/uchat/core";
 import { getApiBaseUrl, getChatApiUrl } from "@/shared/platform/desktopRuntime";
@@ -9,6 +11,7 @@ import type {
   Message as ThreadApiMessage,
   Thread as ThreadApiSummary,
   ThreadWithMessages,
+  ThreadHistoryQuery,
 } from "@/shared/api/thread";
 import {
   archiveThread,
@@ -76,7 +79,7 @@ type ProxyMessagePartInput =
     };
 
 // Thread list summaries are mapped into the protocol-agnostic uchat shape.
-const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => ({
+const normalizeThreadSummary = (thread: ThreadApiSummary & { schedulePlanId?: string }): ChatThreadSummary => ({
   id: thread.id,
   title: thread.title,
   workspaceId: thread.workspaceId ?? null,
@@ -84,11 +87,13 @@ const normalizeThreadSummary = (thread: ThreadApiSummary): ChatThreadSummary => 
   updatedAt: thread.updatedAt,
   metadata: {
     workspaceId: thread.workspaceId,
+    ...(thread.schedulePlanId && { schedulePlanId: thread.schedulePlanId }),
     modelName: thread.modelName,
     knowledgeBaseId: thread.knowledgeBaseId,
     roleId: thread.roleId,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
+    ...(thread.temporary && {temporary:true}),
     imageEnabled: thread.imageEnabled,
     contextSummary: thread.contextSummary,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt,
@@ -207,7 +212,7 @@ const normalizeMessage = (
 
 // Normalizes one backend thread detail payload into the uchat canonical model.
 const normalizeThread = (thread: ThreadWithMessages): ChatThread => {
-  let previousMessageId: string | null = null;
+  let previousMessageId = thread.historyPage?.previousMessageId ?? null;
   const messages = thread.messages.map((message) => {
     const normalized = normalizeMessage(thread.id, message, previousMessageId);
     previousMessageId = normalized.id;
@@ -217,6 +222,9 @@ const normalizeThread = (thread: ThreadWithMessages): ChatThread => {
   return {
     ...normalizeThreadSummary(thread),
     messages,
+    ...(thread.historyPage ? {
+      history: { olderCount: thread.historyPage.previousMessageId ? thread.messageCount - messages.length : 0 },
+    } : {}),
   };
 };
 
@@ -329,14 +337,19 @@ export class DesktopChatRepository implements ChatRepository {
     return threads.map(normalizeThreadSummary);
   }
 
-  // Loads one hydrated thread with its full history.
-  async getThread(threadId: string) {
-    const thread = await getThreadById(threadId);
+  // Omit the page for a complete prompt, use a window for reading.
+  async getThread(threadId: string, page?: ThreadHistoryQuery) {
+    const thread = await getThreadById(threadId, page);
     return normalizeThread(thread);
   }
 
   // Creates a thread using the app's current KB and RAG defaults.
   async createThread(input?: { title?: string; metadata?: Record<string, unknown> }) {
+    if (input?.metadata?.temporary === true) {
+      const thread = await createThread({temporary:true});
+      if (!thread.temporary) throw new Error("Temporary chat unavailable");
+      return { ...normalizeThreadSummary(thread), messages: [] };
+    }
     const createInput = this.getCreateThreadInput();
     const inputWorkspaceId =
       input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "workspaceId")
@@ -344,20 +357,14 @@ export class DesktopChatRepository implements ChatRepository {
           ? input.metadata.workspaceId
           : undefined
         : undefined;
-    const inputRoleId =
-      input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "roleId")
-        ? typeof input.metadata.roleId === "string" || input.metadata.roleId === null
-          ? input.metadata.roleId
-          : undefined
-        : undefined;
+    const roleCaptured = input?.metadata && Object.prototype.hasOwnProperty.call(input.metadata, "roleId");
     const nextWorkspaceId =
       typeof inputWorkspaceId === "string" || inputWorkspaceId === null
         ? inputWorkspaceId
         : createInput?.workspaceId;
-    const nextRoleId =
-      typeof inputRoleId === "string" || inputRoleId === null
-        ? inputRoleId
-        : createInput?.roleId;
+    // Capture role and revision together before attachment uploads.
+    const nextRoleId = roleCaptured ? input.metadata?.roleId : createInput?.roleId;
+    const revisionId = roleCaptured ? input.metadata?.roleRevisionId : createInput?.roleRevisionId;
     // Welcome settings are captured when the send starts; the active view may
     // have changed by the time its attachments finish uploading.
     const imageEnabled = typeof input?.metadata?.imageEnabled === "boolean" || input?.metadata?.imageEnabled === null ? input.metadata.imageEnabled : createInput?.imageEnabled;
@@ -375,6 +382,7 @@ export class DesktopChatRepository implements ChatRepository {
       ...(typeof nextRoleId === "string" || nextRoleId === null
         ? { roleId: nextRoleId }
         : {}),
+      ...(nextRoleId && typeof revisionId === "string" ? { roleRevisionId: revisionId } : {}),
       ...(typeof imageEnabled === "boolean" || imageEnabled === null
         ? { imageEnabled }
         : {}),
@@ -594,15 +602,17 @@ export class DesktopChatRunDriver implements ChatRunDriver {
 
   async reattach(context:{thread:ChatThread;assistant:ChatMessage;signal:AbortSignal},onEvent:(event:ChatRunEvent)=>void|Promise<void>){
     const session=getSession();
-    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string}|undefined;
+    const agent=context.assistant.metadata?.agent as {runtime?:string;runId?:string;persona?:unknown}|undefined;
     const user=context.thread.messages.find(m=>m.id===context.assistant.parentId&&m.role==="user");
     if(!session||agent?.runtime!=="durable"||!agent.runId||!user)throw Error("Invalid Durable reattachment");
-    return this.consumeDurableRun({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id});
+    return this.consumeDurableRun({thread:context.thread,message:user,history:[],signal:context.signal},onEvent,session,{runId:agent.runId,messageId:context.assistant.id,persona:agent.persona});
   }
-  private async consumeDurableRun(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string},initialResponse?:Response){
+  private async consumeDurableRun(context:ChatRunContext,onEvent:(event:ChatRunEvent)=>void|Promise<void>,session:NonNullable<ReturnType<typeof getSession>>,resume?:{runId:string;messageId:string;persona?:unknown},initialResponse?:Response){
     const headers={Authorization:"Bearer "+session.token,"Content-Type":"application/json"};
     const owner={userId:session.user.id,threadId:context.thread.id};
     let runId=resume?.runId,messageId=resume?.messageId;
+    let persona = readPersona(resume?.persona);
+    const binding = () => ({ runtime: "durable", runId, ...(persona && { persona }) });
     let adapter=runId?createDurablePublicAdapter({...owner,runId}):undefined;
     let lastApprovalState="";
     const base=getApiBaseUrl();
@@ -621,12 +631,18 @@ export class DesktopChatRunDriver implements ChatRunDriver {
           const b=payload.data as Record<string,unknown>|undefined;
           if(!b||b.userId!==owner.userId||b.threadId!==owner.threadId||typeof b.runId!=="string"||typeof b.messageId!=="string"||
             (runId!==undefined&&(runId!==b.runId||messageId!==b.messageId)))throw Error("Durable run binding mismatch");
+          persona ??= readPersona(b.persona);
           if(!runId){
             runId=b.runId;messageId=b.messageId;
             adapter=createDurablePublicAdapter({...owner,runId});
             await onEvent({type:"message:start",messageId});
-            await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+            await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"running"}}});
           }
+          return;
+        }
+        if (adapter && runId && payload.type === "data-local-answer") {
+          const delta = (payload.data as { delta?: unknown })?.delta;
+          if (delta === null || typeof delta === "string") updateLocalAnswer(runId, delta);
           return;
         }
         if (adapter && payload.type === "data-chat-image") {
@@ -644,17 +660,22 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         if(state===lastApprovalState)return;
         lastApprovalState=state;
         if(!waiting){
-          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"running"}}});
+          await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"running"}}});
           return;
         }
         const reply=await fetch(base+"/agent/runs/"+encodeURIComponent(runId!),{headers,signal:context.signal});
         if(!reply.ok)throw Error("Durable approval status unavailable");
-        const result=await reply.json() as {data?:{id?:string;threadId?:string;status?:string;pendingApproval?:{id?:string;toolId?:string}}};
+        const result=await reply.json() as {data?:{id?:string;threadId?:string;status?:string;pendingApproval?:{id?:string;toolId?:string;reason?:string;input?:Record<string,unknown>}}};
         const run=result.data;
         if(!run||run.id!==runId||run.threadId!==owner.threadId)throw Error("Durable approval owner mismatch");
         if(run.status==="waiting_approval"&&run.pendingApproval?.id){
-          await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:"waiting_approval",
-            pendingApproval:{id:run.pendingApproval.id,toolId:run.pendingApproval.toolId,reason:"The tool requires your approval."}}}});
+          const { id, toolId, reason, input } = run.pendingApproval;
+          const cloud = toolId?.startsWith("mcp:mira-id-");
+          const detail = cloud && reason
+            ? reason + (input && Object.keys(input).length ? "\n" + JSON.stringify(input) : "")
+            : "The tool requires your approval.";
+          await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:"waiting_approval",
+            pendingApproval:{id,toolId,reason:detail}}}});
         }else lastApprovalState="";
       };
       try{
@@ -691,13 +712,14 @@ export class DesktopChatRunDriver implements ChatRunDriver {
       }catch(error){lastError=error;}
       for(let attempt=0;!adapter?.outcome()&&runId&&!context.signal?.aborted&&attempt<3;attempt++){
         assertSession();adapter?.detach();lastApprovalState="";
+        updateLocalAnswer(runId, null);
         try{await consume(await reattach(runId));}
         catch(error){lastError=error;}
       }
       if(context.signal?.aborted)throw new DOMException("Chat cancelled","AbortError");
       const outcome=adapter?.outcome();
       if(!outcome)throw lastError??Error("Durable stream ended without a governed outcome; refresh history");
-      await onEvent({type:"message:metadata",metadata:{agent:{runtime:"durable",runId,status:outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed"}}});
+      await onEvent({type:"message:metadata",metadata:{agent:{...binding(),status:outcome.status==="answered"?"completed":outcome.status==="cancelled"?"cancelled":outcome.status==="blocked"||outcome.status==="budget_exhausted"?"blocked":"failed"}}});
       if(outcome.status==="answered"){await onEvent({type:"message:finish"});await onEvent({type:"run:finish"});}
       else if(outcome.status==="cancelled")await onEvent({type:"run:cancelled"});
       else await onEvent({type:"run:error",errorMessage:outcome.status});
@@ -709,6 +731,8 @@ export class DesktopChatRunDriver implements ChatRunDriver {
         if(!response.ok)throw Error("Native cancellation was not confirmed");
       }
       throw error;
+    } finally {
+      if (runId) updateLocalAnswer(runId, null);
     }
   }
 

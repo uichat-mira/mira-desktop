@@ -27,9 +27,9 @@ related:
 | 显式数据目录与配置 | `src/config.ts`、`src/runtime.ts` | 已实现；无隐式默认路径 |
 | 版本化事务迁移与数据库身份 | `src/db.ts` | `user_version=1`、`application_id=ATLS`、拒绝未知/更新 schema |
 | Collection / Document 管理 | `src/store.ts`、`src/manager.ts` | CRUD、状态、统计、MD/TXT、版本历史、停用/删除 |
-| FTS5 + sqlite-vec 共享索引代 | `src/store.ts`、`src/tables.ts`、`src/tokenizer.ts`、`src/chunker.ts` | 每代独立虚拟表，原子切换，旧代删除 |
+| FTS5 + sqlite-vec 共享索引代 | `src/store.ts`、`src/tables.ts`、`packages/vector/src/tokenizer.ts`、`src/chunker.ts` | 每代独立虚拟表，原子切换，旧代删除 |
 | 持久索引任务 | `src/store.ts`、`src/manager.ts` | 排队、claim/lease、失败、重试、重启恢复、过期提交拒绝 |
-| Embedding provider | `src/embeddings.ts` | Cloudflare / OpenAI-compatible、响应校验、无凭证 fail-closed、内容寻址缓存 |
+| Embedding provider | `src/embeddings.ts`、`packages/vector/src/cloud.ts` | Cloudflare / OpenAI-compatible、响应校验、无凭证 fail-closed、内容寻址缓存 |
 | 只读消费接口 | `src/reader.ts` | `listCollections/search/read/stats`，供 ATLAS-03 使用同一数据库 |
 | 真实 runtime smoke | `src/smoke.ts`、CLI `smoke` | FTS5/sqlite-vec 加载、写入、重开、integrity |
 | 自动化测试 | `test/` | 32 个测试 |

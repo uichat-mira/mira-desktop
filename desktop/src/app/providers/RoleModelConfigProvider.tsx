@@ -3,127 +3,137 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { getAgentLanguageModelBindings, listLanguageModelProviders } from "@/shared/api/languageModels";
 import type { AgentLanguageModelBinding, LanguageModelProvider } from "@ui-chat-mira/core/language-models";
 import { useAuth } from "@/app/providers/AuthProvider";
-type RoleModelConfigContextValue = {
+
+type ModelConfig = {
   loading: boolean;
   loaded: boolean;
   errorMessage: string;
-  hasDefaultLlm: boolean;
   languageProviders: LanguageModelProvider[];
-  mainModel: {binding:AgentLanguageModelBinding;name:string;key:string}|null;
+  mainModel: { binding: AgentLanguageModelBinding; name: string; key: string } | null;
+};
+
+type RoleModelConfigContextValue = ModelConfig & {
+  hasDefaultLlm: boolean;
   refresh: () => Promise<void>;
 };
 
-const RoleModelConfigContext =
-  createContext<RoleModelConfigContextValue | null>(null);
+const emptyConfig: ModelConfig = {
+  loading: false,
+  loaded: false,
+  errorMessage: "",
+  languageProviders: [],
+  mainModel: null,
+};
 
+const RoleModelConfigContext = createContext<RoleModelConfigContextValue | null>(null);
 const ROLE_MODEL_CONFIG_CHANGED_EVENT = "role-model-config-changed";
 
-export function RoleModelConfigProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const { session } = useAuth();
-  const [languageProviders, setLanguageProviders] = useState<LanguageModelProvider[]>([]);
-  const [mainModel,setMainModel]=useState<RoleModelConfigContextValue["mainModel"]>(null);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
+async function readConfig(signal: AbortSignal): Promise<ModelConfig> {
+  const [bindings, languageProviders] = await Promise.all([
+    getAgentLanguageModelBindings(signal),
+    listLanguageModelProviders(signal),
+  ]);
+  const binding = bindings.main;
+  const provider = binding && languageProviders.find(p => p.id === binding.providerId);
+  const entry = provider?.models.find(m => m.id === binding?.modelId);
+  const mainModel = binding && provider && entry ? {
+    binding,
+    name: entry.name,
+    key: JSON.stringify([binding, provider.protocol, provider.endpoint]),
+  } : null;
+  return { ...emptyConfig, loaded: true, languageProviders, mainModel };
+}
 
-  const refresh = useCallback(async () => {
-    if (!session?.token) {
-      setLanguageProviders([]);
-      setMainModel(null);
-      setLoading(false);
-      setLoaded(false);
-      setErrorMessage("");
-      return;
-    }
+type PendingRead = { controller: AbortController; promise: Promise<void> };
 
-    setLoading(true);
+export function RoleModelConfigProvider({ children }: { children: ReactNode }) {
+  const { session, isCheckingSession } = useAuth();
+  // Wait for RequireAuth's session check so the route and provider share one read.
+  const token = isCheckingSession ? undefined : session?.token;
+  // A new login gets its own identity even if a previous token is reused.
+  // Filter the snapshot during render, before children can see another user's data.
+  const owner = useMemo(() => token ? Symbol("model config") : null, [token]);
+  const [snapshot, setSnapshot] = useState<{ owner: symbol; config: ModelConfig } | null>(null);
+  const config = snapshot && snapshot.owner === owner ? snapshot.config : emptyConfig;
+  const pending = useRef<PendingRead | null>(null);
+  const activeOwner = useRef<symbol | null>(null);
 
-    try {
-      const [bindings, providers] = await Promise.all([getAgentLanguageModelBindings(),listLanguageModelProviders()]);
-      setLanguageProviders(providers);
-      const selected=bindings.main;
-      const provider=selected?providers.find(p=>p.id===selected.providerId):undefined;
-      const entry=provider?.models.find(m=>m.id===selected?.modelId);
-      setMainModel(selected&&provider&&entry?{binding:selected,name:entry.name,key:JSON.stringify([selected,provider.protocol,provider.endpoint])}:null);
-      setLoaded(true);
-      setErrorMessage("");
-    } catch (error) {
-      setLanguageProviders([]);
-      setMainModel(null);
-      setLoaded(true);
-      setErrorMessage(
-        error instanceof Error ? error.message : "加载模型配置失败",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [session?.token]);
+  const cancelPending = useCallback(() => {
+    pending.current?.controller.abort();
+    pending.current = null;
+  }, []);
+
+  useLayoutEffect(() => {
+    activeOwner.current = owner;
+    if (!owner) setSnapshot(null);
+    return () => {
+      activeOwner.current = null;
+      cancelPending();
+    };
+  }, [owner, cancelPending]);
+
+  const refresh = useCallback((): Promise<void> => {
+    if (!owner || activeOwner.current !== owner) return Promise.resolve();
+    if (pending.current) return pending.current.promise;
+
+    const controller = new AbortController();
+    setSnapshot(previous => ({
+      owner,
+      config: { ...(previous?.owner === owner ? previous.config : emptyConfig), loading: true },
+    }));
+
+    const promise = readConfig(controller.signal).then(
+      next => {
+        if (!controller.signal.aborted) setSnapshot({ owner, config: next });
+      },
+      error => {
+        if (controller.signal.aborted) return;
+        // Stop the sibling GET if only one of the two reads failed.
+        controller.abort();
+        setSnapshot({
+          owner,
+          config: {
+            ...emptyConfig,
+            loaded: true,
+            errorMessage: error instanceof Error ? error.message : "加载模型配置失败",
+          },
+        });
+      },
+    ).finally(() => {
+      if (pending.current?.controller === controller) pending.current = null;
+    });
+    pending.current = { controller, promise };
+    return promise;
+  }, [owner]);
 
   useEffect(() => {
-    if (!session?.token) {
-      setLanguageProviders([]);
-      setMainModel(null);
-      setLoading(false);
-      setLoaded(false);
-      setErrorMessage("");
-      return;
-    }
-
+    if (!owner) return;
     void refresh();
-  }, [refresh, session?.token]);
 
-  useEffect(() => {
+    // A successful settings write invalidates any read begun before the save.
+    // Normal route and session refreshes share the current request instead.
     const handleConfigChanged = () => {
-      if (!session?.token) {
-        return;
-      }
-
+      cancelPending();
       void refresh();
     };
+    window.addEventListener(ROLE_MODEL_CONFIG_CHANGED_EVENT, handleConfigChanged);
+    return () => window.removeEventListener(ROLE_MODEL_CONFIG_CHANGED_EVENT, handleConfigChanged);
+  }, [owner, refresh, cancelPending]);
 
-    window.addEventListener(
-      ROLE_MODEL_CONFIG_CHANGED_EVENT,
-      handleConfigChanged,
-    );
-
-    return () => {
-      window.removeEventListener(
-        ROLE_MODEL_CONFIG_CHANGED_EVENT,
-        handleConfigChanged,
-      );
-    };
-  }, [refresh, session?.token]);
-
-  const value = useMemo<RoleModelConfigContextValue>(
-    () => ({
-      loading,
-      loaded,
-      errorMessage,
-      hasDefaultLlm: Boolean(mainModel),
-      languageProviders,
-      mainModel,
-      refresh,
-    }),
-    [
-      loading,
-      loaded,
-      errorMessage,
-      languageProviders,
-      mainModel,
-      refresh,
-    ],
-  );
+  const value = useMemo<RoleModelConfigContextValue>(() => ({
+    ...config,
+    hasDefaultLlm: Boolean(config.mainModel),
+    refresh,
+  }), [config, refresh]);
 
   return (
     <RoleModelConfigContext.Provider value={value}>

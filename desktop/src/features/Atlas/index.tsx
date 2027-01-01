@@ -1,3 +1,4 @@
+import { useVisiblePolling } from "@/shared/lib/useVisiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, Search, Settings } from "lucide-react";
 import { useBlocker, useInRouterContext } from "react-router-dom";
@@ -83,16 +84,14 @@ export default function AtlasWorkbench() {
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState("");
   const [libraryDirty, setLibraryDirty] = useState(false);
-  const overviewSequence = useRef(0);
-  const refreshOverview = useCallback(async () => {
-    const sequence = ++overviewSequence.current;
+  const readOverview = useCallback(async (signal: AbortSignal) => {
     const [collectionResult, indexResult, modelResult, retrievalResult] = await Promise.allSettled([
-      listAtlasCollections(),
-      getAtlasIndexStatus(),
-      getAtlasModel(),
-      getAtlasRetrieval(),
+      listAtlasCollections({ signal }),
+      getAtlasIndexStatus({ signal }),
+      getAtlasModel({ signal }),
+      getAtlasRetrieval({ signal }),
     ]);
-    if (sequence !== overviewSequence.current) return;
+    if (signal.aborted) return;
     if (collectionResult.status === "fulfilled") setCollections(collectionResult.value);
     setIndexStatus(indexResult.status === "fulfilled" ? indexResult.value : null);
     setModel(modelResult.status === "fulfilled" ? modelResult.value : null);
@@ -112,21 +111,7 @@ export default function AtlasWorkbench() {
     setOverviewLoading(false);
   }, [t]);
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      if (stopped) return;
-      if (!document.hidden) await refreshOverview();
-      if (!stopped) timer = window.setTimeout(poll, 5000);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      overviewSequence.current += 1;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [refreshOverview]);
+  const refreshOverview = useVisiblePolling(readOverview, 5000);
 
   const overview = deriveOverview(indexStatus, model, overviewLoading);
   const headerDot = overviewDot[overview.headerState];
@@ -198,6 +183,7 @@ export default function AtlasWorkbench() {
             <SettingsPage
               model={model}
               indexStatus={indexStatus}
+              indexError={indexStatus ? "" : overviewError}
               onRefreshOverview={refreshOverview}
               onClose={closeOverlay}
             />

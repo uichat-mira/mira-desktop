@@ -1,3 +1,5 @@
+import { isForgeTool } from "@ui-chat-mira/core";
+import { MEMORY_TOOL, SESSION_SEARCH } from "../../tools/native/memory.tool.js";
 import { sharedOfficeTool } from "../../integrations/feishu-office/bot-identity.js";
 import type { ToolDefinition } from "../../tools/core/definitions.js";
 import type { HarnessExposurePolicyInput } from "./types.js";
@@ -11,6 +13,8 @@ export const getDefinitionBlockReason = (
   definition: ToolDefinition,
   input?: HarnessExposurePolicyInput,
 ): string | undefined => {
+  if ((definition.id === MEMORY_TOOL || definition.id === SESSION_SEARCH || isForgeTool(definition.id)) && (!input?.nativeAgent || input.sharedWorkspace || input.source !== "agent_intent"))
+    return "This capability requires the account owner's private conversation.";
   if (definition.source === "internal" && definition.domain === "pi_channel") {
     // Only Durable has an authenticated run, user and conversation. Its
     // admission projection restricts shared audiences to their own chat.

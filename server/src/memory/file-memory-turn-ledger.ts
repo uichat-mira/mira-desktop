@@ -1,9 +1,8 @@
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type {
-  ConversationMemorySource,
-  MemoryTurnLedger,
-} from "./types.js";
+import { legacyMemoryDirectory } from "./memory-layout.js";
+import type { ConversationMemorySource, MemoryTurnLedger } from "./types.js";
 
 type ProcessedTurnEntry = {
   key: string;
@@ -30,18 +29,27 @@ export class FileMemoryTurnLedger implements MemoryTurnLedger {
 
   private ledgerPath(userId: number) {
     return path.join(
-      this.rootDir,
-      "users",
-      String(userId),
+      legacyMemoryDirectory(this.rootDir, userId),
       ".meta",
       "processed-turns.jsonl",
     );
   }
 
-  async has(
-    userId: number,
-    source: ConversationMemorySource,
-  ): Promise<boolean> {
+  processedTurns(userId: number, threadId: string) {
+    const ids = new Set<string>();
+    try {
+      for (const line of readFileSync(this.ledgerPath(userId), "utf8").split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const { source } = JSON.parse(line) as ProcessedTurnEntry;
+        if (source.threadId === threadId) ids.add(source.userMessageId);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return ids;
+  }
+
+  async has(userId: number, source: ConversationMemorySource): Promise<boolean> {
     const expectedKey = sourceKey(source);
     const raw = await readTextFile(this.ledgerPath(userId));
 
@@ -59,10 +67,7 @@ export class FileMemoryTurnLedger implements MemoryTurnLedger {
       });
   }
 
-  async mark(
-    userId: number,
-    source: ConversationMemorySource,
-  ): Promise<void> {
+  async mark(userId: number, source: ConversationMemorySource): Promise<void> {
     const filePath = this.ledgerPath(userId);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const entry: ProcessedTurnEntry = {

@@ -1,5 +1,6 @@
+import type { EmbeddingSettings } from "@ui-chat-mira/core";
 import * as Tabs from "@radix-ui/react-tabs";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban,
   Database,
@@ -15,14 +16,12 @@ import { useTranslation } from "react-i18next";
 import Alert from "@/shared/ui/Alert";
 import { Button } from "@/shared/ui/Button";
 import ExpandableSection from "@/shared/ui/ExpandableSection";
-import { NumberInput, TextInput } from "@/shared/ui/Input";
-import { Select } from "@/shared/ui/Select";
+import { NumberInput } from "@/shared/ui/Input";
 import { ModalShell } from "@/shared/ui/Modal";
 import Skeleton from "@/shared/ui/Skeleton";
 import Slider from "@/shared/ui/Slider";
 import {
   cancelAtlasIndex,
-  getAtlasIndexStatus,
   getAtlasModel,
   getAtlasAgent, checkAtlasAgent, setAtlasAgent, type AtlasAgentAccess,
   getAtlasRetrieval,
@@ -36,45 +35,21 @@ import {
   testAtlasModel,
   type AtlasIndexJob,
   type AtlasIndexStatus,
-  type AtlasModelProvider,
+  type AtlasModelSaveInput,
   type AtlasModelStatus,
   type AtlasModelView,
   type AtlasRetrievalMode,
   type AtlasRetrievalPolicy,
   type AtlasRetrievalView,
 } from "@/shared/api/atlas";
+import { useVisiblePolling } from "@/shared/lib/useVisiblePolling";
 import { ApiError } from "@/shared/lib/request";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { AtlasConfirmDialog } from "../components/AtlasConfirmDialog";
+import { AtlasModelFields } from "../components/AtlasModelFields";
+import { formFromView, patchModelForm, prepareModelSave } from "../modelForm";
 import { AtlasPill, type AtlasPillTone } from "../components/AtlasPill";
 import { deriveOverview, modelIsActive } from "../status";
-
-interface ModelForm {
-  provider: AtlasModelProvider;
-  model: string;
-  dimensions: number;
-  endpoint: string;
-  allowCloudTextEgress: boolean;
-}
-
-const emptyForm: ModelForm = {
-  provider: "cloudflare",
-  model: "",
-  dimensions: 1024,
-  endpoint: "",
-  allowCloudTextEgress: false,
-};
-
-function formFromView(view: AtlasModelView | null): ModelForm {
-  if (!view?.config) return emptyForm;
-  return {
-    provider: view.config.provider,
-    model: view.config.model,
-    dimensions: view.config.dimensions,
-    endpoint: view.config.endpoint,
-    allowCloudTextEgress: view.config.allowCloudTextEgress,
-  };
-}
 
 type RetrievalForm = AtlasRetrievalPolicy;
 
@@ -115,25 +90,27 @@ function errorText(error: unknown, fallback: string) {
 
 export default function SettingsPage({
   model,
-  indexStatus,
+  indexStatus: status,
+  indexError,
   onRefreshOverview,
   onClose,
 }: {
   model: AtlasModelView | null;
   indexStatus: AtlasIndexStatus | null;
+  indexError?: string;
   onRefreshOverview: () => Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const egressId = useId();
   const [modelView, setModelView] = useState<AtlasModelView | null>(model);
   const [retrievalView, setRetrievalView] = useState<AtlasRetrievalView | null>(null);
   const [retrievalForm, setRetrievalForm] = useState<RetrievalForm | null>(null);
-  const [status, setStatus] = useState<AtlasIndexStatus | null>(indexStatus);
-  const [jobs, setJobs] = useState<AtlasIndexJob[]>([]);
+  const [tab, setTab] = useState("model");
+  const [jobs, setJobs] = useState<AtlasIndexJob[] | null>(null);
+  const [jobsError, setJobsError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [form, setForm] = useState<ModelForm>(() => formFromView(model));
+  const [form, setForm] = useState<EmbeddingSettings>(() => formFromView(model));
   const [credential, setCredential] = useState("");
   const [formError, setFormError] = useState("");
   const [retrievalError, setRetrievalError] = useState("");
@@ -172,7 +149,7 @@ export default function SettingsPage({
 
   const applyModelView = useCallback((view: AtlasModelView, initializeForm: boolean) => {
     setModelView(view);
-    if (initializeForm || !formInitialized.current) {
+    if (!formTouched.current && (initializeForm || !formInitialized.current)) {
       setForm(formFromView(view));
       formInitialized.current = true;
     }
@@ -183,15 +160,11 @@ export default function SettingsPage({
       setLoading(true);
       setLoadError("");
       try {
-        const [nextModel, nextStatus, nextJobs, nextRetrieval] = await Promise.all([
+        const [nextModel, nextRetrieval] = await Promise.all([
           getAtlasModel(),
-          getAtlasIndexStatus(),
-          listAtlasIndexJobs(),
           getAtlasRetrieval(),
         ]);
-        applyModelView(nextModel, initializeForm && !formTouched.current);
-        setStatus(nextStatus);
-        setJobs(nextJobs);
+        applyModelView(nextModel, initializeForm);
         setRetrievalView(nextRetrieval);
         if (!retrievalTouched.current) {
           setRetrievalForm(retrievalFormFromPolicy(nextRetrieval.policy));
@@ -209,30 +182,20 @@ export default function SettingsPage({
     void loadAll(true);
   }, [loadAll]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const [nextStatus, nextJobs] = await Promise.all([
-            getAtlasIndexStatus(),
-            listAtlasIndexJobs(),
-          ]);
-          setStatus(nextStatus);
-          setJobs(nextJobs);
-        } catch {
-          // Polling is supplemental; the visible load error owns messaging.
-        }
-      })();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const readJobs = useCallback(async (signal: AbortSignal) => {
+    try {
+      const next = await listAtlasIndexJobs(undefined, { signal });
+      if (signal.aborted) return;
+      setJobs(next);
+      setJobsError("");
+    } catch (error) {
+      if (!signal.aborted) setJobsError(errorText(error, t("atlas.settings.loadFailed")));
+    }
+  }, [t]);
+  const refreshJobs = useVisiblePolling(readJobs, tab === "index" ? 5000 : null);
+  const refreshIndex = () => Promise.all([onRefreshOverview(), refreshJobs()]);
 
   const config = modelView?.config ?? null;
-  const providerEndpointChanged =
-    !config ||
-    config.provider !== form.provider ||
-    config.endpoint !== form.endpoint.trim();
-  const credentialRequired = !config || providerEndpointChanged || !config.hasCredential;
   const overview = deriveOverview(status, modelView, loading);
   const retrievalMode = retrievalForm?.mode ?? "hybrid";
   const effectiveLexicalWeight =
@@ -243,102 +206,59 @@ export default function SettingsPage({
         : retrievalForm?.lexicalWeight ?? 0;
   const effectiveVectorWeight = 100 - effectiveLexicalWeight;
 
-  const updateForm = (patch: Partial<ModelForm>) => {
+  const updateForm = (patch: Partial<EmbeddingSettings>) => {
     formTouched.current = true;
-    setForm((current) => {
-      const next = { ...current, ...patch };
-      // A grant belongs to the disclosed destination and model, not the form.
-      if (next.provider !== current.provider || next.endpoint.trim() !== current.endpoint.trim()
-        || next.model.trim() !== current.model.trim() || next.dimensions !== current.dimensions) {
-        next.allowCloudTextEgress = false;
-      }
-      return next;
-    });
+    setForm((current) => patchModelForm(current, patch));
     setTestResult("");
     setTestError("");
     setFormError("");
   };
 
-  const saveModel = async () => {
-    const trimmedModel = form.model.trim();
-    const trimmedEndpoint = form.endpoint.trim();
-    if (!trimmedModel) {
-      setFormError(t("atlas.settings.model.modelRequired"));
-      return;
-    }
-    if (!trimmedEndpoint) {
-      setFormError(
-        form.provider === "cloudflare"
-          ? t("atlas.settings.model.accountRequired")
-          : t("atlas.settings.model.endpointRequired"),
-      );
-      return;
-    }
-    if (!Number.isInteger(form.dimensions) || form.dimensions < 1 || form.dimensions > 8192) {
-      setFormError(t("atlas.settings.model.dimensionsInvalid"));
-      return;
-    }
-    if (credentialRequired && !credential.trim()) {
-      setFormError(
-        providerEndpointChanged
-          ? t("atlas.settings.model.endpointCredentialRequired")
-          : t("atlas.settings.model.credentialRequired"),
-      );
-      return;
-    }
+  const persistModel = async (input: AtlasModelSaveInput, action: "save" | "revoke") => {
     setSaving(true);
     setFormError("");
     setTestResult("");
     setTestError("");
     try {
-      const next = await saveAtlasModel({
-        provider: form.provider,
-        model: trimmedModel,
-        dimensions: form.dimensions,
-        endpoint: trimmedEndpoint,
-        allowCloudTextEgress: form.allowCloudTextEgress,
-        ...(credential.trim() ? { credential: credential.trim() } : {}),
-      });
-      setCredential("");
-      formTouched.current = false;
+      const next = await saveAtlasModel(input);
+      if (action === "save") {
+        setCredential("");
+        formTouched.current = false;
+      } else {
+        // The saved service lost its grant. Keep edits local, but require
+        // fresh consent before a later save can turn cloud egress back on.
+        if (formTouched.current) {
+          setForm((draft) => ({ ...draft, allowCloudTextEgress: false }));
+        }
+        setRevokeOpen(false);
+      }
       applyModelView(next, true);
-      setActionNotice(t("atlas.settings.model.saved"));
+      setActionNotice(t(action === "save" ? "atlas.settings.model.saved" : "atlas.settings.model.revoked"));
       await loadAll(false);
       await onRefreshOverview();
     } catch (error) {
-      setFormError(errorText(error, t("atlas.settings.model.saveFailed")));
+      if (action === "revoke") setRevokeOpen(false);
+      const message = action === "save" ? "atlas.settings.model.saveFailed" : "atlas.settings.model.revokeFailed";
+      setFormError(errorText(error, t(message)));
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveModel = async () => {
+    const result = prepareModelSave(form, credential, config);
+    if ("error" in result) {
+      setFormError(t("atlas.settings.model." + result.error));
+      return;
+    }
+    await persistModel(result.input, "save");
   };
 
   const revokeEgress = async () => {
     if (!config) return;
-    setSaving(true);
-    setFormError("");
-    setTestResult("");
-    setTestError("");
-    try {
-      const next = await saveAtlasModel({
-        provider: config.provider,
-        model: config.model,
-        dimensions: config.dimensions,
-        endpoint: config.endpoint,
-        allowCloudTextEgress: false,
-      });
-      setCredential("");
-      formTouched.current = false;
-      applyModelView(next, true);
-      setRevokeOpen(false);
-      setActionNotice(t("atlas.settings.model.revoked"));
-      await loadAll(false);
-      await onRefreshOverview();
-    } catch (error) {
-      setRevokeOpen(false);
-      setFormError(errorText(error, t("atlas.settings.model.revokeFailed")));
-    } finally {
-      setSaving(false);
-    }
+    // Revocation always targets the saved service, even with unsaved form edits.
+    const { provider, model, dimensions, endpoint } = config;
+    await persistModel({ provider, model, dimensions, endpoint, allowCloudTextEgress: false }, "revoke");
   };
 
   const runConnectionTest = async () => {
@@ -451,8 +371,7 @@ export default function SettingsPage({
     try {
       const notice = await action();
       setActionNotice(notice);
-      await loadAll(false);
-      await onRefreshOverview();
+      await refreshIndex();
     } catch (error) {
       setActionError(errorText(error, t("atlas.settings.index.actionFailed")));
     } finally {
@@ -493,7 +412,7 @@ export default function SettingsPage({
     });
 
   const activeJobs = status ? status.jobs.queued + status.jobs.dispatched : 0;
-  const failedJobs = jobs.filter((job) => job.status === "failed");
+  const failedJobs = (jobs ?? []).filter((job) => job.status === "failed");
   const hasFailure = Boolean(status?.driverFailure) || failedJobs.length > 0;
 
   const jobStatusLabel = (job: AtlasIndexJob) => {
@@ -557,7 +476,7 @@ export default function SettingsPage({
         onClose={requestClose}
       >
       {loading && !modelView && !status ? <Skeleton height={360} /> : (
-      <Tabs.Root defaultValue="model" className="flex h-full min-h-0 flex-col">
+      <Tabs.Root value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-col">
         <Tabs.List aria-label={t("atlas.settings.title")}
           className="flex shrink-0 gap-5 overflow-x-auto border-b border-border sm:gap-7">
           {(["model", "index", "retrieval", "mcp", "storage"] as const).map(tab => (
@@ -581,6 +500,12 @@ export default function SettingsPage({
             {loadError}
           </Alert>
         ) : null}
+        {indexError && (
+          <Alert variant="danger" title={t("atlas.settings.loadFailed")}
+            action={<Button size="xs" variant="outline" onClick={() => void onRefreshOverview()}>{t("atlas.common.retry")}</Button>}>
+            {indexError}
+          </Alert>
+        )}
         {actionError ? (
           <Alert variant="danger" title={t("atlas.settings.index.actionFailed")} onClose={() => setActionError("")}>
             {actionError}
@@ -625,100 +550,16 @@ export default function SettingsPage({
             </Alert>
           ) : null}
 
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Select
-              label={t("atlas.settings.model.provider")}
-              value={form.provider}
-              onChange={(value) => {
-                updateForm({ provider: value as AtlasModelProvider });
-                setCredential("");
-              }}
-              options={[
-                { value: "cloudflare", label: t("atlas.settings.model.providerCloudflare") },
-                { value: "openai-compatible", label: t("atlas.settings.model.providerOpenAi") },
-              ]}
-            />
-            <TextInput
-              label={t("atlas.settings.model.model")}
-              value={form.model}
-              onChange={(value) => updateForm({ model: value })}
-              placeholder={form.provider === "cloudflare" ? "@cf/baai/bge-m3" : "embedding-model"}
-            />
-            <TextInput
-              label={
-                form.provider === "cloudflare"
-                  ? t("atlas.settings.model.accountId")
-                  : t("atlas.settings.model.endpoint")
-              }
-              value={form.endpoint}
-              onChange={(value) => updateForm({ endpoint: value })}
-              placeholder={
-                form.provider === "cloudflare"
-                  ? t("atlas.settings.model.accountPlaceholder")
-                  : "https://example.com/v1"
-              }
-            />
-            <TextInput
-              label={t("atlas.settings.model.credential")}
-              value={credential}
-              onChange={(value) => {
-                formTouched.current = true;
-                setCredential(value);
-              }}
-              type="password"
-              autoComplete="new-password"
-              placeholder={t("atlas.settings.model.credentialPlaceholder")}
-            />
-          </div>
-          <p className="mt-2 text-xs leading-5 text-text-tertiary">
-            {t("atlas.settings.model.credentialHint")}
-          </p>
-          <ExpandableSection
-            className="mt-2"
-            collapsedLabel={t("atlas.settings.model.advanced")}
-            expandedLabel={t("atlas.common.collapse")}
-            contentClassName="pt-2"
-          >
-            <NumberInput
-              label={t("atlas.settings.model.dimensions")}
-              value={form.dimensions}
-              onChange={(value) => updateForm({ dimensions: value })}
-            />
-            <p className="mt-2 text-xs leading-5 text-text-tertiary">
-              {t("atlas.settings.model.dimensionsHint", {
-                provider:
-                  form.provider === "cloudflare"
-                    ? "Cloudflare Workers AI"
-                    : "OpenAI-compatible",
-              })}
-            </p>
-            {modelView?.providerFingerprint && (
-              <p className="mt-2 break-all font-mono text-xs text-text-tertiary">
-                {t("atlas.settings.model.providerFingerprint")}: {modelView.providerFingerprint}
-              </p>
-            )}
-          </ExpandableSection>
-
-          <label htmlFor={egressId} className="mt-4 flex items-start gap-2 border-t border-border pt-4 text-sm text-text-secondary">
-            <input
-              type="checkbox"
-              className="mt-1"
-              id={egressId}
-              checked={form.allowCloudTextEgress}
-              onChange={(event) => updateForm({ allowCloudTextEgress: event.target.checked })}
-            />
-            <span className="min-w-0">
-              <span className="font-medium text-text-primary">
-                {t("atlas.settings.model.egress")}
-              </span>
-              <span className="mt-0.5 block break-words text-xs leading-5 text-text-tertiary">
-                {t("atlas.settings.model.egressDescription", {
-                  endpoint: form.endpoint.trim() || t("atlas.settings.model.endpointUnset"),
-                  model: form.model.trim() || t("atlas.settings.model.modelUnset"),
-                })}
-              </span>
-            </span>
-          </label>
+          <AtlasModelFields
+            form={form}
+            credential={credential}
+            providerFingerprint={modelView?.providerFingerprint}
+            updateForm={updateForm}
+            onCredential={(value) => {
+              formTouched.current = true;
+              setCredential(value);
+            }}
+          />
 
           {formError ? (
             <p className="mt-2 text-sm text-danger-text" role="alert">
@@ -808,6 +649,11 @@ export default function SettingsPage({
             </span>
           </div>
 
+          {jobsError && (
+            <Alert variant="danger" className="mt-3" title={t("atlas.settings.loadFailed")}>
+              {jobsError}
+            </Alert>
+          )}
           {generation?.stale ? (
             <Alert variant="warning" className="mt-3" title={t("atlas.settings.index.staleTitle")}>
               {t("atlas.settings.index.staleDescription")}
@@ -855,7 +701,7 @@ export default function SettingsPage({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void loadAll(false)}
+              onClick={() => void refreshIndex()}
               disabled={loading}
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -921,7 +767,7 @@ export default function SettingsPage({
                   <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
                   {t("atlas.settings.index.jobsTitle")}
                 </div>
-                {jobs.length === 0 ? (
+                {jobs === null ? (jobsError ? null : <Skeleton height={32} />) : jobs.length === 0 ? (
                   <p className="text-xs text-text-tertiary">{t("atlas.settings.index.noJobs")}</p>
                 ) : (
                   <ul className="divide-y divide-border rounded-ui-panel border border-border">
@@ -1200,7 +1046,7 @@ export default function SettingsPage({
             <div className="flex justify-between gap-3">
               <dt>{t("atlas.settings.storage.egress")}</dt>
               <dd className="text-right">
-                {config?.allowCloudTextEgress
+                {config?.provider === "builtin" ? t("atlas.settings.model.providerBuiltin") : config?.allowCloudTextEgress
                   ? t("atlas.settings.storage.egressGranted")
                   : t("atlas.settings.storage.egressNotGranted")}
               </dd>

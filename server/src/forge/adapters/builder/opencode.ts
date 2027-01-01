@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import type { BuilderRunner, BuilderProviderEvent } from "./types.js";
 import {
-  appendBounded,
   asRecord,
   optionalString,
   parsePrefixArgs,

@@ -1,3 +1,7 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import type { TeamMode } from "@ui-chat-mira/core";
 import type { ForgeProject } from "../types.js";
 import type { ForgeRuntimeStore } from "../runtime/store.js";
 import {
@@ -248,10 +252,11 @@ export interface MainThreadManager {
     adapter?: unknown;
     title?: unknown;
     model?: unknown;
-  }): Promise<MainThreadRecord>;
+  }, chatMode?: TeamMode): Promise<MainThreadRecord>;
   sendMessage(
     threadId: unknown,
     input: { message?: unknown; model?: unknown },
+    chat?: { workspace: string | null },
   ): Promise<MainThreadSnapshot>;
   inspectTasks(threadId: unknown): ReturnType<typeof inspectProjectTaskSource>;
   resolveTask(
@@ -307,6 +312,7 @@ export function createMainThreadManager(input: {
 
   async function openThread(
     threadInput: Parameters<MainThreadManager["openThread"]>[0],
+    chatMode?: TeamMode,
   ) {
     const adapterId = requiredString(threadInput?.adapter, "adapter");
     if (!adapters.has(adapterId)) {
@@ -315,17 +321,56 @@ export function createMainThreadManager(input: {
       );
     }
     return store.mutate((state) => {
-      const thread = createMainThread(state, threadInput);
+      const thread = createMainThread(state, threadInput, chatMode);
       return { ...thread };
     });
+  }
+
+  async function chatPrompt(thread: MainThreadRecord, message: string, workspace: string | null) {
+    if (workspace && thread.chatMode === "conversation") {
+      return { projectRoot: workspace, prompt: message };
+    }
+    const key = createHash("sha256").update(thread.id).digest("hex");
+    const projectRoot = join(dirname(store.filePath), "chat", key);
+    await mkdir(projectRoot, { recursive: true, mode: 0o700 });
+    return { projectRoot, prompt: message };
+  }
+
+  async function projectPrompt(state: Awaited<ReturnType<typeof store.read>>, thread: MainThreadRecord, message: string) {
+    const project = projectForThread(state.projects, thread);
+    let taskSource:
+      | Awaited<ReturnType<typeof inspectProjectTaskSource>>
+      | null = null;
+    let taskSourceError: string | null = null;
+    try {
+      taskSource = await inspectProjectTaskSource(store, project.id);
+    } catch (error) {
+      taskSourceError =
+        error instanceof Error ? error.message : String(error);
+    }
+    const builderResults = getPendingBuilderResults(
+      getMainThreadEvents(state, thread.id),
+    );
+    const prompt = buildMainThreadPrompt({
+      project,
+      taskSource,
+      taskSourceError,
+      builderResults,
+      message,
+    });
+    return { projectRoot: project.rootPath, prompt };
   }
 
   async function sendMessage(
     threadId: unknown,
     turnInput: { message?: unknown; model?: unknown },
+    chat?: { workspace: string | null },
   ): Promise<MainThreadSnapshot> {
     const message = requiredString(turnInput?.message, "message");
     const started = await store.mutate((state) => {
+      if (Boolean(findMainThread(state, threadId).chatMode) !== Boolean(chat)) {
+        throw Error("Wrong session type for this turn.");
+      }
       const thread = beginMainThreadTurn(state, threadId, message);
       return { ...thread };
     });
@@ -333,7 +378,6 @@ export function createMainThreadManager(input: {
     try {
       const state = await store.read();
       const thread = findMainThread(state, started.id);
-      const project = projectForThread(state.projects, thread);
       const adapter = adapters.get(thread.adapter);
       if (!adapter) {
         throw new Error(
@@ -341,29 +385,11 @@ export function createMainThreadManager(input: {
         );
       }
 
-      let taskSource:
-        | Awaited<ReturnType<typeof inspectProjectTaskSource>>
-        | null = null;
-      let taskSourceError: string | null = null;
-      try {
-        taskSource = await inspectProjectTaskSource(store, project.id);
-      } catch (error) {
-        taskSourceError =
-          error instanceof Error ? error.message : String(error);
-      }
-
-      const builderResults = getPendingBuilderResults(
-        getMainThreadEvents(state, thread.id),
-      );
-      const prompt = buildMainThreadPrompt({
-        project,
-        taskSource,
-        taskSourceError,
-        builderResults,
-        message,
-      });
+      const { projectRoot, prompt } = chat
+        ? await chatPrompt(thread, message, chat.workspace)
+        : await projectPrompt(state, thread, message);
       const adapterInput: MainThreadAdapterTurnInput = {
-        projectRoot: project.rootPath,
+        projectRoot,
         message: prompt,
         externalThreadId: thread.externalThreadId,
         model: optionalString(turnInput?.model) ?? thread.model,
@@ -516,6 +542,8 @@ export function createMainThreadManager(input: {
   ) {
     const state = await store.read();
     const thread = findMainThread(state, threadId);
+    if (!thread.projectId) throw Error("A project is required for Builder handoff.");
+    const projectId = thread.projectId;
     const taskId = requiredString(handoffInput?.taskId, "taskId");
     const preferredBuilder = requiredString(
       handoffInput?.preferredBuilder,
@@ -536,7 +564,7 @@ export function createMainThreadManager(input: {
 
     return store.mutate((nextState) =>
       createMainThreadHandoff(nextState, thread.id, {
-        projectId: thread.projectId,
+        projectId,
         taskId: task.id,
         taskRef: task.taskRef,
         preferredBuilder,

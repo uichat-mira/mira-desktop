@@ -86,6 +86,9 @@ function projectTurnProcess(segments: ActivitySegment[], outcomes: RunOutcome[],
   if (!answer.some(segment => segment.kind === "content" && segment.part.type === "text" && segment.part.text.trim())) return undefined;
   return {
     key: `${outcome.id}:${outcome.answerEntryId}`,
+    hasChildQuestion: anchors.some(item => item.kind === "tool" && item.toolId === "ask_parent" &&
+      item.status === "completed" && item.entryId !== undefined &&
+      anchors.some(owner => owner.kind === "child" && belongsTo(item, owner))),
     outcome,
     processKeys: new Set(process.map(segment => segment.key)),
     answerKeys: new Set(answer.map(segment => segment.key)),

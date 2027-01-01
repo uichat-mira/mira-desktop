@@ -31,9 +31,11 @@ export function connectFeishuHistory(userId: number, instanceId: string, port: H
   const key = portKey(userId, instanceId);
   ports.set(key, port);
   const remove = () => {
+    port.signal.removeEventListener("abort", remove);
     if (ports.get(key) === port) ports.delete(key);
   };
-  port.signal.addEventListener("abort", remove, { once: true });
+  if (port.signal.aborted) remove();
+  else port.signal.addEventListener("abort", remove, { once: true });
   return remove;
 }
 

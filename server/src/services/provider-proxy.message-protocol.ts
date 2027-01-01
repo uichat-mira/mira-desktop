@@ -64,6 +64,7 @@ export type NormalizedChatMessage = {
    * project only role/content/parts, so this field never enters provider payloads.
    */
   requestContextScope?: "agent-execution";
+  memoryProjection?: "memory" | "summary";
 };
 
 export const getNormalizedMessageText = (
@@ -154,30 +155,6 @@ const normalizePart = (
     normalizeImagePart(part) ??
     normalizeFilePart(part)
   );
-};
-
-const getPartSummary = (part: NormalizedChatMessagePart) => {
-  if (part.type === "text") {
-    return part.text;
-  }
-
-  if (part.type === "image") {
-    if (part.fileId) {
-      return part.filename
-        ? `[Image attachment: ${part.filename} (${part.fileId})]`
-        : `[Image attachment: ${part.fileId}]`;
-    }
-
-    return part.filename
-      ? `[Image attachment: ${part.filename}]`
-      : "[Image attachment]";
-  }
-
-  if (part.type === "file" && part.fileId) {
-    return `[File attachment: ${part.filename} (${part.fileId})]`;
-  }
-
-  return `[File attachment: ${part.filename}]`;
 };
 
 /**

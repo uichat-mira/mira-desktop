@@ -44,7 +44,7 @@ export const buildThreadContextTags = ({
   role,
   roleAvatarSrc,
 }: {
-  role: RoleSummary | null;
+  role: Pick<RoleSummary, "id" | "name" | "summary"> | null;
   roleAvatarSrc: string | null;
 }): ChatThreadContextTag[] => {
   const tags: ChatThreadContextTag[] = [];

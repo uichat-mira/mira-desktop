@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-channels.cjs");
 
 function loadPreload() {
   const source = fs.readFileSync(path.join(__dirname, "preload.cjs"), "utf8");
@@ -34,7 +34,7 @@ function loadPreload() {
 
   const mockedRequire = (name) => {
     if (name === "electron") return { contextBridge, ipcRenderer };
-    if (name === "./browser-host.cjs") return { DESKTOP_BROWSER_CHANNELS };
+    if (name === "./browser-channels.cjs") return require(name);
     if (name === "path") return path;
     if (name === "fs") {
       return {
@@ -61,13 +61,28 @@ function loadPreload() {
   return { exposed, invocations, listeners };
 }
 
+test("Mira ID passes mobile scopes at login and only exposes retry for incomplete Relay setup", async () => {
+  const { exposed, invocations } = loadPreload();
+  const api = exposed.get("cloudAccount");
+  await api.signIn(["threads:read"], "local", false);
+  await api.retryRelay([], "local");
+  assert.deepEqual(invocations, [
+    ["cloud-account:login", "local", ["threads:read"], false],
+    ["cloud-account:retry-relay", "local", []],
+  ]);
+  assert.equal(api.enableRelay, undefined);
+  assert.equal(api.disableRelay, undefined);
+});
+
 test("preload exposes capability-specific native bridges and no generic IPC passthrough", () => {
   const { exposed } = loadPreload();
 
   assert.deepEqual([...exposed.keys()].sort(), [
     "cloudAccount",
+    "cloudServices",
     "desktopBrowser",
     "desktopRuntime",
+    "desktopSchedule",
     "desktopShell",
     "desktopUserTerminal",
     "desktopWorkspaceFiles",
@@ -77,8 +92,9 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
 
   assert.deepEqual(Object.keys(exposed.get("desktopWorkspaceFiles")), ["perform"]);
   assert.deepEqual(Object.keys(exposed.get("desktopUserTerminal")), ["mount","close"]);
+  assert.deepEqual(Object.keys(exposed.get("cloudServices")).sort(), ["brand", "change", "refresh", "status", "subscribe"]);
   const desktopShell = exposed.get("desktopShell");
-  assert.deepEqual(Object.keys(desktopShell), ["openExternal"]);
+  assert.deepEqual(Object.keys(desktopShell), ["openExternal", "syncScheduleSession"]);
 
   const desktopBrowser = exposed.get("desktopBrowser");
   assert.deepEqual(Object.keys(desktopBrowser).sort(), [
@@ -106,10 +122,35 @@ test("preload exposes capability-specific native bridges and no generic IPC pass
   ]);
 });
 
+test("schedule clicks survive cold login once, with no content or IPC access", () => {
+  const { exposed, listeners } = loadPreload();
+  const schedule = exposed.get("desktopSchedule");
+  assert.deepEqual(Object.keys(schedule), ["onOpen"]);
+  const send = listeners.get("mira:schedule:open");
+  const planId = "84c6bfb8-bcc9-4275-9919-45e6cf0874db";
+  const occurrenceId = "10a88069-8445-4689-818a-592d0fb55f4d";
+  const calls = [];
+  send({}, { planId, occurrenceId: planId });
+  send({ sender: "main" }, { planId, occurrenceId, reminder: "private" });
+  send({}, { planId, occurrenceId: "../escape" });
+  const stop = schedule.onOpen(target => calls.push({ ...target }));
+  assert.deepEqual(calls, [{ planId, occurrenceId }]);
+  stop();
+  const stopNext = schedule.onOpen(target => calls.push({ ...target }));
+  assert.equal(calls.length, 1);
+  send({}, { planId, occurrenceId });
+  assert.equal(calls.length, 2);
+  send({}, { view: "recent", title: "private", occurrenceId });
+  assert.deepEqual(calls[2], { view: "recent" });
+  stopNext();
+});
+
 test("preload maps named bridges to internal desktop IPC channels", async () => {
   const { exposed, invocations } = loadPreload();
 
   await exposed.get("desktopShell").openExternal("https://example.com");
+  await exposed.get("desktopShell").syncScheduleSession("local-token");
+  await exposed.get("desktopShell").syncScheduleSession(null);
   const desktopBrowser = exposed.get("desktopBrowser");
   await desktopBrowser.acquire("local-token");
   await desktopBrowser.clearProfile("lease-a");
@@ -137,6 +178,8 @@ test("preload maps named bridges to internal desktop IPC channels", async () => 
 
   assert.deepEqual(invocations, [
     ["desktop:open-external", "https://example.com"],
+    ["schedule:session", "local-token"],
+    ["schedule:session", null],
     [DESKTOP_BROWSER_CHANNELS.acquire, "local-token"],
     [DESKTOP_BROWSER_CHANNELS.clearProfile, "lease-a"],
     [DESKTOP_BROWSER_CHANNELS.readSettings,"local-token"],

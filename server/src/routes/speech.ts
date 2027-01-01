@@ -1,3 +1,5 @@
+import path from "node:path";
+import { registerStorageOwner } from "@/services/storage-expiry.js";
 import type { FastifyPluginAsync } from "fastify";
 import { success } from "@/utils/index.js";
 import { badRequest, routeHandler } from "@/utils/route-errors.js";
@@ -153,7 +155,17 @@ const speechRoutes: FastifyPluginAsync<{ ttsService: TtsService }> = async (app,
     } catch (error) {
       throw badRequest(error instanceof Error ? error.message : "语音合成失败");
     }
-    if (job.status === "failed") throw badRequest(job.errorMessage || "语音合成失败");
+    if (job.status === "failed") {
+      if (job.outputPath && request.authUser) {
+        try {
+          await registerStorageOwner(request.authUser.id, "tts", path.basename(job.outputPath));
+        } catch {
+          // Leave unclaimed files alone and preserve the original synthesis error.
+          request.log.warn({ jobId: job.id }, "Failed to record partial voice output");
+        }
+      }
+      throw badRequest(job.errorMessage || "语音合成失败");
+    }
     return success({ job });
   }));
 };

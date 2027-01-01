@@ -21,7 +21,8 @@ export interface AppPageLayoutProps {
   contentClassName?: string;
   containerClassName?: string;
   scrollBody?: boolean;
-  contentMode?: "fill" | "flow";
+  /** Workspace panels own their scrolling and padding. The header keeps the page gutter. */
+  contentMode?: "fill" | "flow" | "workspace";
   contentWidth?: "standard" | "full";
   headerVariant?: "standard" | "workbench";
   windowChrome?: boolean;
@@ -46,6 +47,10 @@ export default function AppPageLayout({
   headerVariant = "standard",
   windowChrome = false,
 }: AppPageLayoutProps) {
+  const workspace = contentMode === "workspace";
+  const contentLayout = workspace
+    ? "h-full min-h-0 min-w-0 overflow-hidden"
+    : `${PAGE_GUTTER_CLASS} pb-6 ${contentMode === "flow" ? "min-h-full" : "h-full min-h-0"}`;
   const containerClasses = ["mx-auto w-full", contentWidth === "standard" ? "max-w-[1180px]" : "max-w-none", containerClassName]
     .filter(Boolean)
     .join(" ");
@@ -66,10 +71,10 @@ export default function AppPageLayout({
         />
       </div>
       <div
-        className={["min-h-0 flex-1", scrollBody ? "stable-scrollbar overflow-y-auto" : "", bodyClassName].join(" ")}
+        className={["min-h-0 flex-1", workspace ? "min-w-0 overflow-hidden" : scrollBody ? "stable-scrollbar overflow-y-auto" : "", bodyClassName].join(" ")}
       >
         <div
-          className={`flex flex-col ${PAGE_GUTTER_CLASS} pb-6 ${contentMode === "flow" ? "min-h-full" : "h-full min-h-0"} ${containerClasses} ${contentClassName}`}
+          className={`flex flex-col ${contentLayout} ${containerClasses} ${contentClassName}`}
         >
           {children}
         </div>

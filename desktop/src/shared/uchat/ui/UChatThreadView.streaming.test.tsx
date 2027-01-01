@@ -136,3 +136,12 @@ test("the first chunk and canonical finish remain visible without a playback que
   }, {type:"idle"}));
   expect(screen.getByText("完整答案与结束事件同批到达")).toBeInTheDocument();
 });
+
+test("a stream can revise the previous paragraph while adding another block", () => {
+  const update = (text: string) => threadView(assistantMessage(text, "streaming"), { type: "running" });
+  const { rerender } = render(update("正在更新 tail-10"));
+  rerender(update("正在更新 tail-11\n\n继续输出"));
+  expect(screen.getByText("正在更新 tail-11")).toBeInTheDocument();
+  expect(screen.queryByText("正在更新 tail-10")).toBeNull();
+  expect(screen.getByText("继续输出")).toBeInTheDocument();
+});

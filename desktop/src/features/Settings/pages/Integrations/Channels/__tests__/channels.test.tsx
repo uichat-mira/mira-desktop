@@ -32,6 +32,16 @@ const bot = { id: "cap", type: "wecom.smart_robot", instanceId: "org", enabled: 
   config: { botId: "wc-a", mentionName: "米拉" } };
 const button = (name: string) => screen.getByRole("button", { name });
 const drawer = () => within(document.querySelector("aside")!);
+// Drawer and Modal are both dialogs now; modal assertions must skip the aside
+// surface instead of taking whichever dialog happens to be first in the document.
+const queryModalDialog = () =>
+  screen.queryAllByRole("dialog").find((node) => !node.closest("aside")) ?? null;
+const modalDialog = () => {
+  const dialog = queryModalDialog();
+  if (!dialog) throw new Error("modal dialog not found");
+  return dialog;
+};
+const dlg = () => within(modalDialog());
 function openDetail(name: string) {
   fireEvent.click(button(name));
   expect(document.querySelector("aside")).not.toBeNull();
@@ -74,7 +84,7 @@ it("waits for scan and PIN, then binds only the selected conversation without st
   fireEvent.click(await screen.findByText("方案讨论 · 编辑部"));
   expect(screen.queryByText(/旧知识库/)).toBeNull();
   fireEvent.click(button("绑定对话"));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(queryModalDialog()).toBeNull());
   expect(api.requestWeixinQr).toHaveBeenCalledTimes(1);
   expect(api.pollWeixinQr).toHaveBeenLastCalledWith("qr", "1234", expect.anything());
   expect(api.bindWeixinThread).toHaveBeenCalledWith(expect.objectContaining(peer), "active");
@@ -109,7 +119,7 @@ it("keeps two WeChat accounts independent and requires confirmation to unlink", 
   fireEvent.click(drawer().getByRole("button", { name: "解绑" }));
   expect(api.unlinkWeixin).not.toHaveBeenCalled();
   expect(await screen.findByText(/停止 wx-b/)).toBeInTheDocument();
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "解绑" }));
+  fireEvent.click(within(modalDialog()).getByRole("button", { name: "解绑" }));
   await waitFor(() => expect(api.unlinkWeixin).toHaveBeenCalledWith("wx-b"));
 });
 
@@ -385,9 +395,9 @@ it("keeps bot index rows compact and layers modals over the detail drawer", asyn
   expect(drawer().getByRole("button", { name: "企微办公" })).toBeInTheDocument();
 
   fireEvent.click(drawer().getByRole("button", { name: "核对并绑定" }));
-  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(modalDialog()).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(queryModalDialog()).toBeNull());
   expect(document.querySelector("aside")).not.toBeNull();
 });
 
@@ -410,7 +420,6 @@ const flowId1 = "11111111-2222-4333-8444-555555555555";
 const flowId2 = "66666666-7777-4888-8999-000000000000";
 const verificationUrl = "https://open.feishu.cn/open-apis/authen/v1/authorize?client_id=cli_0123456789abcdef";
 const loginStart = (flowId = flowId1) => ({ flowId, verificationUrl, expiresAt: Date.now() + 300000 });
-const dlg = () => within(screen.getByRole("dialog"));
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
 afterEach(() => { vi.useRealTimers(); });
@@ -535,7 +544,7 @@ it("MPC-15 expires login links, cancels pending login on close, and shows CLI in
   expect(screen.getByText(verificationUrl)).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "Escape" });
   await flush();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(queryModalDialog()).toBeNull();
   expect(api.cancelFeishuOfficeLogin).toHaveBeenLastCalledWith(feishuBot.id, flowId2);
 
   api.getFeishuOffice.mockResolvedValue({ enabled: false, state: "version", tools: [] });
@@ -699,7 +708,7 @@ it("MPC-20 gives credential errors a config repair path without clearing saved f
   const alert = drawer().getByRole("alert");
   expect(alert).toHaveTextContent("请核对机器人凭据");
   fireEvent.click(within(alert).getByRole("button", { name: "检查配置" }));
-  const dialog = screen.getByRole("dialog");
+  const dialog = modalDialog();
   expect(within(dialog).getByLabelText("App ID")).toHaveValue(appId);
   const secret = within(dialog).getByLabelText("App Secret");
   expect(secret).toHaveValue("");
@@ -777,7 +786,7 @@ it("MPC-20 removes one bot while another instance stays usable", async () => {
   await mount("飞书");
   fireEvent.click(button("Mira Lab"));
   fireEvent.click(drawer().getByRole("button", { name: "移除机器人" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "移除机器人" }));
+  fireEvent.click(within(modalDialog()).getByRole("button", { name: "移除机器人" }));
   await waitFor(() => expect(api.deleteIntegrationCapability).toHaveBeenCalledWith(feishuBot.id));
   await waitFor(() => expect(screen.queryByText("Mira Lab")).toBeNull());
   expect(button("Mira Two")).toBeInTheDocument();
@@ -854,5 +863,5 @@ it("groups drawer sections by user mental model and separates conversation actio
   expect(configBtn).toHaveTextContent("Bot ID · Secret");
   expect(drawer().getByRole("button", { name: "新对话默认值" })).toHaveTextContent("模型 · 工作区");
   fireEvent.click(drawer().getByRole("button", { name: "换绑" }));
-  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(modalDialog()).toBeInTheDocument();
 });

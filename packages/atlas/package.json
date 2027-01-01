@@ -23,11 +23,10 @@
     "check": "pnpm typecheck && pnpm test && pnpm smoke"
   },
   "dependencies": {
+    "@ui-chat-mira/vector": "workspace:^",
     "sqlite-vec": "^0.1.9",
     "@modelcontextprotocol/sdk": "1.29.0",
     "@earendil-works/pi-schema": "1.8.0",
-    "@ai-sdk/openai-compatible": "^3.0.5",
-    "ai": "^7.0.16",
     "@earendil-works/pi-durable": "1.8.0",
     "@earendil-works/chord": "1.8.0",
     "pi-ai-durable": "npm:@earendil-works/pi-ai@1.8.0"

@@ -193,7 +193,7 @@ activeThreadId = null
 
 `POST /proxy/chat/default` 只接受有归属的 Thread。桌面提交携带稳定的 `clientRequestId`，远端通过 `appendAtTail` 追加。纯 Chat、无 Thread 直连和模式切换已退役。辅助任务使用独立的 `/proxy/task/default`。
 
-未命名线程首轮绑定事务提交后，`server/src/services/thread-title.service.ts` 独立请求辅助模型生成标题。写回前复核线程归属、未命名状态和首条消息 ID。标题不阻塞主回答。
+未命名线程首轮绑定事务提交后，`server/src/services/thread-title.service.ts` 独立请求辅助模型生成标题。种子始终取自已持久化的首条用户消息，按 `userMessageId` 回读并校验线程归属与 `user` 角色，不取准入请求的最后一条消息，因此审批占位、恢复轮或其它合成消息都不能成为标题；非 `user` 消息或已被替换的首轮不发起请求。写回前复核线程归属、未命名状态和首条消息 ID。标题不阻塞主回答。
 
 ### 4.2 旧 RAG（已退役）
 
@@ -244,7 +244,7 @@ Summary：
 
 ### Memory Slot
 
-已启用的长期记忆按账号读取，作为请求上下文注入。Durable 完成时尚未接入自动记忆提炼。
+宿主在本人会话按账号与当前授权选取有效记忆，每次发送前复核。V2 支持显式记住、更正和忘记。用户另行开启后，Pi 可在回复完成后异步判断本人表达的偏好。详见[版本化私人记忆](architecture/versioned-memory.md)。
 
 ### Agent Execution Context
 
@@ -404,9 +404,9 @@ Desktop abort 只停止当前 HTTP stream consumption；没有统一 backend can
 
 Uploaded-but-unsent 和普通 Image attachment 可能成为孤儿文件。
 
-### 11.8 自动记忆提炼
+### 11.8 自动记住偏好的范围
 
-Durable 当前只读取账号长期记忆。纯 Chat 的回答保存回调已删除。
+此选项默认关闭。只处理获准且已完成的本人回合。辅助模型只判断能否保存本人原句。临时对话、访客、群聊、知识库、子运行、定时任务和未完成的回合均排除。旧档升级前不学习，不补扫过去的聊天。
 
 ## 12. 当前非目标
 
@@ -419,7 +419,7 @@ Mira 当前没有承诺：
 - 所有失败永久显示在时间线；
 - 所有附件有引用计数和自动 GC；
 - Summary 自动持续更新；
-- Chat 已接入通用长期记忆；
+- 自动从任意历史对话归纳事实与经验。
 - 任意模型都理解图片或文件；
 - 删除 Knowledge Base 会保留对话——当前实现存在相反缺陷；
 - Chat Workspace 是强隔离 Sandbox；

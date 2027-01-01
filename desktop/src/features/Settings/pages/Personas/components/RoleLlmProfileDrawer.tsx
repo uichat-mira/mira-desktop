@@ -23,6 +23,7 @@ const PROFILE_FIELDS: Array<{
 interface RoleLlmProfileDrawerProps {
   open: boolean;
   profile: RoleLlmProfile;
+  outputField: { value: string; invalid: boolean };
   saving?: boolean;
   onClose: () => void;
   onChange: (key: RoleLlmProfileFieldKey, rawValue: string) => void;
@@ -37,6 +38,7 @@ function getDisplayValue(value: number | undefined) {
 export default function RoleLlmProfileDrawer({
   open,
   profile,
+  outputField,
   saving = false,
   onClose,
   onChange,
@@ -69,7 +71,7 @@ export default function RoleLlmProfileDrawer({
           <Button variant="secondary" size="sm" onClick={onReset} disabled={saving}>
             {globalT("common.actions.reset")}
           </Button>
-          <Button size="sm" onClick={onSave} disabled={saving}>
+          <Button size="sm" onClick={onSave} disabled={saving || outputField.invalid}>
             {globalT("common.actions.save")}
           </Button>
         </div>
@@ -81,11 +83,12 @@ export default function RoleLlmProfileDrawer({
             key={key}
             label={t(`llmProfile.fields.${key}.label`)}
             labelHelp={t(`llmProfile.fields.${key}.tooltip`)}
-            value={getDisplayValue(profile[key])}
+            value={key === "maxTokens" ? outputField.value : getDisplayValue(profile[key])}
+            error={key === "maxTokens" && outputField.invalid ? t("llmProfile.fields.maxTokens.invalid") : undefined}
             onChange={(value) => onChange(key, value)}
             placeholder={t(`llmProfile.fields.${key}.placeholder`)}
-            type="number"
-            step={step}
+            type={key === "maxTokens" ? "text" : "number"}
+            step={key === "maxTokens" ? undefined : step}
             disabled={saving}
           />
         ))}

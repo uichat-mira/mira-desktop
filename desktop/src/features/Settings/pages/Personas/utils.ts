@@ -1,5 +1,8 @@
+import type { RoleHistory } from "@/shared/api/roles";
 import type { TFunction } from "i18next";
 import type { RoleDraft, RoleLlmProfile, RoleStatus } from "./types";
+
+export const ROLE_NAME_LIMIT = 50;
 
 export interface RoleFormErrors {
   name?: string;
@@ -10,15 +13,6 @@ export interface RoleFormDraft {
   name: string;
   summary: string;
   prompt: RoleDraft;
-}
-
-export interface RolePreviewChatReplyInput {
-  roleSummary: string;
-  persona: string;
-  scenario: string;
-  style: string;
-  constraints: string;
-  testInput: string;
 }
 
 const LLM_PROFILE_KEYS = [
@@ -101,52 +95,22 @@ export function summarizeLlmProfile(
   return summaryParts.slice(0, 3).join(" · ");
 }
 
-export function buildRolePreviewChatReply(
-  t: TFunction,
-  input: RolePreviewChatReplyInput,
-) {
-  const trimmedSummary = summarizeField(input.roleSummary, "");
-  const trimmedPersona = summarizeField(input.persona, "");
-  const trimmedScenario = summarizeField(input.scenario, "");
-  const trimmedStyle = summarizeField(input.style, "");
-  const trimmedConstraints = summarizeField(input.constraints, "");
-  const trimmedInput = input.testInput.trim();
-
-  const lines = [t("preview.chatView.replyIntro")];
-
-  if (trimmedSummary) {
-    lines.push(t("preview.chatView.replySummary", { summary: trimmedSummary }));
+// Presentation only: never persist this label or use it for model input.
+export function localRoleLabels<T extends { id: string; name: string }>(roles: T[]) {
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of roles) {
+    if (names.has(name)) repeated.add(name);
+    names.add(name);
   }
+  if (!repeated.size) return roles;
 
-  if (trimmedScenario) {
-    lines.push(
-      t("preview.chatView.replyScenario", { scenario: trimmedScenario }),
-    );
-  }
-
-  if (trimmedInput) {
-    lines.push(t("preview.chatView.replyTask", { input: trimmedInput }));
-  }
-
-  if (trimmedPersona) {
-    lines.push(t("preview.chatView.replyPersona", { persona: trimmedPersona }));
-  }
-
-  if (trimmedStyle) {
-    lines.push(t("preview.chatView.replyStyle", { style: trimmedStyle }));
-  }
-
-  if (trimmedConstraints) {
-    lines.push(
-      t("preview.chatView.replyConstraint", {
-        constraints: trimmedConstraints,
-      }),
-    );
-  }
-
-  lines.push(t("preview.chatView.replyClosing"));
-
-  return lines.join("\n\n");
+  // Keep identifiers stable across sorting. Show the full ID on prefix collisions.
+  const keys = roles.map(role => role.id.slice(0, 6));
+  const short = new Set(keys).size === roles.length;
+  return roles.map((role, index) => repeated.has(role.name)
+    ? { ...role, name: role.name + " · #" + (short ? keys[index] : role.id) }
+    : role);
 }
 
 export function statusTone(status: RoleStatus) {
@@ -165,14 +129,6 @@ export function getStatusLabel(t: TFunction, status: RoleStatus) {
   return t("status.draft");
 }
 
-export function summarizeField(value: string, emptyText: string) {
-  const compact = value.replace(/\s+/g, " ").trim();
-  if (!compact) {
-    return emptyText;
-  }
-
-  return compact.length > 96 ? `${compact.slice(0, 96).trim()}...` : compact;
-}
 
 export function estimateTokenCount(value: string) {
   const compact = value.trim();
@@ -199,8 +155,8 @@ export function validateRoleForm(
   const trimmedName = draft.name.trim();
   if (!trimmedName) {
     errors.name = t("form.errors.nameRequired");
-  } else if (trimmedName.length > 50) {
-    errors.name = t("form.errors.nameTooLong", { max: 50 });
+  } else if (trimmedName.length > ROLE_NAME_LIMIT) {
+    errors.name = t("form.errors.nameTooLong", { max: ROLE_NAME_LIMIT });
   }
 
   if (draft.summary.trim().length > 120) {
@@ -216,4 +172,23 @@ export function isCoreContentEmpty(draft: RoleFormDraft): boolean {
     !draft.prompt.persona.trim() &&
     !draft.prompt.scenario.trim()
   );
+}
+
+// The server returns a fresh history snapshot after each mutation. Index it
+// once for both version pickers and the pinned selections in the editor.
+const labels = new WeakMap<RoleHistory, Map<string, string>>();
+
+export function versionName(history: RoleHistory, id: string) {
+  let names = labels.get(history);
+  if (!names) {
+    names = new Map();
+    for (let i = history.versions.length - 1; i >= 0; i--) {
+      const version = history.versions[i];
+      if (version.status !== "active") continue;
+      const source = version.source;
+      names.set(version.revisionId, "v" + (names.size + 1) + (source ? " · " + source.version : ""));
+    }
+    labels.set(history, names);
+  }
+  return names.get(id) ?? "";
 }

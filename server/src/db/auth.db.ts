@@ -28,6 +28,7 @@ export type AuthenticatedUser = {
 };
 
 type AccessTokenPayload = {
+  exp?: number;
   sub: string;
   browserProfileId: string;
   username: string;
@@ -344,6 +345,20 @@ function verifyLocalSession(token: string): AccessTokenPayload | null {
   return row ? decoded : null;
 }
 
+// Hand the scheduler an expiring proof, never the bearer. Its host rechecks
+// the active account and profile binding on every admission and commit.
+export function verifyScheduleLogin(token: string) {
+  const session = verifyLocalSession(token);
+  if (!session || !Number.isSafeInteger(session.exp)) return;
+  const expiresAt = session.exp! * 1000;
+  return {
+    owner: Number(session.sub),
+    profileId: session.browserProfileId,
+    expiresAt,
+    isCurrent: () => Date.now() < expiresAt,
+  };
+}
+
 export function verifyLocalBrowserProfileToken(token: string): string | null {
   return verifyLocalSession(token)?.browserProfileId ?? null;
 }
@@ -387,7 +402,7 @@ export const getAuthUserFromRequest = (
   if (isRemoteDeviceToken(token) &&
       !cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
     throw forbidden(
-      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
     );
   }
 

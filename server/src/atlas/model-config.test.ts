@@ -11,7 +11,10 @@ import { AtlasHost, atlasDatabasePath } from "./host.js";
 import { createAtlasBuiltin } from "./builtin.js";
 import * as authority from "@/services/chujie-observation.service.js";
 import { getToolImplementation, listToolDefinitions } from "@/harness/registry.js";
-import { builtinBinding, eligibleBuiltins } from "../mcp/builtin.js";
+import { estimateTextTokens } from "pi-ai-durable/utils/estimate";
+import { getHarnessLlmContentText, projectHarnessContentForLlm } from "@/harness/llm-content";
+import { toolPageBudget } from "@/tools/core/model-page";
+import { builtinBinding, builtinSources, eligibleBuiltins } from "../mcp/builtin.js";
 import type { ToolInvocationContext } from "../tools/core/definitions.js";
 import { AtlasModelSettings } from "./model-config.js";
 import { registerAtlasModelRoutes } from "./model-routes.js";
@@ -25,7 +28,12 @@ const config = (allowCloudTextEgress = false) => ({
   dimensions: 4, credential, allowCloudTextEgress,
 });
 const wire = vi.fn<typeof fetch>();
-function responseFor(init?: RequestInit) {
+const toolContext = (args: Record<string, unknown>): ToolInvocationContext => ({
+  invocationId: "synthetic-atlas", userId: 1, threadId: "t", args, signal: new AbortController().signal,
+  pushEvent() {}, addArtifact: artifact => ({ ...artifact, id: "test-artifact" }),
+  trace: { startSpan: () => ({ spanId: "atlas", end() {} }) },
+});
+function responseFor(init?: { body?: unknown }) {
   const body = JSON.parse(String(init?.body)) as { text?: string[]; input?: string[] };
   const vectors = (body.text ?? body.input ?? []).map(() => [1, 0, 0, 0]);
   return Response.json(body.text ? { success: true, result: { data: vectors } }
@@ -69,6 +77,78 @@ afterEach(async () => {
 });
 
 describe("Atlas dedicated model settings", () => {
+  it("indexes locally without egress, reopens unchanged, and requires a fresh cloud grant", async () => {
+    const { settings, host } = await setup();
+    expect(settings.view().status).toBe("unconfigured");
+    await seed(host, "演示时首选深色投影主题");
+    await expect(settings.save({ provider: "builtin", allowCloudTextEgress: true })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    const view = await settings.save({ provider: "builtin" });
+    expect(view.config).toMatchObject({ dimensions: 512, hasCredential: false, allowCloudTextEgress: false });
+    await host.idle();
+    expect(await settings.testConnection()).toMatchObject({ ok: true, dimensions: 512 });
+    expect(await host.access(r => r.store.getActiveGeneration()?.documentVersions.d)).toBe(1);
+    const hits = await host.access(r => r.reader.search({ query: "投影主题" }));
+    expect(JSON.stringify(hits)).toContain('"documentId":"d"');
+    await settings.close();
+    await host.close();
+    const reopened = await setup();
+    expect(reopened.settings.view()).toEqual(view);
+    expect(reopened.settings.verified).toBe(true);
+    expect((await reopened.settings.save(config(false))).status).toBe("authorization-required");
+    await reopened.host.idle();
+    expect(wire).not.toHaveBeenCalled();
+    await reopened.settings.save(config(true));
+    await reopened.host.idle();
+    expect(wire).toHaveBeenCalled();
+    expect(await reopened.host.access(r => r.store.getDocument("d")?.content)).toContain("投影");
+  }, 20000);
+
+  it("delivers bounded cited MCP pages, then rejects a cursor from an edited source", async () => {
+    const { host, settings } = await setup();
+    const service = createAtlasBuiltin(host, settings);
+    cleanup.unshift(() => service.stop());
+    vi.spyOn(authority, "currentLocalChatSession").mockReturnValue({ profileId: "local", userId: 1, threadId: "t" });
+    await service.start();
+    await settings.save(config(true));
+    await host.idle();
+    await settings.testConnection();
+    const source = ("Synthetic 😀" + '"\\\t' + "段落\n").repeat(480) + "terminal";
+    await seed(host, source);
+    await host.idle();
+    await service.update("local", true);
+    const id = "mcp:builtin~atlas:tool:atlas_read";
+    const read = getToolImplementation(id)!;
+    const budget = 460;
+    const initial = { document_id: "d", max_chars: 12000 };
+    let args: Record<string, unknown> = initial;
+    let firstNext: Record<string, unknown> | undefined;
+    let received = "";
+    wire.mockClear();
+    for (let i = 0; i < 36; i++) {
+      const result = await toolPageBudget.run({ tokens: budget }, () => read.execute(toolContext(args)));
+      const projected = projectHarnessContentForLlm(result.content);
+      expect(projected?.truncated).toBe(false);
+      const text = getHarnessLlmContentText(projected);
+      expect(estimateTextTokens(text)).toBeLessThanOrEqual(budget);
+      const page = JSON.parse(text);
+      const startOffset = received.length;
+      received += page.content;
+      expect(page.content).not.toMatch(/[\ud800-\udbff]$|^[\udc00-\udfff]/);
+      expect(builtinSources(id, text)).toEqual([{ documentId: "d", version: 1, startOffset, endOffset: received.length }]);
+      if (!page.truncated) break;
+      args = page.continuation.arguments;
+      expect(args).toMatchObject({ document_id: "d", document_version: 1, start_offset: received.length });
+      firstNext ??= args;
+    }
+    expect(received).toBe(source);
+    expect(firstNext).toBeDefined();
+    expect(wire).not.toHaveBeenCalled();
+    await host.mutate(runtime => runtime.manager.editDocument("d", { content: "replacement" }));
+    const stale = await toolPageBudget.run({ tokens: budget }, () => read.execute(toolContext(firstNext!)));
+    expect(stale.isError).toBe(true);
+    expect(stale.content?.[0]).toMatchObject({ type: "text", text: expect.stringContaining("SOURCE_CHANGED") });
+  }, 15000);
+
   it("negotiates Pi MCP, gates all tools, revokes old handles and recovers without billing probes", async () => {
     const { host, settings } = await setup();
     const service = createAtlasBuiltin(host, settings);
@@ -95,12 +175,12 @@ describe("Atlas dedicated model settings", () => {
     const id = "mcp:builtin~atlas:tool:atlas_search";
     const binding = builtinBinding(id);
     const tool = getToolImplementation(id)!;
-    const ctx = { userId: 1, threadId: "t", args: { query: "Synthetic" }, signal: new AbortController().signal } as ToolInvocationContext;
+    const ctx = toolContext({ query: "Synthetic" });
     const result = await tool.execute(ctx);
     expect(result.content).toHaveLength(1);
-    expect(result.content[0]).toMatchObject({type:"text", text:expect.stringContaining('"documentVersion":1')});
-    const block = result.content[0];
-    if (block.type !== "text") throw Error("Expected Atlas text result");
+    expect(result.content?.[0]).toMatchObject({type:"text", text:expect.stringContaining('"documentVersion":1')});
+    const block = result.content?.[0];
+    if (block?.type !== "text" || typeof block.text !== "string") throw Error("Expected Atlas text result");
     const response = JSON.parse(block.text);
     expect(response).not.toHaveProperty("meta");
     expect(response.results[0]).toMatchObject({
@@ -158,6 +238,7 @@ describe("Atlas dedicated model settings", () => {
     const { host, settings } = await setup();
     await seed(host);
     await settings.save(config(true));
+    expect(settings.view().providerFingerprint).toBe("atlas/cloudflare/@cf/baai/bge-m3/d4/v1/sentence-window-v1");
     await host.idle();
     expect(await host.access(r => r.store.getActiveGeneration()?.documentVersions.d)).toBe(1);
     expect(wire).toHaveBeenCalled();

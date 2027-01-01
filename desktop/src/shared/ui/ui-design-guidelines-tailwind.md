@@ -346,7 +346,7 @@
 
 - Button：`primary` 负责主操作，`secondary` / `outline` 回到 `surface-* + border`，危险幽灵操作优先 `danger-ghost`，`link` 只用于行内文本动作
 - Badge：通用胶囊优先复用共享 `Badge`，只保留少量 `neutral / primary / success / warning / danger / muted` 变体
-- CodeBlock / TerminalPanel：代码块、日志块、模拟终端优先复用共享组件，不要在业务页反复手写 `font-mono + border + bg + scroll`
+- 静态代码片段使用 `CodeBlock`。持续追加的日志和模拟终端使用 `TerminalPanel`，直接传入输出内容，避免嵌套两个滚动区。
 - 当日志区已经嵌入 `TabCard`、详情壳或其他主容器时，优先使用 `TerminalPanel` 的轻壳/无壳变体，而不是在业务页重复手写去边框去圆角样式
 - SegmentedTabs：胶囊 tab 优先复用共享 `SegmentedTabs`，不要在业务页重复拼 active / inactive 样式
 - TabCard：当 tabs、辅助说明和内容区属于同一张工作台卡片时，优先复用共享 `TabCard`，不要在业务页重复手写 `tabs + header + body`
@@ -356,7 +356,8 @@
 - 资源行右键和可见操作入口复用同一个 DropdownMenu，受控开启时仍使用原生键盘、焦点及 portal 合同，不另造浮层。
 - 竖直侧栏中的 `DropdownMenu` 优先使用 `side="right"`，让菜单沿导航方向展开，避免向下覆盖主内容。
 - `selected` 仅用于表达菜单项对应当前路由或当前上下文的常驻选中态；多选、开关等状态继续使用 `checked`，不要混用语义。
-- 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页；来源子弹窗打开时停用父弹窗 Escape 关闭。
+- 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页。来源子弹窗打开时由共享组件管理 Esc 的关闭顺序。
+- 弹窗和抽屉共用 Esc 处理。一次按键只关闭最上层，按住不连关。`Modal.show`、`Modal.confirm` 与声明式弹窗遵循相同顺序。顶层设置 `enableEscapeClose={false}` 或弹窗设置 `closable={false}` 时，Esc 不传给下层。
 - 搜索选择类弹窗优先使用共享 `SearchSelectModal`，并保持“固定搜索头 + 独立滚动结果区”
 - 搜索选择类弹窗默认走更紧凑的 modal 壳层，列表项应以单行标题、轻量元信息和较小圆角为主，避免大卡片堆叠
 - 加载占位优先使用共享 `Skeleton`，不要在业务页重复散落 `animate-pulse + bg-surface-secondary + rounded-*`
@@ -378,6 +379,7 @@
 - 业务型 dropdown 圆角建议收敛到 `8px ~ 10px`，避免浮层边界过软
 - Detail Drawer 应保持右侧上下文感，避免做成全屏打断式交互
 - 抽屉壳层优先复用共享 `Drawer`，业务页不要重复手写 portal、遮罩、滑入动画和 body 滚动锁
+- 共享 `Drawer` 承担 `role="dialog"` + `aria-modal` 语义：有 header 时以 header 作为可访问名，无 header 时用 `closeLabel` 兜底；打开后焦点进入面板，关闭或卸载后回到触发元素。目前还没有焦点陷阱，Tab 仍可能离开面板，长表单抽屉不要只靠它兜住键盘路径
 - 外部文档链接优先复用共享 `ExternalLink`，不要在业务页直接写裸 `<a>` 后自行判断 Electron 行为
 - 如果链接会跳出当前应用上下文，优先使用 `ExternalLink` 的 `confirmBeforeOpen`，不要在业务页零散拼确认弹窗
 - 图片遮罩预览和滚轮缩放优先复用共享 `ImagePreviewOverlay`，不要在业务页重复拼装黑色遮罩和缩放逻辑
@@ -473,6 +475,7 @@
 - 调整聊天密度时优先修改 token，不在 UChat 组件内重新写任意值。
 - `MarkdownText` 的全局默认排版保持独立；聊天页通过 UChat 传入 `chat-*` 类，不能让聊天密度修改影响知识页等其他 Markdown 消费方。
 - 聊天流式正文直接呈现已接收内容；仅实时文本启用流式 Markdown，已提交/历史文本静态呈现。切换线程、恢复和结束不得重播既有内容；动效不允许延迟正文可见性。
+- UChat 长会话的消息列宽、左右留白和底部输入区占位与短会话一致。动态内容通过行高测量参与布局，避免在消息外层添加会折叠的垂直外边距。离开底部后保留阅读位置，只有新的精确定位请求可以主动聚焦历史消息。
 - 助手回复中的 LaTeX 由 `MarkdownText` 统一解析：`$...$` 用于行内公式，`$$...$$` 用于块级公式；业务页面不要绕过该组件直接注入公式 HTML。
 - 同一批 token 调整数值前必须做聊天长文、短消息、附件、执行轨迹和小屏宽度的视觉回归。
 

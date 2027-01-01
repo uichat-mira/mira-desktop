@@ -22,13 +22,21 @@ files:
   - desktop/dist/**/*
   - main.cjs
   - cloud-account.cjs
+  - cloud-session.cjs
+  - application-services-v1.cjs
+  - cloud-brand.cjs
+  - cloud-services.cjs
   - cloud-relay-ticket-ipc.cjs
   - window-shell.cjs
+  - schedule-desktop.cjs
+  - schedule-notices.cjs
+  - schedule-tray.cjs
   - workspace-files.cjs
   - user-terminal.cjs
   - user-terminal-worker.cjs
   - user-terminal-view.cjs
   - terminal-assets/**/*
+  - browser-channels.cjs
   - browser-host.cjs
   - browser-plugins.cjs
   - browser-plugin-worker.cjs

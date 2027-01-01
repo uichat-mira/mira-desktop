@@ -9,7 +9,7 @@ const actions = vi.hoisted(() => ({
   handleSave: vi.fn(),
   openFieldDrawer: vi.fn(),
   openLlmProfileDrawer: vi.fn(),
-  setPreviewOpen: vi.fn(),
+  startPreview: vi.fn(),
   setSelectedRoleId: vi.fn(),
 }));
 
@@ -19,6 +19,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("./i18n/useRoleTranslation", () => ({
   useRoleTranslation: () => (key: string) => key,
 }));
+vi.mock("@/shared/api/rolePackages", () => ({ listBuiltinPersonas: async () => [] }));
 vi.mock("@/shared/avatars", () => ({
   getBuiltinAvatarPack16Options: () => [
     { id: "avatar-1", label: "A", src: "/avatar.png" },
@@ -27,10 +28,13 @@ vi.mock("@/shared/avatars", () => ({
 vi.mock("./hooks/useRoles", () => ({
   useRoles: () => ({
     roles: [{ id: "role-1", name: "Reviewer", avatarId: "avatar-1" }],
+    library: { selectedId: "role-1", personal: [], entries: [] },
     isLoading: false,
     selectedRole: { id: "role-1", name: "Reviewer", avatarId: "avatar-1" },
     selectedRoleId: "role-1",
     setSelectedRoleId: actions.setSelectedRoleId,
+    draft: { name: "Reviewer", prompt: { description: "", persona: "", scenario: "" }, avatarId: "avatar-1" },
+    history: { personaId: "role-1", generation: 1, versions: [], currentRevisionId: null, draft: {} },
     draftAvatarId: "avatar-1",
     draftName: "Reviewer",
     draftSummary: "Summary",
@@ -44,14 +48,8 @@ vi.mock("./hooks/useRoles", () => ({
     setDraftName: vi.fn(),
     setDraftSummary: vi.fn(),
     setDraftTags: vi.fn(),
-    previewOpen: false,
-    setPreviewOpen: actions.setPreviewOpen,
-    previewMode: "prompt",
-    setPreviewMode: vi.fn(),
-    testInput: "",
-    setTestInput: vi.fn(),
-    previewPrompt: "Prompt",
-    previewChatReply: "Reply",
+    snapshot: undefined,
+    startPreview: actions.startPreview,
     activeField: null,
     closeFieldDrawer: vi.fn(),
     openFieldDrawer: actions.openFieldDrawer,
@@ -73,8 +71,9 @@ vi.mock("./hooks/useRoles", () => ({
     handleSaveLlmProfile: vi.fn(),
   }),
 }));
+vi.mock("@/app/providers/AuthProvider", () => ({ useAuth: () => ({ session: { user: { id: 1 } } }) }));
 vi.mock("../../components/SettingsPageLayout", () => ({
-  default: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
+  default: ({ slot, children }: { slot: React.ReactNode; children: React.ReactNode }) => <main>{slot}{children}</main>,
 }));
 vi.mock("./components/RoleList", () => ({
   default: ({ onNewRole, onSelectRoleId }: { onNewRole: () => void; onSelectRoleId: (id: string) => void }) => (
@@ -93,12 +92,18 @@ vi.mock("./components/RoleEditor", () => ({
   }) => (
     <div>
       <button onClick={onSave}>save role</button>
-      <button onClick={() => onOpenFieldDrawer("systemPrompt")}>open field</button>
+      <button onClick={() => onOpenFieldDrawer("description")}>open field</button>
       <button onClick={onOpenLlmProfileDrawer}>open model</button>
       <button onClick={onPreviewOpen}>open preview</button>
     </div>
   ),
 }));
+vi.mock("@/features/chat/components/PersonaAvatar", () => ({
+  PersonaAvatarScope: ({ children }: { children: React.ReactNode }) => children,
+  usePersonaAvatar: () => null,
+}));
+vi.mock("./components/RolePlacement", () => ({ default: () => null }));
+vi.mock("./components/RoleTransfer", () => ({ default: () => null }));
 vi.mock("./components/RolePreviewDrawer", () => ({ default: () => <div>preview drawer</div> }));
 vi.mock("./components/RoleFieldDrawer", () => ({ default: () => <div>field drawer</div> }));
 vi.mock("./components/RoleLlmProfileDrawer", () => ({ default: () => <div>model drawer</div> }));
@@ -108,6 +113,7 @@ describe("RoleSettings", () => {
     const user = userEvent.setup();
     render(<RoleSettings />);
 
+    expect(screen.getByRole("button", { name: "budget.title" })).toBeEnabled();
     expect(screen.getByText("preview drawer")).toBeInTheDocument();
     expect(screen.getByText("field drawer")).toBeInTheDocument();
     expect(screen.getByText("model drawer")).toBeInTheDocument();
@@ -121,8 +127,8 @@ describe("RoleSettings", () => {
     expect(actions.handleNewRole).toHaveBeenCalled();
     expect(actions.setSelectedRoleId).toHaveBeenCalledWith("role-2");
     expect(actions.handleSave).toHaveBeenCalled();
-    expect(actions.openFieldDrawer).toHaveBeenCalledWith("systemPrompt");
+    expect(actions.openFieldDrawer).toHaveBeenCalledWith("description");
     expect(actions.openLlmProfileDrawer).toHaveBeenCalled();
-    expect(actions.setPreviewOpen).toHaveBeenCalledWith(true);
+    expect(actions.startPreview).toHaveBeenCalledOnce();
   });
 });

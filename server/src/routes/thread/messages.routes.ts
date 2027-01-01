@@ -7,7 +7,7 @@ import {
 } from "@/utils/index.js";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { badRequest, createRouteError, notFound, routeHandler } from "@/utils/route-errors.js";
-import { remoteMessage, isThreadAccessError } from "./access.js";
+import { clientMetadata, remoteMessage, isThreadAccessError } from "./access.js";
 import { threadRouteSchemas } from "./schemas.js";
 import type { CreateMessageBody } from "./types.js";
 
@@ -46,11 +46,12 @@ export const registerThreadMessageRoutes = async (app: FastifyInstance) => {
         throw createRouteError({ statusCode: 409, code: "AGENT_RUN_ACTIVE",
           message: "当前对话仍有未完成的任务，请先恢复或停止该任务。" });
       }
-      const result = threadService.createMessage(
-        request.params.id,
-        userId,
-        request.body,
-      );
+      const input = request.body;
+      const prior = input.id ? threadService.getMessageById(input.id, userId) : null;
+      const existing = prior?.threadId === request.params.id && input.role === "assistant" ? prior.metadata : undefined;
+      const result = threadService.createMessage(request.params.id, userId, {
+        ...input, metadata: clientMetadata(input.metadata ?? {}, existing),
+      });
       return success(request.remoteDevice||request.cloudRemoteCaller ? remoteMessage(result) : result, "Message created");
     }),
   );
@@ -75,11 +76,13 @@ export const registerThreadMessageRoutes = async (app: FastifyInstance) => {
     "/threads/:id/messages/:messageId/metadata",
     { schema: threadRouteSchemas.updateMessageMetadata },
     routeHandler("Failed to update message metadata", async (request) => {
+      const existing = threadService.getMessageById(request.params.messageId, request.authUser!.id);
+      if (!existing || existing.threadId !== request.params.id) throw notFound("Message not found");
       const result = threadService.updateMessageMetadata(
         request.params.id,
         request.params.messageId,
         request.authUser!.id,
-        request.body.metadata,
+        clientMetadata(request.body.metadata, existing.metadata),
       );
       if (!result) throw notFound("Message not found");
       return success(request.remoteDevice||request.cloudRemoteCaller ? remoteMessage(result) : result, "Message metadata updated");

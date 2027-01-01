@@ -8,7 +8,7 @@ import {
   type RetrievalPolicy,
 } from './retrieval-policy.ts';
 import type { AtlasStore, ChunkRecord, CollectionRecord, DocumentRecord, IndexGeneration } from './store.ts';
-import { tokenize, quoteFtsToken } from './tokenizer.ts';
+import { tokenize, quoteFtsToken } from '@ui-chat-mira/vector/tokenizer';
 
 export type SearchScope = { type: 'global' } | { type: 'collections'; ids: string[] };
 
@@ -213,9 +213,9 @@ export class AtlasReader {
 
   listCollections(): Array<CollectionRecord & { documentCount: number }> {
     return this.store.read(() =>
-      this.store.listCollections(false).map((collection) => ({
+      this.store.listCollectionsWithCounts().map(({ collection, active }) => ({
         ...collection,
-        documentCount: this.store.countDocuments(collection.id, 'active'),
+        documentCount: active,
       })),
     );
   }

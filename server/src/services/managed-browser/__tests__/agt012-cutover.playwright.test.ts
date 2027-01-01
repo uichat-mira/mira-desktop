@@ -333,7 +333,8 @@ describe.skipIf(!executablePath)("AGT-012 Managed Browser cutover acceptance", (
     });
     toolSequence.push(waited.toolId);
     expect(waited.status).toBe("completed");
-    expect(resultOf<{ ok: boolean }>(waited)).toMatchObject({ ok: true });
+    const waitResult = resultOf<{ ok: boolean; error?: { message: string } }>(waited);
+    expect(waitResult, waitResult.error?.message).toMatchObject({ ok: true });
 
     const finalSnapshot = await executeInvocation({
       userId,

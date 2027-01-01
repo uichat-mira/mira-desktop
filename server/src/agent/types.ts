@@ -405,6 +405,19 @@ export interface AgentWorkspaceOutputDeclaration {
 /** Persisted application Run input. Historical JSON is read as stored; old
  * executor metadata does not become a native execution request. */
 export interface AgentRunRuntimeInput {
+  /** Host admission, never accepted from model or HTTP request fields. */
+  memoryScope?: import("@/memory/memory-access").MemoryScope & { access?: string };
+  /** Only host-admitted desktop tasks have an expression snapshot. */
+  persona?: import("./persona-expression").PersonaSnapshot;
+  /** Frozen local identity and revocable grant, independent of the current selection. */
+  roleBinding?: {
+    roleId: string;
+    grant: string;
+    revisionId: string;
+    name: string;
+    avatarId: string | null;
+  };
+  scheduleSource?: import("@/schedules/authority").ScheduleSource;
   channelAccess?: import("@/integrations/pi-channel/bindings").ChannelAccess;
   messages: NormalizedChatMessage[];
   requestContextMessages?: NormalizedChatMessage[];
@@ -415,7 +428,12 @@ export interface AgentRunRuntimeInput {
   // Frozen at admission. Historical Durable runs without this field enabled Child.
   durableChildEnabled?: boolean;
   /** Frozen account-owned Pi provider identity, never credentials. */
+  contextPreferences?: import("@ui-chat-mira/core/context-preferences").ContextPreferenceLayers;
   nativeModelProvider?: string;
+  /** Original local Desktop login. A live session is still required to draft or confirm. */
+  /** Set only by the local Desktop send path, never by a Host append. */
+  desktopOrigin?: true;
+  localScheduleAuthor?: { profileId: string; sessionId: string };
   nativeExecution?: import("./execution-settings").NativeExecutionPolicy;
   nativeEffort?: { main:import("@ui-chat-mira/core/agent-effort").AgentEffort; child?:import("@ui-chat-mira/core/agent-effort").AgentEffort };
   // Historical data only, retained for existing stored Run records.

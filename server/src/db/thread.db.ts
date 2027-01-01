@@ -1,4 +1,5 @@
 import { EFFORT_SQL_VALUES } from "@/agent/execution-settings";
+import { initializeThreadRoleBindings } from "./role-lifecycle";
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { hasSqliteColumn, hasSqliteTable } from "@/db/sqlite-utils";
@@ -85,6 +86,23 @@ const createThreadTables = () => {
     CREATE INDEX IF NOT EXISTS idx_conversation_artifacts_thread_id ON conversation_artifacts(thread_id);
     CREATE INDEX IF NOT EXISTS idx_messages_thread_id ON messages(thread_id);
     CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
+
+    CREATE TABLE IF NOT EXISTS storage_file_owners (
+      kind TEXT NOT NULL CHECK (kind IN ('attachment', 'tts')),
+      file_name TEXT NOT NULL,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      stamp TEXT NOT NULL,
+      PRIMARY KEY (kind, file_name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_file_owners_user ON storage_file_owners(user_id);
+
+    CREATE TABLE IF NOT EXISTS storage_pending_files (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_pending_user ON storage_pending_files(user_id);
 
     CREATE TABLE IF NOT EXISTS canonical_message_cleanup_jobs (
       id TEXT PRIMARY KEY,
@@ -746,6 +764,9 @@ const ensureThreadExecutionSettings = () => {
     sqlite.exec("ALTER TABLE threads ADD COLUMN tool_approval_threshold TEXT CHECK (tool_approval_threshold IN ('off', 'low', 'medium', 'high'))");
   }
 
+  if (!hasSqliteColumn(sqlite, "threads", "temporary")) {
+    sqlite.exec("ALTER TABLE threads ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0");
+  }
   if (!hasSqliteColumn(sqlite, "threads", "image_enabled")) {
     sqlite.exec("ALTER TABLE threads ADD COLUMN image_enabled INTEGER NOT NULL DEFAULT 0");
   }
@@ -802,6 +823,12 @@ const ensureAgentRunMessageLinkColumns = () => {
 
 const ensureAgentRunExecutionStateColumns = () => {
   const sqlite = getSqlite();
+
+  // Discovery pointer for post-answer Pi work. Task state belongs to the
+  // original Pi session. Unselected turns never carry a grant.
+  if (!hasSqliteColumn(sqlite, "agent_runs", "preference_grant"))
+    sqlite.exec("ALTER TABLE agent_runs ADD COLUMN preference_grant TEXT");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS idx_preference_grant ON agent_runs(status) WHERE preference_grant IS NOT NULL");
 
   if (!hasSqliteColumn(sqlite, "agent_runs", "blocked_reason")) {
     sqlite.exec(`
@@ -860,6 +887,7 @@ export const initializeThreadDatabase = () => {
     ensureThreadWorkspaceColumn();
     ensureThreadKnowledgeBaseColumn();
     ensureThreadRoleColumn();
+    initializeThreadRoleBindings();
     ensureThreadExecutionSettings();
     ensureThreadContextSummaryColumns();
     ensureMessagePartsJsonColumn();
@@ -867,7 +895,35 @@ export const initializeThreadDatabase = () => {
     createAgentRunTables();
     ensureAgentRunExecutionStateColumns();
     ensureAgentRunMessageLinkColumns();
+    // A source changed and then changed back must not revive an old grant.
+    // The seal lives on the admitted run, never on a client-supplied message.
+    if (!hasSqliteColumn(sqlite, "agent_runs", "observation_binding"))
+      sqlite.exec("ALTER TABLE agent_runs ADD COLUMN observation_binding TEXT");
+    sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS idx_observation_parent ON agent_runs(assistant_parent_id)
+        WHERE observation_binding IS NOT NULL;
+      CREATE TRIGGER IF NOT EXISTS memory_source_modified
+      AFTER UPDATE OF content, parts_json, thread_id, role, id, created_at ON messages
+      WHEN OLD.role='user' AND (NEW.content IS NOT OLD.content OR NEW.parts_json IS NOT OLD.parts_json
+        OR NEW.thread_id<>OLD.thread_id OR NEW.role<>OLD.role OR NEW.id<>OLD.id OR NEW.created_at<>OLD.created_at)
+      BEGIN
+        UPDATE agent_runs SET observation_binding=NULL
+        WHERE assistant_parent_id=OLD.id AND observation_binding IS NOT NULL;
+      END;
+      CREATE TRIGGER IF NOT EXISTS memory_source_deleted AFTER DELETE ON messages WHEN OLD.role='user'
+      BEGIN
+        UPDATE agent_runs SET observation_binding=NULL
+        WHERE assistant_parent_id=OLD.id AND observation_binding IS NOT NULL;
+      END;
+    `);
     retireConversationWorkdirTable();
+    // Kept outside ordinary message projections (history sent to models,
+    // summaries, memory, notifications and remote clients).
+    sqlite.exec(`CREATE TABLE IF NOT EXISTS local_message_answers (
+      message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+      run_id TEXT NOT NULL UNIQUE,
+      answer TEXT NOT NULL
+    )`);
     sqlite.exec(`CREATE TABLE IF NOT EXISTS thread_model_bindings (
       thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
       provider_id TEXT NOT NULL, model_id TEXT NOT NULL

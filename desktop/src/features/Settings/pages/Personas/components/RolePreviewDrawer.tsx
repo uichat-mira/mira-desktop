@@ -1,123 +1,115 @@
-import { Bot } from "lucide-react";
-import { Button } from "@/shared/ui/Button";
-import CodeBlock from "@/shared/ui/CodeBlock";
+import { useState } from "react";
+import { X } from "lucide-react";
+import { Button, IconButton } from "@/shared/ui/Button";
 import Drawer from "@/shared/ui/Drawer";
-import { TextInput } from "@/shared/ui/Input";
-import type { RolePreviewMode } from "../types";
+import SegmentedTabs from "@/shared/ui/SegmentedTabs";
+import { ROLE_FIELDS } from "../constants";
+import type { RoleDraft } from "../types";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
+import type { RoleHistory } from "@/shared/api/roles";
+import RoleComparison from "./RoleComparison";
+import RoleAvatar from "./RoleAvatar";
 import RolePreviewChat from "./RolePreviewChat";
 
 interface RolePreviewDrawerProps {
+  history?: RoleHistory;
   open: boolean;
-  mode: RolePreviewMode;
-  testInput: string;
+  inline?: boolean;
+  changed?: boolean;
+  onSwitch?: () => void;
   roleName: string;
-  roleAvatarSrc: string | null;
-  previewChatReply: string;
-  assistantTypingLabel: string;
-  previewPrompt: string;
+  roleAvatarSrc?: string | null;
+  roleId?: string;
+  revisionId?: string;
+  revisionLabel?: string;
+  prompt: RoleDraft;
   onClose: () => void;
-  onModeChange: (mode: RolePreviewMode) => void;
-  onTestInputChange: (value: string) => void;
 }
 
-export default function RolePreviewDrawer({
-  open,
-  mode,
-  testInput,
-  roleName,
-  roleAvatarSrc,
-  previewChatReply,
-  assistantTypingLabel,
-  previewPrompt,
-  onClose,
-  onModeChange,
-  onTestInputChange,
-}: RolePreviewDrawerProps) {
+export default function RolePreviewDrawer(props: RolePreviewDrawerProps) {
+  const { open, roleName, prompt, roleId, onClose } = props;
   const t = useRoleTranslation();
+  type Mode = "chat" | "settings" | "compare";
+  const [mode, setMode] = useState<Mode>("chat");
+  const [visited, setVisited] = useState(false);
+  // Only the last question can be explicitly reused. The response, consent,
+  // request and draft live in the keyed panel for this one preview.
+  const [lastQuestion, setLastQuestion] = useState("");
+  const fields = ROLE_FIELDS.filter(key => prompt[key]?.trim());
 
-  const modeButtonClassName = (isActive: boolean) =>
-    `rounded-ui-control border px-3 py-2 text-left text-sm font-medium transition-colors ${
-      isActive
-        ? "border-primary/25 bg-primary/10 text-primary"
-        : "border-border bg-surface-secondary text-text-secondary hover:bg-surface-primary hover:text-text-primary"
-    }`;
+  const header = (
+    <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold">
+      <RoleAvatar src={props.roleAvatarSrc} name={roleName} sizeClassName="size-7 shrink-0" />
+      <span className="truncate" title={roleName}>{roleName}</span>
+      {props.revisionLabel && <span className="max-w-[65%] shrink-0 truncate text-xs font-normal text-text-secondary" title={props.revisionLabel}>{props.revisionLabel}</span>}
+    </div>
+  );
+  const content = (
+    <div className="flex h-full min-h-0 flex-col items-start gap-2">
+      <SegmentedTabs<Mode> className="max-w-full shrink-0 [&_button]:px-2" size="sm" value={mode} onChange={next => {
+        if (next === "compare") setVisited(true);
+        setMode(next);
+      }} items={[
+        { value: "chat", label: t("preview.chat") },
+        ...(props.inline ? [{ value: "compare" as const, label: t("compare.title") }] : []),
+        { value: "settings", label: t("preview.local") },
+      ]} />
+      {open && (
+        <div hidden={mode !== "chat"} className="min-h-0 w-full flex-1 overflow-y-auto [overflow-wrap:anywhere]">
+          <RolePreviewChat key={JSON.stringify([roleId, props.revisionId, roleName, prompt])}
+            revisionId={props.revisionId} revisionLabel={props.revisionLabel}
+            roleId={roleId} roleName={roleName} roleAvatarSrc={props.roleAvatarSrc ?? null}
+            prompt={prompt} lastQuestion={lastQuestion} rememberQuestion={setLastQuestion} />
+        </div>
+      )}
+      {open && visited && (
+        <div hidden={mode !== "compare"} className="min-h-0 w-full flex-1 overflow-y-auto [overflow-wrap:anywhere]">
+          <RoleComparison history={props.history} snapshot={{ name: roleName, prompt, revisionId: props.revisionId }}
+            label={props.revisionLabel ?? t("status.draft")} />
+        </div>
+      )}
+      {mode === "settings" && (
+        <div className="min-h-0 w-full flex-1 space-y-5 overflow-y-auto">
+          <p className="text-xs leading-5 text-text-secondary">{t("preview.localHint")}</p>
+          {fields.length === 0 && <p>{t("preview.empty")}</p>}
+          {fields.map(key => (
+            <section key={key}>
+              <h3 className="mb-1 text-sm font-semibold">{t("form." + key)}</h3>
+              <p className="whitespace-pre-wrap break-words text-sm leading-6">{prompt[key]}</p>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (props.inline) {
+    if (!open) return null;
+    return (
+      <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={t("actions.preview")}>
+        <div className="flex shrink-0 items-center min-h-11 justify-between gap-2 border-b border-border px-3 py-1.5">
+          {header}
+          <IconButton size="sm" ariaLabel={t("preview.close")} onClick={onClose}>
+            <X className="size-4" />
+          </IconButton>
+        </div>
+        {props.changed && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-soft px-3 py-2">
+            <p role="status" className="min-w-36 flex-1 text-xs leading-5 text-text-secondary">{t("studio.changed")}</p>
+            <Button size="sm" variant="secondary" disabled={!props.onSwitch} onClick={props.onSwitch}>
+              {t("studio.switch")}
+            </Button>
+          </div>
+        )}
+        <div className="min-h-0 flex-1 px-3 py-2">{content}</div>
+      </section>
+    );
+  }
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      width={720}
-      closeLabel={t("preview.close")}
-      closeMaskLabel={t("preview.closeMask")}
-      header={
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-            <Bot className="h-4 w-4 text-icon-secondary" />
-            {t("preview.title")}
-          </div>
-          <div className="text-xs leading-5 text-text-secondary">
-            {t("preview.hint")}
-          </div>
-        </div>
-      }
-      footer={
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => onModeChange("chat")}
-          >
-            {t("preview.chat")}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => onModeChange("rag")}
-          >
-            {t("preview.rag")}
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onModeChange("chat")}
-            className={modeButtonClassName(mode === "chat")}
-          >
-            {t("preview.chat")}
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange("rag")}
-            className={modeButtonClassName(mode === "rag")}
-          >
-            {t("preview.rag")}
-          </button>
-        </div>
-
-        <TextInput
-          label={t("preview.testInput")}
-          value={testInput}
-          onChange={onTestInputChange}
-        />
-
-        {mode === "chat" ? (
-          <RolePreviewChat
-            roleName={roleName}
-            roleAvatarSrc={roleAvatarSrc}
-            testInput={testInput}
-            assistantReply={previewChatReply}
-            assistantTypingLabel={assistantTypingLabel}
-          />
-        ) : (
-          <CodeBlock tone="terminal" className="whitespace-pre-wrap">
-            {previewPrompt}
-          </CodeBlock>
-        )}
-      </div>
+    <Drawer open={open} width={560} onClose={onClose} header={header}
+      closeLabel={t("preview.close")} closeMaskLabel={t("preview.closeMask")}>
+      {content}
     </Drawer>
   );
 }

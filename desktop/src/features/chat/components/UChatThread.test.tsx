@@ -1,18 +1,27 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, test, vi } from "vitest";
 import "@/shared/i18n";
 import i18n from "@/shared/i18n";
 import UChatThread from "./UChatThread";
+import { ChatWorkspacesProvider } from "./ChatWorkspacesProvider";
+import { UChatThreadListSidebar } from "./UChatThreadListSidebar";
+import { createDesktopComposerActions } from "../core/runtimePolicies";
+import { createChatWorkspace, listChatWorkspaces, updateThread, type ChatWorkspace } from "@/shared/api/thread";
 import userEvent from "@testing-library/user-event";
 import { WorkbenchApplicationStateProvider } from "@/app/workbench/react";
 
 // Match the real application-owned Workbench context. Keep the existing
 // chat mocks and assertions; do not stub the WindowToggle or runtime.
 function WorkbenchFixture({ children }: { children: React.ReactNode }) {
-  return <WorkbenchApplicationStateProvider sessionKey={1}>{children}</WorkbenchApplicationStateProvider>;
+  return (
+    <WorkbenchApplicationStateProvider sessionKey={1}>
+      <MemoryRouter><ChatWorkspacesProvider>{children}</ChatWorkspacesProvider></MemoryRouter>
+    </WorkbenchApplicationStateProvider>
+  );
 }
 
 const picker = vi.hoisted(() => ({ configured: true, vision: false, save: vi.fn() }));
@@ -22,6 +31,7 @@ const updateThreadRuntimeMock = vi.fn();
 const refreshThreadMock = vi.fn();
 const setComposerTextMock = vi.fn();
 const setDraftWorkspaceIdMock = vi.fn();
+const draftRole = vi.hoisted(() => ({ id: null as string | null, set: vi.fn(), list: vi.fn() }));
 const setDraftStrengthMock = vi.fn();
 const setDraftApprovalMock = vi.fn();
 const strengthSettingsMock=vi.hoisted(()=>vi.fn());
@@ -33,6 +43,7 @@ const draftWorkspaceState = vi.hoisted(() => ({
 const runtimeSelectorState = vi.hoisted(() => ({
   activeThreadId: null as string | null,
   threads: [] as any[],
+  composerActions: [] as ReturnType<typeof createDesktopComposerActions>,
   runStatuses: {} as Record<string, { type: "idle" | "running" }>,
 }));
 
@@ -67,6 +78,8 @@ vi.mock("@/features/chat/core/runtime", () => ({
     removeComposerAttachment: vi.fn(),
     updateThread: updateThreadRuntimeMock,
     refreshThread: refreshThreadMock,
+    getThread: (id: string) => runtimeSelectorState.threads.find(thread => thread.id === id),
+    store: { getState: () => ({ upsertThread: persona.upsert }) },
   }),
   useChatRuntimeSelector: (selector: (state: any) => unknown) =>
     selector({
@@ -75,18 +88,18 @@ vi.mock("@/features/chat/core/runtime", () => ({
       composer: { text: composerTextState.value, attachments: [] },
       runStatuses: runtimeSelectorState.runStatuses,
       threadStatus: "ready",
-      capabilities: { composerActions: [], messagePresentation: {} },
+      capabilities: { composerActions: runtimeSelectorState.composerActions, messagePresentation: {} },
     }),
   useChatThreadDraftState: () => ({
     draftKnowledgeBaseId: null,
-    draftRoleId: null,
+    draftRoleId: draftRole.id,
     draftAgentExecutionStrength: null,
     draftToolApprovalThreshold: null,
     setDraftToolApprovalThreshold: setDraftApprovalMock,
     setDraftAgentExecutionStrength: setDraftStrengthMock,
     draftWorkspaceId: draftWorkspaceState.value,
     setDraftKnowledgeBaseId: vi.fn(),
-    setDraftRoleId: vi.fn(),
+    setDraftRoleId: draftRole.set,
     setDraftWorkspaceId: setDraftWorkspaceIdMock,
   }),
 }));
@@ -109,10 +122,25 @@ vi.mock("@/features/chat/core/protocol", () => ({
   resolveAttachmentSource: (value: string) => value,
 }));
 
+const persona = vi.hoisted(() => ({
+  get: vi.fn(), save: vi.fn(), upsert: vi.fn(), versions: vi.fn(), version: vi.fn(), avatar: vi.fn(),
+}));
+vi.mock("@/shared/api/personaSelection", () => ({
+  getPersonaSelection: persona.get,
+  updatePersonaSelection: persona.save,
+  getPersonaAvatar: persona.avatar,
+}));
 vi.mock("@/shared/api/roles", () => ({
-  listRoles: vi.fn().mockResolvedValue([]),
+  getRoleVersions: persona.versions,
+  getRoleVersion: persona.version,
+  listRoles: draftRole.list,
 }));
 const composerTextState = vi.hoisted(() => ({ value: "hello" }));
+
+vi.mock("@/shared/api/speechInput", () => ({
+  SPEECH_INPUT_UPDATED: "speech-input-updated",
+  loadInput: vi.fn().mockResolvedValue({ engine: "api", baseUrl: "" }),
+}));
 
 vi.mock("@/shared/api/skills", () => ({
   getSkillCatalog: vi.fn().mockResolvedValue({ skills: [] }),
@@ -125,13 +153,15 @@ vi.mock("@/shared/api/tools", () => ({
 
 vi.mock("@/shared/api/thread", () => ({
   createChatWorkspace: vi.fn(),
+  listChatWorkspaces: vi.fn(),
+  deleteChatWorkspace: vi.fn(),
   updateThread: vi.fn(),
   approveAgentRun: vi.fn(),
   rejectAgentRun: vi.fn(),
 }));
 
 vi.mock("@/shared/avatars", () => ({
-  getBuiltinAvatarPack16Options: () => [],
+  getBuiltinAvatarPack16Options: () => [{ id: "avatar-a", src: "/fixture-a.png" }],
 }));
 
 vi.mock("@/shared/platform/desktopRuntime", () => ({
@@ -148,6 +178,7 @@ vi.mock("@/shared/ui", async () => {
     ...actual,
     message: {
       error: messageErrorMock,
+      success: vi.fn(),
     },
   };
 });
@@ -175,15 +206,236 @@ describe("UChatThread", () => {
     refreshThreadMock.mockReset();
     setComposerTextMock.mockReset();
     setDraftWorkspaceIdMock.mockReset();
+    draftRole.id = null;
+    draftRole.set.mockReset();
+    draftRole.list.mockReset().mockResolvedValue([]);
     setDraftStrengthMock.mockReset();
     setDraftApprovalMock.mockReset();
     strengthSettingsMock.mockReset().mockResolvedValue({strength:"medium",effort:{levels:["low","medium","high"],defaultLevel:"medium"}});
     messageErrorMock.mockReset();
+    for (const mock of Object.values(persona)) mock.mockReset();
+    persona.get.mockResolvedValue({ ...basic, generation: 0 });
+    persona.avatar.mockResolvedValue({ mediaType: "image/png", base64: "AAAA" });
     draftWorkspaceState.value = "workspace-1";
     runtimeSelectorState.activeThreadId = null;
     runtimeSelectorState.threads = [];
+    runtimeSelectorState.composerActions = [];
+    vi.mocked(listChatWorkspaces).mockReset().mockResolvedValue([]);
+    vi.mocked(createChatWorkspace).mockReset();
+    vi.mocked(updateThread).mockClear();
     runtimeSelectorState.runStatuses = {};
     composerTextState.value = "hello";
+  });
+
+  const first = { roleId: "a", revisionId: "a1", name: "Amber", avatarId: "avatar-a" };
+  const second = { roleId: "b", revisionId: "b2", name: "Birch", avatarId: null };
+  const basic = { roleId: null, revisionId: null, name: null, avatarId: null };
+
+  function setupPersonas() {
+    runtimeSelectorState.composerActions = createDesktopComposerActions();
+    draftRole.list.mockResolvedValue([first, second].map(({ roleId, ...rest }) => ({
+      id: roleId, ...rest, status: "active", summary: "", tags: [],
+    })));
+    persona.get.mockImplementation(async (id) => id
+      ? { ...first, generation: 3 }
+      : { ...basic, generation: 8 });
+    persona.versions.mockImplementation(async (id) => ({
+      versions: (id === "b" ? ["b2", "b1"] : ["a1"]).map(revisionId => ({
+        revisionId, status: "active", createdAt: "2026-12-26T00:00:00Z",
+      })),
+    }));
+    persona.version.mockResolvedValue({ content: { name: "Birch Original", avatarId: null } });
+    persona.save.mockImplementation(async (_id, generation, value) => ({ ...value, generation: generation + 1 }));
+  }
+
+  async function openPersonas(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Composer menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Switch persona/i }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText("Birch");
+    return dialog;
+  }
+
+  test("a welcome draft selects an exact version independently of the new chat default", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Birch"));
+    await user.selectOptions(await dialog.findByLabelText("Content version"), "b1");
+    const apply = dialog.getByRole("button", { name: "Use this time" });
+    await waitFor(() => assert.equal((apply as HTMLButtonElement).disabled, false));
+    await user.click(apply);
+    assert.deepEqual(draftRole.set.mock.calls, [["b", { ...second, revisionId: "b1", name: "Birch Original" }]]);
+    assert.equal(persona.save.mock.calls.length, 0);
+    assert.equal(sendMock.mock.calls.length, 0);
+  });
+
+  test("defaults do not rewrite a thread, switching preserves its running reply, prior identity and old messages", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    runtimeSelectorState.activeThreadId = "same-thread";
+    runtimeSelectorState.runStatuses = { "same-thread": { type: "running" } };
+    const historical = { ...second, revisionId: "b1", name: "Original", avatarId: "package:" + "a".repeat(64) };
+    const thread = {
+      id: "same-thread", title: "Thread", createdAt: "", updatedAt: "",
+      metadata: { roleId: "a", imageEnabled: true, agentExecutionStrength: "low" },
+      messages: [undefined, historical, first].map((snapshot, index) => ({
+        role: "assistant", threadId: "same-thread", id: "answer-" + index,
+        parts: [{ type: "text", text: "Answer " + index }], parentId: null,
+        status: index === 2 ? "streaming" : "complete", createdAt: "2026-12-26T00:00:00Z",
+        metadata: snapshot ? { agent: { runId: "run-" + index, persona: snapshot } } : {},
+      })),
+    };
+    runtimeSelectorState.threads = [thread];
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const row = (index: number) => within(document.querySelector('[data-uchat-message-id="answer-' + index + '"]') as HTMLElement);
+    const defaults = await openPersonas(user);
+    await user.click(defaults.getByText("Birch"));
+    await user.click(defaults.getByRole("button", { name: "Set as default for new chats" }));
+    await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    assert.deepEqual(persona.save.mock.calls, [[null, 8, second]]);
+    assert.equal(persona.upsert.mock.calls.length, 0);
+
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Birch"));
+    assert.ok(dialog.getByText("Amber continues this task. Birch will take the next one."));
+    await user.click(dialog.getByRole("button", { name: "Use for next task" }));
+    await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    assert.deepEqual(persona.save.mock.calls[1], [thread.id, 3, second]);
+    assert.deepEqual(persona.upsert.mock.calls, [[{ ...thread, metadata: { ...thread.metadata, roleId: "b" } }]]);
+    assert.ok(screen.getByText("Amber continues this task. Birch will take the next one."));
+    assert.equal(row(0).queryByText(/Amber|Birch/), null);
+    assert.equal(row(1).getByAltText("Original").getAttribute("src"), "data:image/png;base64,AAAA");
+    assert.equal(row(2).getByAltText("Amber").getAttribute("src"), "/fixture-a.png");
+    assert.equal(persona.avatar.mock.calls.length, 1);
+    assert.equal(sendMock.mock.calls.length, 0);
+    assert.equal(refreshThreadMock.mock.calls.length, 0);
+    assert.equal(setComposerTextMock.mock.calls.length, 0);
+  });
+
+  test("a pending approval keeps its pinned revision when the same persona has a newer version", async () => {
+    setupPersonas();
+    runtimeSelectorState.activeThreadId = "approval";
+    runtimeSelectorState.threads = [{
+      id: "approval", title: "Approval", metadata: { roleId: first.roleId },
+      messages: [{
+        role: "assistant", threadId: "approval", id: "pending", status: "streaming", parts: [],
+        metadata: { agent: {
+          runtime: "durable", runId: "run", status: "waiting_approval",
+          persona: { ...first, revisionId: "a0" },
+        } },
+      }],
+    }];
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    assert.ok(await screen.findByText("Amber keeps the original version for this task. The selected version applies to the next task."));
+    assert.equal(persona.save.mock.calls.length, 0);
+    assert.equal(refreshThreadMock.mock.calls.length, 0);
+  });
+
+  test("a rejected switch reloads the generation, keeps the choice and requires an explicit retry", async () => {
+    setupPersonas();
+    const user = userEvent.setup();
+    runtimeSelectorState.activeThreadId = "conflict";
+    runtimeSelectorState.threads = [{ id: "conflict", title: "Thread", messages: [], metadata: { roleId: "a" } }];
+    persona.save.mockImplementationOnce(async () => {
+      persona.get.mockResolvedValue({ ...first, generation: 5 });
+      throw new Error("Conflict");
+    });
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    const dialog = await openPersonas(user);
+    await user.click(dialog.getByText("Standard voice"));
+    const apply = dialog.getByRole("button", { name: "Use in this chat" });
+    await user.click(apply);
+    await waitFor(() => assert.equal(messageErrorMock.mock.calls.length, 1));
+    assert.equal(persona.save.mock.calls.length, 1);
+    assert.equal(persona.upsert.mock.calls.length, 0);
+    await user.click(apply);
+    await waitFor(() => assert.deepEqual(persona.save.mock.calls[1], ["conflict", 5, basic]));
+  });
+
+  test("both creation menus update the mounted sidebar and retry only the failed list read", async () => {
+    runtimeSelectorState.composerActions = createDesktopComposerActions();
+    const user = userEvent.setup();
+    const rows: ChatWorkspace[] = [];
+    vi.mocked(listChatWorkspaces).mockImplementation(async () => [...rows]);
+    vi.mocked(createChatWorkspace).mockImplementation(async ({ name, rootPath }) => {
+      const created: ChatWorkspace = {
+        id: name, name, rootPath: rootPath ?? null, isDefault: false, status: "active",
+        createdAt: "2026-12-26T00:00:00Z", updatedAt: "2026-12-26T00:00:00Z",
+      };
+      rows.unshift(created);
+      return created;
+    });
+    const createLabel = i18n.t("chat.sidebar.workspaceCreate");
+    const save = async (name: string) => {
+      const dialog = within(await screen.findByRole("dialog"));
+      const input = dialog.getByPlaceholderText(i18n.t("chat.sidebar.workspaceNamePlaceholder"));
+      assert.equal((input as HTMLInputElement).value, "");
+      await user.type(input, name);
+      await user.type(dialog.getByPlaceholderText(i18n.t("chat.sidebar.workspaceRootPathPlaceholder")), "D:/" + name);
+      await user.click(dialog.getByRole("button", { name: createLabel }));
+      await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+    };
+
+    render(<><UChatThreadListSidebar /><UChatThread /></>, { wrapper: WorkbenchFixture });
+    await user.click(screen.getByRole("button", { name: createLabel }));
+    await save("FromSidebar");
+    const originalRow = await screen.findByText("FromSidebar");
+
+    await user.click(screen.getByRole("button", { name: "Composer menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Workspace" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Create workspace$/i }));
+    vi.mocked(listChatWorkspaces).mockRejectedValueOnce(new Error("offline"));
+    await save("FromComposer");
+    await screen.findByText("FromComposer");
+    assert.equal(screen.getByText("FromSidebar"), originalRow);
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent?.includes(i18n.t("chat.sidebar.workspaceLoadFailed")));
+    await user.click(within(alert).getByRole("button", { name: i18n.t("common.actions.refresh") }));
+    await waitFor(() => assert.ok(!screen.queryByRole("alert")));
+    assert.equal(screen.getAllByText("FromComposer").length, 1);
+    assert.equal(vi.mocked(createChatWorkspace).mock.calls.length, 2);
+    assert.equal(vi.mocked(listChatWorkspaces).mock.calls.length, 4);
+    assert.equal(vi.mocked(updateThread).mock.calls.length, 0);
+    assert.equal(setDraftWorkspaceIdMock.mock.calls.length, 0);
+  });
+
+  test("only visible workspaces take threads out of history and both lists keep newest first", async () => {
+    const workspace = (name: string, isDefault = false): ChatWorkspace => ({
+      id: name, name, rootPath: null, isDefault, status: "active",
+      createdAt: "2026-12-26T00:00:00Z", updatedAt: "2026-12-26T00:00:00Z",
+    });
+    vi.mocked(listChatWorkspaces).mockResolvedValue([
+      workspace("Project"), workspace("Mira BASE"), workspace("Default Workspace"), workspace("System", true),
+    ]);
+    const thread = (title: string, workspaceId: string | null, day: number) => ({
+      id: title, title, workspaceId, updatedAt: "2026-12-" + day + "T00:00:00Z",
+    });
+    runtimeSelectorState.threads = [
+      thread("Old", "Project", 11), thread("Free", null, 12), thread("Hidden", "System", 15),
+      thread("New", "Project", 14), thread("Legacy", "Mira BASE", 13), thread("Lost", "gone", 16),
+    ];
+    render(<UChatThreadListSidebar />, { wrapper: WorkbenchFixture });
+    await screen.findByText("Project");
+    for (const name of ["System", "Default Workspace", "Mira BASE"]) {
+      assert.ok(!screen.queryByText(name));
+    }
+    assert.deepEqual(
+      screen.getAllByText(/^(Old|Free|Hidden|New|Legacy|Lost)$/).map((node) => node.textContent),
+      ["New", "Old", "Lost", "Hidden", "Legacy", "Free"],
+    );
+  });
+
+  test("clears a retired welcome selection only after an authoritative list response", async () => {
+    draftRole.id = "retired";
+    draftRole.list.mockRejectedValueOnce(new Error("unavailable"));
+    const first = render(<UChatThread />, { wrapper: WorkbenchFixture });
+    await waitFor(() => assert.equal(messageErrorMock.mock.calls.length, 1));
+    assert.equal(draftRole.set.mock.calls.length, 0);
+    first.unmount();
+    render(<UChatThread />, { wrapper: WorkbenchFixture });
+    await waitFor(() => assert.deepEqual(draftRole.set.mock.calls, [[null]]));
   });
 
   test("welcome state can run agent without an explicit workspace", async () => {

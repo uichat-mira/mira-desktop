@@ -1,4 +1,4 @@
-import { createHashRouter } from "react-router-dom";
+import { createHashRouter, Navigate } from "react-router-dom";
 import App from "../App";
 import { GuestOnly } from "./route-guards/GuestOnly";
 import { RequireAuth } from "./route-guards/RequireAuth";
@@ -8,7 +8,7 @@ import HomePage from "@/features/home/pages/HomePage";
 import { RouteErrorBoundary } from "@/shared/ui/ErrorBoundary";
 import { settingsRoutes } from "@/app/routes/settingsRoutes";
 import { ChatApplicationStateBoundary } from "@/app/ChatApplicationStateBoundary";
-import CuixingPage from "@/features/forge/pages/CuixingPage";
+import { lazyPage } from "./routes/lazyPage";
 import { standaloneRoutes } from "./routes/standaloneRoutes";
 
 export const router = createHashRouter([
@@ -24,8 +24,15 @@ export const router = createHashRouter([
             element: <ChatApplicationStateBoundary />,
             children: [
               { index: true, element: <HomePage /> },
-              { path: "forge", element: <CuixingPage /> },
+              { path: "memory", ...lazyPage(() => import("@/features/memory/MemoryPage")) },
+              { path: "schedules", ...lazyPage(() => import("@/features/schedules/ScheduleWorkspace")) },
+              { path: "forge", ...lazyPage(() => import("@/features/forge/pages/CuixingPage")) },
               ...standaloneRoutes,
+              ...(import.meta.env.DEV ? [
+                // Keep old development windows on the live UChat surface.
+                { path: "agent-team", element: <Navigate to="/chat" replace /> },
+                { path: "chat/team-preview", element: <Navigate to="/chat" replace /> },
+              ] : []),
               {
                 path: "chat",
                 element: <BaseLayout />,

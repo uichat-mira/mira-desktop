@@ -48,6 +48,26 @@ test("UChatAgentMessageStatus approves a waiting Agent run", async () => {
   });
 });
 
+test("a cloud approval waits for its local disclosure before allowing a decision", async () => {
+  const onApprove = vi.fn();
+  const view = (reason: string) => <UChatAgentMessageStatus
+    message={agentMessage({
+      status: "waiting_approval", runId: "run-1",
+      pendingApproval: { id: "one", toolId: "mcp:mira-id-instance:tool:search", reason },
+    })}
+    hideFailedStatus={false}
+    controller={{enabled:true, onApprove, onReject:vi.fn()}}
+  />;
+  const {rerender} = render(view("The tool requires your approval."));
+  const approve = () => screen.getByRole("button", { name: "Approve" });
+  fireEvent.click(approve());
+  assert.equal(onApprove.mock.calls.length, 0);
+  rerender(view("Mailbox · search\nmail.read\nmodel · https://model.example"));
+  assert.ok(screen.getByText(/mail\.read.*model\.example/));
+  fireEvent.click(approve());
+  await waitFor(() => assert.deepEqual(onApprove.mock.calls, [["run-1", "one"]]));
+});
+
 test("UChatAgentMessageStatus keeps approval errors inside the Agent component", async () => {
   const onReject = vi.fn(() => Promise.reject(new Error("Reject failed")));
   render(

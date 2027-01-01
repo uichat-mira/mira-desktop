@@ -11,7 +11,7 @@ import {
 
 const runtimeAdapterMocks = vi.hoisted(() => ({
   repositoryConstructions: 0,
-  listThreads: vi.fn(async () => []),
+  listThreads: vi.fn(async (): Promise<{ id: string; title: string }[]> => []),
   getThread: vi.fn(),
   getCreateThreadInput: undefined as undefined | (() => unknown),
 }));
@@ -44,6 +44,7 @@ vi.mock("../adapters/chatMediaOrchestration", () => ({
 
 function StateProbe({ label }: { label: string }) {
   const runtime = useChatRuntime();
+  const media = useChatRuntimeSelector(state => state.threads[0]?.messages[0]?.metadata?.media);
   const composerText = useChatRuntimeSelector((state) => state.composer.text);
   const attachmentCount = useChatRuntimeSelector(
     (state) => state.composer.attachments.length,
@@ -63,6 +64,8 @@ function StateProbe({ label }: { label: string }) {
   return (
     <div>
       <div data-testid="surface-label">{label}</div>
+      <div data-testid="has-media">{String(Boolean(media))}</div>
+      <button type="button" onClick={() => void runtime.selectThread("thread-1")}>open-thread</button>
       <div data-testid="composer-text">{composerText}</div>
       <div data-testid="attachment-count">{attachmentCount}</div>
       <div data-testid="draft-role">{draftRoleId ?? ""}</div>
@@ -102,6 +105,9 @@ beforeEach(() => {
 });
 
 test("AgentRun running updates preserve the owning thread for the running UI", async () => {
+  const thread = { id: "thread-1", title: "Thread" };
+  runtimeAdapterMocks.listThreads.mockResolvedValueOnce([thread]);
+  runtimeAdapterMocks.getThread.mockResolvedValueOnce({ ...thread, messages: [] });
   render(
     <AppChatRuntimeProvider sessionKey="user-1">
       <StateProbe label="chat" />
@@ -130,6 +136,35 @@ test("AgentRun running updates preserve the owning thread for the running UI", a
     expect(screen.getByTestId("run-status")).toHaveTextContent("running");
     expect(screen.getByTestId("active-run-thread-id")).toHaveTextContent("thread-1");
   });
+});
+
+test("a delayed AgentRun event cannot restore an absent thread", async () => {
+  render(<AppChatRuntimeProvider sessionKey="user-1"><StateProbe label="chat" /></AppChatRuntimeProvider>);
+  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
+  window.dispatchEvent(new CustomEvent("uichat:agent-run-updated", {
+    detail: { run: { id: "run-1", threadId: "thread-1", status: "running" } },
+  }));
+  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(2));
+  expect(runtimeAdapterMocks.getThread).not.toHaveBeenCalled();
+  expect(screen.getByTestId("run-status")).toHaveTextContent("idle");
+});
+
+test("after media cleanup the retained conversation reloads and keeps its unsent draft", async () => {
+  const thread = { id: "thread-1", title: "Thread" };
+  const message = { id: "m", role: "assistant", parts: [], status: "complete" };
+  runtimeAdapterMocks.listThreads.mockResolvedValueOnce([thread]).mockResolvedValueOnce([thread]);
+  runtimeAdapterMocks.getThread
+    .mockResolvedValueOnce({ ...thread, messages: [{ ...message, metadata: { media: { image: "old" } } }] })
+    .mockResolvedValueOnce({ ...thread, messages: [message] });
+  render(<AppChatRuntimeProvider sessionKey="user-1"><StateProbe label="chat" /></AppChatRuntimeProvider>);
+  await waitFor(() => expect(runtimeAdapterMocks.listThreads).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByText("open-thread"));
+  await waitFor(() => expect(screen.getByTestId("has-media")).toHaveTextContent("true"));
+  fireEvent.click(screen.getByText("set-composer"));
+  window.dispatchEvent(new CustomEvent("uichat:threads-cleaned", { detail: { mediaChanged: true } }));
+  await waitFor(() => expect(runtimeAdapterMocks.getThread).toHaveBeenCalledTimes(2));
+  expect(screen.getByTestId("has-media")).toHaveTextContent("false");
+  expect(screen.getByTestId("composer-text")).toHaveTextContent("draft text");
 });
 
 test("desktop integration preserves runtime and business drafts for the same session", async () => {

@@ -44,6 +44,7 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `backendUrl`
 - `window.desktopShell`
   - `openExternal(url)`
+  - `syncScheduleSession(localLoginToken | null)`，仅同步桌面本机登录的建立与撤销
 - `window.desktopBrowser`
   - `acquire(localLoginToken)`
   - `revoke()` / `clearProfile(lease)`
@@ -57,11 +58,27 @@ Electron preload 只暴露具名、按 capability 划分的最小 surface：
   - `onObservationQuery(listener)`：仅处理 Main 发起的一次性 Thread Browser membership 查询与 P5.2 新建后台 Tab 请求，不向 Renderer 开放 Agent 调用、页面脚本或通用 IPC。
 - `window.cloudAccount`
   - Cloud Account 的既有窄能力合同；账号凭据仍只由 Electron Main 持有
+- `window.cloudServices`
+  - 云账号页和连接器页通过 shared/platform/cloudServices 读取同一份目录、图标与发现状态，刷新授权或更新本机选择。
 
 `window.desktopApi` legacy runtime bridge 与 `window.electronAPI` generic IPC passthrough 已退役。renderer 不应知道或拼写 `desktop:*` / `cloud-account:*` channel；这些 channel 只是 preload 与 Electron Main 之间的内部实现细节。
 
 Electron 直接暴露 Node 平台值，Windows 为 `win32`、macOS 为
 `darwin`。renderer 通过 shared platform adapter 消费统一的 `desktopRuntime` 合同；业务代码不直接读取 preload globals。
+
+### 本机计划生命周期
+
+AuthProvider 在 `/me` 验证成功后通过 shared/platform/desktopRuntime 同步本机登录，切号、失效和登出时传 `null`。组件卸载仅取消该窗口未完成的验证。preload 只调用固定的 `schedule:session`。Main 检查当前主窗口、顶层 frame 和应用入口，拒绝子 frame 与其他来源。网页预览没有这个入口。
+
+Electron 与其受管子进程使用现有私有 IPC 上的 `mira:schedule:v1`。子进程监听就绪后发送 ready，主进程发送带递增序号的 session。只有 session 可携带本机登录凭据。Main 仅在内存持有当前凭据，供子进程重启或恢复调度时重验，调度模块不写盘、不记录凭据。Server 使用已有本机登录校验提取账号、配置身份和到期时间，调度宿主在受理前复核。切号时先清空托盘投影，旧序号的状态和迟到回复失效。IPC 断开后该子进程停止调度。
+
+同一条受管 IPC 传递本机通知。notify 只传事件类型和一次性回执 ID，Main 用固定文案调用系统通知，锁屏和解锁后均不包含任务正文。receipt 只更新本机交付记录。点击后由 Server 在当前本机登录和原有归属下解析回执，只有核对通过才返回 open。旧序号、断开的子进程和重复点击无效。
+
+Main 在目标窗口加载完毕后复核窗口和顶层应用来源，通过 `mira:schedule:open` 传入 planId、occurrenceId。preload 的 `window.desktopSchedule.onOpen(listener)` 返回取消订阅函数，未挂载时只暂存最后一条。登录后的界面通过 shared/platform 订阅，用本机认证接口查询原记录。切账号丢弃旧响应，Renderer 没有系统通知发送接口。托盘的「查看定时任务结果」沿用同一入口，只传固定的 `view=recent`，不接受标题、用户标识或对话内容。列表由当前本机账号重新查询，打开单项时再核对计划和触发记录。
+
+- status 只投影就绪状态和 UTC 时间，托盘按本机时间展示，未携带计划标题、正文或账号。
+- resume 与 network 进入同一个到期检查。报告和晨报在交给接收器前通过 probe 向 Main 复核当前系统联网信号，同期请求合并，超时按离线处理。系统联网信号无法保证外部服务可用。
+- 没有给 renderer 增加指定账号、控制宿主、模拟唤醒或读取其他账号计划的接口。独立启动的 Server 不具备本机自动调度身份。
 
 ### Desktop Browser native boundary
 
@@ -167,8 +184,9 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   preparation fails closed instead of starting an OAuth flow that cannot return.
 - Native Electron IPC: `cloud-account:status`, `cloud-account:login`,
   `cloud-account:read-host-policy`, `cloud-account:update-host-policy`,
-  `cloud-account:cancel-login`,
-  `cloud-account:retry-host`, `cloud-account:reset-credentials`,
+  `cloud-account:cancel-login`, `cloud-account:local-session`, `cloud-account:retry-session`,
+  `cloud-account:retry-relay`,
+  `cloud-account:reset-credentials`,
   `cloud-account:logout`; preload exposes only the narrow
   `window.cloudAccount` wrapper and redacted subscription. Updating an
   existing Host scope ceiling is exclusively a verified owner action: Electron
@@ -183,9 +201,8 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   confirmation. The optimistic revision-checked policy PUT runs only after
   the verified owner confirms; cancellations, account changes and stale
   revisions fail closed. This never gives Cloud Auth tokens to the renderer
-  or bypasses per-Mobile grant overrides and Host Gateway scope checks. Host-setup retry uses the existing encrypted Cloud Session
-  and the original encrypted scope selection; server-side Host policy remains
-  authoritative. A broken encrypted local record can be reset **only by an
+  or bypasses per-Mobile grant overrides and Host Gateway scope checks. Relay setup reads the current
+  server policy and asks for confirmation if it exceeds the selected scopes. A broken encrypted local record can be reset **only by an
   explicit user action**, which cannot claim remote session revocation.
 - Cloud Auth source: `https://cloud-auth.tomzlab.cn`; credentials must never
   be written to React storage, the backend SQLite database, or logs.
@@ -197,10 +214,30 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   This observation explains the original transport choice, not the current TLS
   capability of Electron 45 / Node 24 or the edge configuration. Validate any
   renewed handshake failure against the actual installed versions and endpoint.
-- Desktop sign-in requests the external system browser, exchanges the OAuth code,
-  registers its installation as a Cloud Desktop Host, and sets the owner's initial
-  Host scope ceiling. No hosted Relay ticket or Tool execution authority is
-  derived from this alone.
+- Sign-in retains the existing system-browser OAuth flow, local owner check
+  through `/me`, and encrypted `cloud-account.v1.enc` session.
+  The main process holds the selected mobile scopes (empty by default) with
+  the pending OAuth transaction. After verifying and saving the session it
+  makes connectors available and starts Cloud Relay setup automatically.
+  Only completed Host setup persists `relayEnabled`. The owner can retry a
+  failed or declined setup without signing in again. Restore resumes only
+  a previously configured Relay, preserving legacy opt-outs. Sign-out stops
+  lease renewal and revokes local ticket and grant admission. Direct remains
+  blocked for the full signed-in session, including Relay failures.
+- DSK-096 / DSK-097. AuthProvider clears the native owner on local logout
+  or account change. Only the main frame can send the validated local login.
+  Main checks it against the local Backend's `/me`, keeps only the owner ID
+  and restores the existing encrypted record only for its owner. An unknown
+  owner, another local user or an unavailable Cloud session blocks Relay and
+  Direct. Switching local users never transfers the session or its Host.
+- `electron/cloud-session.cjs` validates the account, native device and expiry
+  during exchange, restore and renewal. A valid older v1 session can learn its
+  missing device ID from Cloud Auth. Each check starts with `GET /v1/auth/session`.
+  In the last 10% of the saved lifetime (at most 24 hours), a single
+  `POST /v1/auth/session/renew` rotates the credential. Host requests wait for
+  durable storage and read the current bearer. Rotation preserves the
+  existing Relay configuration. A 401 or failure to save a rotated credential requires login.
+  A lost response pauses remote access. Manual verification starts with GET again.
 - If Cloud Auth identifies a revoked Desktop installation during token exchange,
   Main saves that state in the encrypted record and offers re-enrollment. Main
   confirms the action in a native dialog and starts fresh browser authorization.
@@ -213,6 +250,24 @@ Remote V1 Tailscale pairing and cloud account remain separate.
   could not be contacted.
 - Manual packaged-app callback smoke remains required on Windows/macOS before
   claiming native end-to-end acceptance.
+
+## DSK-098 / AGT-202 / AGT-203 · Mira ID 云连接器
+
+桌面端消费 [Cloud Auth V1 服务目录与凭据](https://github.com/uichat-mira/cloud-auth/blob/prod/docs/open-platform-service-credentials-v1.md)。
+登录与本地属主验证沿用 Cloud Account。只有受管 Backend 在私有通道
+`mira:application-services:v1` 声明支持 V1 MCP 和 Streamable HTTP 后，Main 才展示对应服务。
+独立运行的 Backend 没有此入口。中继状态、Host Grant、手机专属目录和手工 MCP 配置均不参与这条链路。
+
+1. Main 读取 `GET /v1/application-services`。逐项检查目标终端、协议与版本、来源、资源和修订后，按应用实例聚合。图标只经 Cloud Auth 的 `GET /v1/application-brand/{appId}` 获取，省略凭据、拒绝重定向、限制图片类型和大小。页面不能指定取图或取票地址。
+2. `cloud-services:status`、`:brand`、`:refresh`、`:change` 只对经过本地身份校验的应用主窗口开放。`:changed` 仅提示重新读取。打开页面只读取状态。首次启用和允许 Mira 使用是两项选择。加密的账号记录仅增加已启用服务的绑定摘要及智能体选择，摘要覆盖本地账号、云账号、设备、应用、服务、资源、授权与声明修订、端点、协议版本和范围。
+3. 启用或恢复有效选择后，Main 按绑定合并并发，最多同时发现两项服务。使用目录的 `appId` 和 `serviceId` 请求 `POST /v1/application-services/{appId}/{serviceId}/credential`，正文只有 `resource` 和 `expectedRevision`。Main 比对签发响应与当前绑定。资源服务负责验签和业务权限检查。
+4. 受管子进程在同一私有通道收到地址、实例短票、绑定、显示名、授权范围、有效期和智能体开关。Pi MCP 使用 `2026-07-28`，依次执行 `server/discover` 与 `tools/list`。同一绑定复用 Pi 客户端，任务撤下时关闭。短票与工具定义只在有效任务的进程内存中使用。发现结果只向页面返回状态与工具名。
+5. 目录最多缓存五分钟，显式刷新和回到前台时检查，已启用服务在凭据到期前复核授权并续票。`renew` 只能为原任务、原绑定轮换仍有效的短票。到期未续上时 Backend 撤下工具并通知 Main 重新发现，旧许可不复活。停用、切号、断开私有通道、会话失效或授权变化时撤下旧工具，迟到结果无效。目录暂不可用时保留展示并暂停使用，确认撤权或修订冲突则清除相关选择。纯图标变化保留选择。
+
+6. `permission` 只变更当前任务的智能体开关。关闭后重开会换用新的授权标识。仅本机主对话向 Pi Durable 提供延迟工具。通过原审批后，调用前和模型接收结果前各执行一次 `check`。Main 刷新目录并确认原任务、属主、授权和有效期后按请求 ID 返回 `confirmed`。Backend 仅在业务派发前通过已连接的 Pi MCP 客户端执行一次 `tools/list` 核对工具定义。每次获准操作只发送一次 `tools/call`，结果交付阶段不再重新发现。没有明确回执时沿用 Durable 的结果待核对状态。
+7. 原始工具结果只在内存中等待本次交付。回答增量仅发送给已验证的原本机登录会话，公共事件和远端订阅均排除正文。最终回答保存在聊天库的 `local_message_answers` 中，与原助手消息关联并随消息级联删除。本机登录账号通过 `GET /agent/runs/:runId/local-answer` 读取自己对话中的回答，响应禁止缓存。历史查看无需续用原服务授权。通用消息查询不加载该表，远端不能通过同账号审批或读取回答。详见 [UChat](../uchat.md)。
+
+目录样本、替换和撤权场景见 `electron/cloud-services.test.cjs`。实际 Pi 协议次序、版本拒绝、工具隔离与清理见 `server/src/mcp/cloud-services.test.ts`。
 
 ## G08 文件 Workbench 原生边界
 

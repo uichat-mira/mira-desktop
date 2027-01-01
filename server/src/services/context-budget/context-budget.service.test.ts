@@ -1,102 +1,42 @@
-import { describe, expect, it } from "vitest";
-import { contextBudgetService, estimateMessagesTokens } from "./index.js";
-import type { NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
+import { expect, it } from "vitest";
+import { projectConfiguredContextWindow } from "@/agent/configured-context-window";
+import { planInputRoom } from "@/language-models/input-room";
+import { messagesCost } from "./allocation";
+import * as budget from "./index";
 
-const longText = (label: string, count: number) =>
-  Array.from({ length: count }, (_, index) => `${label}-${index}`).join(" ");
-
-const makeMessage = (role: NormalizedChatMessage["role"], content: string) => ({
-  role,
-  content,
+it("exposes estimators without a second policy or packing entry point", () => {
+  expect(budget).not.toHaveProperty("contextBudgetService");
+  expect(budget).not.toHaveProperty("getContextBudgetPolicy");
+  const message = { role: "user" as const, content: "你好" };
+  expect(budget.estimateMessagesTokens([message])).toBe(budget.estimateMessageTokens(message));
+  expect(budget.estimateMessageTokens(message)).toBeGreaterThan(budget.estimateTextTokens(message.content));
 });
 
-describe("contextBudgetService", () => {
-  it("keeps the latest user message while trimming long history", () => {
-    const result = contextBudgetService.pack({
-      policy: "rag-chat",
-      roleType: "llm",
-      model: "qwen2.5:latest",
-      sections: {
-        prefaceMessages: [
-          makeMessage("system", "request context"),
-        ],
-        instructionMessages: [
-          makeMessage("system", "Use context:\n{context}"),
-        ],
-        payloads: [
-          {
-            id: "context",
-            required: true,
-            messages: [
-              makeMessage("system", longText("payload", 2000)),
-            ],
-          },
-        ],
-        historyMessages: Array.from({ length: 20 }, (_, index) => ({
-          role: index % 2 === 0 ? "user" : "assistant",
-          content: longText(`history-${index}`, 500),
-        })),
-        latestUserMessage: {
-          role: "user",
-          content: "What is the answer?",
-        },
-      },
-    });
+it("packs whole exchanges and background against capacity independently of model aliases", () => {
+  const old = [
+    { role: "user" as const, content: "问".repeat(5000) },
+    { role: "assistant" as const, content: "答".repeat(5000) },
+  ];
+  const recent = [
+    { role: "user" as const, content: "上一问" },
+    { role: "assistant" as const, content: "上一答" },
+  ];
+  const latest = { role: "user" as const, content: "继续" };
+  const large = { role: "system" as const, content: "资料".repeat(5000) };
+  const small = { role: "system" as const, content: "说明" };
+  const input = { messages: [...old, ...recent, latest], requestContextMessages: [large, small] };
+  for (const id of ["unlisted", "qwen2.5:relay", "gpt-4o-relay"]) {
+    const model = { id, contextWindow: 0, maxTokens: 16384 };
+    const plan = projectConfiguredContextWindow(input, model);
+    expect(plan.latest).toEqual(latest);
+    expect(plan.history).toEqual(recent);
+    expect(plan.systemPrompt).toBe(small.content);
+    expect(plan.allocation.omitted).toBe(messagesCost([...old, large]));
+    expect(messagesCost([small, ...plan.history, plan.latest])).toBeLessThanOrEqual(planInputRoom(model).inputTokens);
 
-    expect(result.messages.at(-1)).toMatchObject({
-      role: "user",
-      content: "What is the answer?",
-    });
-    expect(result.audit.sections.find((section) => section.name === "history"))
-      .toMatchObject({
-        action: "trimmed",
-      });
-    expect(result.audit.totalEstimatedTokensAfter).toBeLessThanOrEqual(
-      result.audit.maxInputTokens,
-    );
-  });
-
-  it("trims payload sections to the configured context budget", () => {
-    const result = contextBudgetService.pack({
-      policy: "rag-chat",
-      roleType: "llm",
-      model: "qwen2.5:latest",
-      sections: {
-        instructionMessages: [
-          makeMessage("system", "Use context:\n{context}"),
-        ],
-        payloads: [
-          {
-            id: "payload-1",
-            required: true,
-            metadata: { source: "first" },
-            messages: [
-              makeMessage("system", longText("payload-a", 2000)),
-            ],
-          },
-          {
-            id: "payload-2",
-            messages: [
-              makeMessage("system", longText("payload-b", 2000)),
-            ],
-          },
-        ],
-        latestUserMessage: {
-          role: "user",
-          content: "Question",
-        },
-      },
-    });
-
-    expect(result.payloads.length).toBeGreaterThan(0);
-    expect(result.payloads[0]?.id).toBe("payload-1");
-    expect(result.payloads[0]?.metadata).toMatchObject({ source: "first" });
-    expect(result.audit.sections.find((section) => section.name === "payload"))
-      .toMatchObject({
-        action: "trimmed",
-      });
-    expect(estimateMessagesTokens(result.messages)).toBeLessThanOrEqual(
-      result.audit.maxInputTokens,
-    );
-  });
+    const wide = projectConfiguredContextWindow(input, { ...model, contextWindow: 65536 });
+    expect(wide.history).toEqual([...old, ...recent]);
+    expect(wide.systemPrompt).toBe([large.content, small.content].join("\n\n"));
+    expect(wide.allocation.omitted).toBe(0);
+  }
 });

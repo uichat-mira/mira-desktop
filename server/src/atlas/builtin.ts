@@ -7,6 +7,7 @@ import { getSqlite } from "@/db/index.js";
 import { currentLocalChatSession } from "@/services/chujie-observation.service.js";
 import { BuiltinMcp } from "../mcp/builtin.js";
 import type { McpReply } from "../mcp/client.js";
+import { atlasModelPage } from "./model-page.js";
 import type { AtlasHost } from "./host.js";
 import type { AtlasModelSettings } from "./model-config.js";
 
@@ -43,12 +44,13 @@ export function createAtlasBuiltin(host: AtlasHost, settings: AtlasModelSettings
         return error instanceof AtlasError && error.code.startsWith("INDEX_") ? "index" : "host";
       }
     },
+    projectText: atlasModelPage,
     sources(text) {
       try {
         const result = JSON.parse(text) as ReadResponse & { results?: SearchResult[]; ok: boolean };
         if (!result.ok) return [];
-        const locations = result.results?.map(({ documentId, documentVersion, startOffset, endOffset }) =>
-          ({ documentId, version: documentVersion, startOffset, endOffset })) ??
+        const locations = result.results?.map(({ documentId, documentVersion, startOffset, endOffset, text }) =>
+          ({ documentId, version: documentVersion, startOffset, endOffset: Math.min(endOffset, startOffset + text.length) })) ??
           (result.document ? [{ documentId: result.document.id, version: result.document.contentVersion, ...result.range }] : []);
         return locations.filter(isDocumentSource);
       } catch { return []; }

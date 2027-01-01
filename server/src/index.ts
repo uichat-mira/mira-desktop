@@ -47,6 +47,11 @@ import modelConfigRoute from "@/routes/model-config";
 import providerSettingsRoute from "@/routes/provider-settings/index.js";
 import languageModelRoutes from "@/language-models/routes.js";
 import roleRoute from "@/routes/role/index.js";
+import { ScheduleHost } from "@/schedules/host";
+import { registerScheduleExecution } from "@/schedules/execution";
+import { attachScheduleIpc } from "@/schedules/desktop-ipc";
+import scheduleRoute from "@/routes/schedules";
+import { initializeScheduleDatabase } from "@/db/schedule.db";
 import threadRoute from "@/routes/thread/index.js";
 import { installWeixin } from "@/integrations/weixin/routes.js";
 import { installWecomRobots } from "@/integrations/wecom/smart-robot.js";
@@ -57,6 +62,7 @@ import integrationsRoute from "@/routes/integrations/index.js";
 import skillsRoutes from "@/routes/skills/index.js";
 import wecomRoute from "@/routes/integrations/wecom.js";
 import agentRoute from "@/agent/routes.js";
+import { attachCloudServices } from "@/mcp/cloud-services.js";
 import mcpRoutes from "@/mcp/routes.js";
 import {
   initializeExternalMcpDatabase,
@@ -83,7 +89,6 @@ import { migrateImageGeneration } from "@/db/migrate-image-generation.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import { hostNotificationDeliveryService } from "@/services/host-notification-delivery.service.js";
 import { canonicalMessageCleanupService } from "@/services/canonical-message-cleanup.service.js";
-import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
 import { getSqlite, initializeVectorStore } from "@/db";
 import { migrateRetiredDesktopData } from "@/db/retired-desktop-cleanup.js";
 import CONFIG from "@/config";
@@ -161,9 +166,35 @@ const readSwaggerLogo = async () => {
   return fs.readFile(logoPath);
 };
 
+let cloudServices: ReturnType<typeof attachCloudServices> | undefined;
+let scheduleIpc: ReturnType<typeof attachScheduleIpc>;
+function recoverLearning(owner?: number) {
+  void Promise.all([import("./agent/durable-runtime/preference-task"), import("./agent/durable-runtime/chat-transport")])
+    .then(([tasks, chat]) => tasks.recoverPreferences(chat.durableChatStorageRoot(), owner))
+    .catch(() => app.log.warn("Could not check completed preference tasks"));
+}
+
+const scheduleHost = new ScheduleHost({
+  onLogin(owner) {
+    recoverLearning(owner);
+    void import("./agent/durable-runtime/team/host")
+      .then(({ recoverTeams }) => recoverTeams(owner))
+      .catch(() => app.log.warn("Could not resume background teams"));
+  },
+  onStatus: (nextAt) => scheduleIpc?.publish(nextAt),
+  readOnline: () => scheduleIpc?.readOnline() ?? Promise.resolve(false),
+  db: getSqlite,
+  onError: (error, planId) => app.log.warn({
+    planId, error: error instanceof Error ? error.name : "unknown",
+  }, "Schedule admission failed"),
+});
+
 app.setErrorHandler(sendRouteError);
 
 app.addHook("onClose", async () => {
+  cloudServices?.dispose();
+  if (scheduleIpc) scheduleIpc.dispose();
+  else scheduleHost.stop();
   canonicalMessageCleanupService.stop();
   hostNotificationDeliveryService.stop();
   try {
@@ -212,7 +243,6 @@ for (const tool of createComputerUseBrowserTools(computerUseBrowserService, { se
 }
 const ttsService = createTtsService({ artifactRoot: ttsArtifactRoot });
 chatMediaService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
-managedMediaCleanupService.configureRoots({ imageGenerationRoot: imageGenerationArtifactRoot, ttsRoot: ttsArtifactRoot });
 const setupPlugins = async () => {
   const appMeta = getAppMeta();
 
@@ -377,6 +407,7 @@ const setupRoutes = async () => {
   await app.register(languageModelRoutes);
   await app.register(roleRoute);
   await app.register(threadRoute);
+  await app.register(scheduleRoute, { scheduler: scheduleHost });
   installPiChannels(app);
   installWecomRobots(app);
   installFeishuBots(app);
@@ -410,6 +441,7 @@ const setupDatabase = async () => {
   initializeKnowledgeBaseDatabase({ historicalOnly: true });
   initializeRoleDatabase();
   initializeThreadDatabase();
+  initializeScheduleDatabase();
   retireLegacyRemoteRelaySettings();
   configureInvocationRetention({
     maxEntries: CONFIG.HARNESS_RETENTION_MAX_ENTRIES,
@@ -502,6 +534,13 @@ const start = async () => {
     await setupDatabase();
     await setupRoutes();
     await startServer();
+    recoverLearning();
+    registerScheduleExecution(scheduleHost);
+    void scheduleHost.start();
+    scheduleIpc = attachScheduleIpc(scheduleHost);
+    if (process.env.UI_CHAT_CLOUD_IPC_CHILD === "1" && process.send) {
+      cloudServices = attachCloudServices(process);
+    }
     try {
       atlasHost.start(null);
       try {

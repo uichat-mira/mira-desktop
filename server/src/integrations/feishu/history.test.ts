@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -160,6 +161,18 @@ function listPage(items: unknown[], hasMore = false, pageToken?: string) {
 }
 
 describe("Feishu channel_history unit contract (MPC-14)", () => {
+  it("detaches the abort listener on manual disconnect without affecting a newer port", () => {
+    const first = makePort(APP_ID, async () => listPage([]));
+    const next = makePort(APP_ID, async () => listPage([]));
+    expect(getEventListeners(first.controller.signal, "abort")).toHaveLength(1);
+    first.remove();
+    first.remove();
+    expect(getEventListeners(first.controller.signal, "abort")).toHaveLength(0);
+    expect(getEventListeners(next.controller.signal, "abort")).toHaveLength(1);
+    next.controller.abort();
+    expect(getEventListeners(next.controller.signal, "abort")).toHaveLength(0);
+  });
+
   it("registers a read-only internal network tool and allows only native pi_channel exposure", () => {
     installFeishuHistoryTools();
     const def = getToolImplementation("channel_history")!.definition;

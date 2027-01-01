@@ -1,44 +1,35 @@
-import AtlasPage from "@/features/Extensions/Connectors/components/AtlasPage";
-import WenshuPage from "@/features/Extensions/Connectors/components/wenshu/WenshuPage";
-import { Navigate } from "react-router-dom";
-import About from "@/features/Help/About/index";
-import DevelopmentSettings from "@/features/Help/Development/index";
+import { lazyPage } from "./lazyPage";
+import { Navigate, type RouteObject } from "react-router-dom";
 import { DEVELOPMENT_TABS } from "@/features/Help/Development/tabs";
-import CapabilitiesPage from "@/features/Extensions/Capabilities/index";
-import ConnectorsPage from "@/features/Extensions/Connectors/index";
 import StandaloneWorkspace from "@/app/Layouts/StandaloneWorkspace";
-import RemoteAccessSettings from "@/features/MobileAccess/RemoteAccess/index";
-import CloudAccountPage from "@/features/MobileAccess/CloudAccount/index";
-import SkillsPage from "@/features/Extensions/Skills/index";
-import AtlasWorkbench from "@/features/Atlas/index";
 
-export const standaloneRoutes = [
+export const standaloneRoutes: RouteObject[] = [
   {
     path: "mobile-access",
     element: <StandaloneWorkspace />,
     children: [
       { index: true, element: <Navigate to="cloud-account" replace /> },
-      { path: "cloud-account", element: <CloudAccountPage /> },
-      { path: "remote-access", element: <RemoteAccessSettings /> },
+      { path: "cloud-account", ...lazyPage(() => import("@/features/MobileAccess/CloudAccount/index")) },
+      { path: "remote-access", ...lazyPage(() => import("@/features/MobileAccess/RemoteAccess/index")) },
     ],
   },
   {
     path: "atlas",
     element: <StandaloneWorkspace />,
-    children: [{ index: true, element: <AtlasWorkbench /> }],
+    children: [{ index: true, ...lazyPage(() => import("@/features/Atlas/index")) }],
   },
   {
     path: "help",
     element: <StandaloneWorkspace />,
     children: [
       { index: true, element: <Navigate to="about" replace /> },
-      { path: "about", element: <About /> },
+      { path: "about", ...lazyPage(() => import("@/features/Help/About/index")) },
       {
         path: "development",
-        element: <DevelopmentSettings />,
+        ...lazyPage(() => import("@/features/Help/Development/index")),
         children: [
           { index: true, element: <Navigate to={DEVELOPMENT_TABS[0].path} replace /> },
-          ...DEVELOPMENT_TABS.map(({ path, Page }) => ({ path, element: <Page /> })),
+          ...DEVELOPMENT_TABS.map(({ path, load }) => ({ path, ...lazyPage(load) })),
         ],
       },
     ],
@@ -48,12 +39,12 @@ export const standaloneRoutes = [
     element: <StandaloneWorkspace />,
     children: [
       { index: true, element: <Navigate to="capabilities" replace /> },
-      { path: "capabilities", element: <CapabilitiesPage /> },
-      { path: "connectors", element: <ConnectorsPage /> },
-      { path: "connectors/atlas", element: <AtlasPage /> },
-      { path: "connectors/wenshu/:format?", element: <WenshuPage /> },
+      { path: "capabilities", ...lazyPage(() => import("@/features/Extensions/Capabilities/index")) },
+      { path: "connectors", ...lazyPage(() => import("@/features/Extensions/Connectors/index")) },
+      { path: "connectors/atlas", ...lazyPage(() => import("@/features/Extensions/Connectors/components/AtlasPage")) },
+      { path: "connectors/wenshu/:format?", ...lazyPage(() => import("@/features/Extensions/Connectors/components/wenshu/WenshuPage")) },
       { path: "mcp", element: <Navigate to="/extensions/connectors" replace /> },
-      { path: "skills", element: <SkillsPage /> },
+      { path: "skills", ...lazyPage(() => import("@/features/Extensions/Skills/index")) },
       { path: "tools", element: <Navigate to="/extensions/capabilities" replace /> },
     ],
   },

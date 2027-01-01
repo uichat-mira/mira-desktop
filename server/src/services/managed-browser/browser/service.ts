@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
-import type { BrowserActInput, BrowserArtifact, BrowserAssertInput, BrowserAssertion, BrowserInspectInput, BrowserNavigateInput, BrowserTabSelectInput, BrowserTabsListInput, BrowserToolError, BrowserToolResult, BrowserWaitInput } from "./types.js";
+import type { BrowserActInput, BrowserArtifact, BrowserAssertInput, BrowserInspectInput, BrowserNavigateInput, BrowserTabSelectInput, BrowserTabsListInput, BrowserToolError, BrowserToolResult, BrowserWaitInput } from "./types.js";
 import { BrowserActionTimeoutError, BrowserTabNotFoundError, BrowserTabPolicyError } from "../session/manager.js";
 import type { BrowserPage, BrowserSessionManager, ManagedBrowserSession } from "../session/manager.js";
 
@@ -479,12 +478,20 @@ export class BrowserService {
       }
 
       while (Date.now() < deadline) {
-        const next = await withinDeadline(() => state(session));
+        // A document swap can invalidate the JS world between the aria
+        // snapshot and the text read. Only text/URL waits span documents.
+        const next = await withinDeadline(() => state(session)).catch((cause: unknown) => {
+          if (!(cause instanceof Error) ||
+              !cause.message.includes("Execution context was destroyed, most likely because of a navigation")) {
+            throw cause;
+          }
+          latestObservations.delete(session);
+          return undefined;
+        });
         lastObserved = next;
-        const matched = condition.kind === "text"
+        if (next && (condition.kind === "text"
           ? next.observation.visibleText.includes(condition.value)
-          : next.url === condition.value;
-        if (matched) {
+          : next.url === condition.value)) {
           return {
             ok: true, sessionId: input.sessionId, invocationId,
             page: resultPage(),

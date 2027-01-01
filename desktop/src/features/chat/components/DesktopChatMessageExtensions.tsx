@@ -16,6 +16,10 @@ import { getChatMediaPreviewUrl } from "@/shared/api/thread";
 import type { ChatMessage } from "@/shared/uchat/core";
 import type { UChatMessageExtensionProps } from "@/shared/uchat/ui";
 import { autoReadEnabled, AUTO_READ_CHANGED, REPLY_COMPLETED } from "@/shared/lib/autoRead";
+import { CloudChatOutput } from "./CloudChatOutput";
+import { MemoryChatOutput } from "./MemoryChatOutput";
+import { ScheduleProposalOutput } from "./ScheduleProposalOutput";
+import { TeamReportOutput } from "../team/BackgroundTeams";
 import { SkillReportOutput } from "./SkillReportOutput";
 
 const actionButtonClassName =
@@ -291,6 +295,8 @@ function ChatMediaAudioAction({ message }: { message: ChatMessage }) {
 export function DesktopChatMessageExtensions({
   message,
   placement,
+  copyText,
+  onRequestLayout,
   onPreviewImage,
 }: UChatMessageExtensionProps) {
   if (placement === "content") {
@@ -301,6 +307,10 @@ export function DesktopChatMessageExtensions({
           onPreviewImage={onPreviewImage}
         />
         <SkillReportOutput message={message} />
+        <TeamReportOutput message={message} onRequestLayout={onRequestLayout} />
+        <ScheduleProposalOutput message={message} />
+        <CloudChatOutput message={message} copyText={copyText} onRequestLayout={onRequestLayout} />
+        <MemoryChatOutput message={message} onRequestLayout={onRequestLayout} />
       </>
     );
   }

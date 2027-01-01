@@ -61,7 +61,7 @@ export async function prepareDurableImageMessages(messages:NormalizedChatMessage
 
 /** The existing chat policy retains only current-turn attachments; historical
  * text is passive context. Pi owns multimodal submission and wire encoding. */
-export function projectDurableContext(state:ConfiguredContextInput,model:ContextModel,skillInstructions?:string){
+export function projectDurableContext(state:ConfiguredContextInput,model:ContextModel,skillInstructions?:string,renderMemory?:(remaining:number)=>string){
   if(state.messages.some(m=>m.parts?.some(p=>p.type==="file")))throw Error("Durable document attachments are not supported.");
   const messages=trimHistoricalAttachmentsForProvider(state.messages).filter(m=>m.requestContextScope!=="agent-execution");
   // Expand a copy before budgeting so history, attachments and the persisted request stay intact.
@@ -74,7 +74,7 @@ export function projectDurableContext(state:ConfiguredContextInput,model:Context
       ...(current.parts?.length ? { parts: [{ type: "text" as const, text: prefix }, ...current.parts] } : {}),
     };
   }
-  const {systemPrompt,latest,history}=projectConfiguredContextWindow({...state,messages},model,true);
+  const {systemPrompt,latest,history,prefaceBudget,prefaceShares,allocation,deficit}=projectConfiguredContextWindow({...state,messages},model,true,renderMemory);
   let prompt:UserMessage["content"]=getNormalizedMessageText(latest)||latest.content;
   if(latest.parts?.some(p=>p.type==="image")){
     if(!model.input.includes("image"))throw Error("Configured Main model does not declare image input support.");
@@ -89,5 +89,5 @@ export function projectDurableContext(state:ConfiguredContextInput,model:Context
     if (m.role !== "assistant") throw Error("Unsupported historical role.");
     return {role:"assistant",content:[{type:"text",text:messageText(m)}],api:model.api,provider:model.provider,model:model.id,timestamp:0,stopReason:"stop",usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
   });
-  return {systemPrompt,prompt,history:nativeHistory};
+  return {systemPrompt,prompt,history:nativeHistory,prefaceBudget,prefaceShares,allocation,deficit};
 }

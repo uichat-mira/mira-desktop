@@ -18,6 +18,14 @@ import {
 import { SessionState } from "@/shared/types/auth";
 import { getCurrentUser } from "@/shared/api/auth";
 import { revokeDesktopBrowserScope } from "@/shared/platform/desktopBrowser";
+import { getCloudAccount } from "@/shared/platform/cloudAccount";
+import { syncScheduleSession } from "@/shared/platform/desktopRuntime";
+
+function publishLocalSession(token: string | null) {
+  // IPC failures cannot change the local login. Never log the bearer or IPC arguments.
+  void getCloudAccount()?.setLocalSession(token).catch(() => console.warn("[Mira ID] Session sync failed"));
+  void syncScheduleSession(token).catch(() => console.warn("[Schedules] Session sync failed"));
+}
 
 type AuthContextValue = {
   session: SessionState | null;
@@ -53,6 +61,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const logout = useCallback((message = "") => {
     sessionRevisionRef.current += 1;
     tokenRef.current = null;
+    publishLocalSession(null);
     void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
     clearSessionFromStorage();
     setSession(null);
@@ -62,6 +71,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const login = useCallback((nextSession: SessionState) => {
     sessionRevisionRef.current += 1;
     if (tokenRef.current !== nextSession.token) {
+      if (tokenRef.current) publishLocalSession(null);
       void revokeDesktopBrowserScope().catch((error) => console.error("[Browser scope revoke]", error));
       tokenRef.current = nextSession.token;
     }
@@ -87,33 +97,33 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [logout]);
 
   useEffect(() => {
-    let mounted = true;
+    const validation = new AbortController();
     const currentToken = session?.token;
     const validationRevision = sessionRevisionRef.current;
 
     const validateCurrentSession = async () => {
       if (!currentToken) {
-        if (mounted) {
-          setIsCheckingSession(false);
-        }
+        if (validationRevision === 0) publishLocalSession(null);
+        setIsCheckingSession(false);
         return;
       }
 
       try {
-        const { user } = await getCurrentUser();
+        const { user } = await getCurrentUser(validation.signal);
 
-        if (mounted && sessionRevisionRef.current === validationRevision) {
+        if (!validation.signal.aborted && sessionRevisionRef.current === validationRevision) {
           login({
             token: currentToken,
             user,
           });
+          publishLocalSession(currentToken);
         }
       } catch {
-        if (mounted && sessionRevisionRef.current === validationRevision) {
+        if (!validation.signal.aborted && sessionRevisionRef.current === validationRevision) {
           logout("登录状态已过期，请重新登录。");
         }
       } finally {
-        if (mounted) {
+        if (!validation.signal.aborted) {
           setIsCheckingSession(false);
         }
       }
@@ -121,9 +131,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     void validateCurrentSession();
 
-    return () => {
-      mounted = false;
-    };
+    // Cancel stale /me responses, including 401s from a previous login. Closing a
+    // renderer does not log the user out of the background scheduler.
+    return () => validation.abort();
   }, [login, logout, session?.token]);
 
   const value = useMemo(

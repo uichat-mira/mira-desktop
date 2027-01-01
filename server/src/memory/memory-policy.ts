@@ -39,7 +39,7 @@ const mergeSources = (sources: MemorySource[], source: MemorySource) => {
   return next;
 };
 
-const isValidContent = (value: string) => {
+export const isValidContent = (value: string) => {
   const normalized = value.trim();
   return (
     normalized.length >= MIN_CONTENT_LENGTH &&
@@ -53,6 +53,7 @@ export const validateMemoryPatchProposals = (input: {
   existing: MemoryRecord[];
   source: MemorySource;
   now?: string;
+  automatic?: boolean;
 }): ValidatedMemoryPatch[] => {
   const now = input.now ?? new Date().toISOString();
   const existingById = new Map(input.existing.map((record) => [record.id, record]));
@@ -75,6 +76,11 @@ export const validateMemoryPatchProposals = (input: {
       continue;
     }
 
+    if (input.automatic && proposal.operation !== "create") {
+      const target = existingById.get(proposal.targetId);
+      if (target && (target.kind === "preference" || target.kind === "constraint")) continue;
+    }
+
     if (proposal.operation === "delete") {
       const target = existingById.get(proposal.targetId);
       if (!target || touchedIds.has(target.id)) continue;
@@ -92,10 +98,7 @@ export const validateMemoryPatchProposals = (input: {
     const normalizedContent = normalizeContent(content);
 
     if (proposal.operation === "create") {
-      if (
-        existingContents.has(normalizedContent) ||
-        acceptedContents.has(normalizedContent)
-      ) {
+      if (existingContents.has(normalizedContent) || acceptedContents.has(normalizedContent)) {
         continue;
       }
       acceptedContents.add(normalizedContent);

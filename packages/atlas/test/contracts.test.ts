@@ -8,7 +8,7 @@ import {
   createEmbeddingFromEnv,
 } from '../src/embeddings.ts';
 import { AtlasError } from '../src/errors.ts';
-import { tokenize } from '../src/tokenizer.ts';
+import { tokenize } from '../src/index.ts';
 
 test('CJK tokenizer keeps deterministic bigrams and Latin words', () => {
   assert.deepEqual(tokenize('备份保留 14 天'), ['备份', '份保', '保留', '14', '天']);

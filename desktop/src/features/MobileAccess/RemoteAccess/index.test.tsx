@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import RemoteAccessSettings from "./index";
+
+vi.mock("@/app/providers/AuthProvider", () => ({
+  useAuth: () => ({
+    session: { token: "local-account", user: { id: 7, username: "owner", role: "user" } },
+    isCheckingSession: false,
+  }),
+}));
 
 const apiMocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -212,7 +219,7 @@ describe("RemoteAccessSettings", () => {
     expect(screen.getByText("继续使用 Mira 认证")).toBeInTheDocument();
   });
 
-  it("disables Direct actions while Mira Cloud owns remote access", async () => {
+  it("disables Direct actions while Mira ID owns remote access", async () => {
     apiMocks.get.mockResolvedValue({
       ...readySnapshot,
       cloudRemoteAccess: { mode: "signed_in", directAllowed: false },
@@ -221,7 +228,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "远程访问由 Mira Cloud 提供。退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。",
+        "退出 Mira ID 后，才能继续使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -230,9 +237,9 @@ describe("RemoteAccessSettings", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "配对新设备" }),
-    ).toHaveAttribute("title", "Mira Cloud 登录期间不能配对 Tailscale Direct 设备");
+    ).toHaveAttribute("title", "Mira ID 登录期间不能配对 Tailscale Direct 设备");
     expect(screen.queryByText("可访问")).not.toBeInTheDocument();
-    expect(screen.getByText("由 Mira Cloud 接管")).toBeInTheDocument();
+    expect(screen.getByText("Mira ID 已登录")).toBeInTheDocument();
   });
 
   it("fails closed while the Cloud session is restoring or unknown", async () => {
@@ -244,7 +251,7 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "正在确认 Mira Cloud 会话，Tailscale Direct 暂不可用。",
+        "正在确认 Mira ID 会话，Tailscale Direct 暂不可用。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
@@ -258,20 +265,23 @@ describe("RemoteAccessSettings", () => {
 
     expect(
       await screen.findByText(
-        "无法确认 Mira Cloud 会话状态，Tailscale Direct 已暂停。",
+        "无法确认 Mira ID 会话状态，Tailscale Direct 已暂停。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();
   });
 
   it("refreshes the authoritative mode when the native Cloud identity changes", async () => {
-    let notify: (() => void) | undefined;
+    const listeners = new Set<(state: Record<string, unknown>) => void>();
+    const session = {
+      status: "signed_in", account: { id: "a", username: "owner" },
+      scopes: [], localOwnerBound: true, permissionsConfigured: false,
+    };
     window.cloudAccount = {
-      subscribe: (listener: () => void) => {
-        notify = listener;
-        return () => {
-          notify = undefined;
-        };
+      status: async () => ({ ...session, status: "signed_out", account: null }),
+      subscribe: (listener: (state: Record<string, unknown>) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
       },
     } as unknown as NonNullable<Window["cloudAccount"]>;
     apiMocks.get
@@ -284,11 +294,13 @@ describe("RemoteAccessSettings", () => {
     render(<RemoteAccessSettings />);
     expect(await screen.findByText("可访问")).toBeInTheDocument();
 
-    notify?.();
+    act(() => listeners.forEach(listener => listener(session)));
+    expect(await screen.findByText("请在「Mira ID」重试云中继。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /设置云中继|开启云中继|关闭云中继/ })).toBeNull();
 
     expect(
       await screen.findByText(
-        "远程访问由 Mira Cloud 提供。退出 Mira Cloud 登录后，才能继续使用 Tailscale Direct。",
+        "退出 Mira ID 后，才能继续使用 Tailscale 直连。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "启用 Tailscale" })).toBeDisabled();

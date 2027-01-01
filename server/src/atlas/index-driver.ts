@@ -3,10 +3,10 @@ import { Worker } from "node:worker_threads";
 import { AtlasError, type EmbeddingProvider } from "@ui-chat-mira/atlas";
 import type { IndexInput, ToHost, ToIndex } from "./index-channel.js";
 
-declare const __ATLAS_BUNDLED__: boolean;
+declare const __SERVER_BUNDLED__: boolean;
 
 export async function driveIndex(dbPath: string, provider: EmbeddingProvider, signal: AbortSignal): Promise<boolean> {
-  const entry = typeof __ATLAS_BUNDLED__ !== "undefined" && __ATLAS_BUNDLED__
+  const entry = typeof __SERVER_BUNDLED__ !== "undefined" && __SERVER_BUNDLED__
     ? path.join(__dirname, "atlas-index.cjs")
     : new URL("./index-worker.ts", import.meta.url);
   const cancelled = new Int32Array(new SharedArrayBuffer(4));

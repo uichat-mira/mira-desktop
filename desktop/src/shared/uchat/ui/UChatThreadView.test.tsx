@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { VirtuosoMockContext } from "react-virtuoso";
 import assert from "node:assert/strict";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -162,18 +163,18 @@ test("UChatThreadView keeps attachments functional in the compact user message e
           parts: [
             { type: "text", text: "question" },
             {
-              type: "image",
-              source: "/attachments/diagram.png",
-              name: "diagram.png",
-              mimeType: "image/png",
-              assetId: "image-1",
-            },
-            {
               type: "file",
               source: "/attachments/report.pdf",
               name: "report.pdf",
               mimeType: "application/pdf",
               assetId: "file-1",
+            },
+            {
+              type: "image",
+              source: "/attachments/diagram.png",
+              name: "diagram.png",
+              mimeType: "image/png",
+              assetId: "image-1",
             },
           ],
         }),
@@ -212,6 +213,8 @@ test("UChatThreadView keeps attachments functional in the compact user message e
 
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   assert.equal(screen.queryByRole("img", { name: "diagram.png" }), null);
+  fireEvent.change(editor, { target: { value: "edited after removal" } });
+  assert.equal(screen.queryByRole("img", { name: "diagram.png" }), null);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await waitFor(() => {
@@ -222,10 +225,40 @@ test("UChatThreadView keeps attachments functional in the compact user message e
     | undefined;
   assert.deepEqual(submittedParts?.[0], {
     type: "text",
-    text: "first line\nsecond line\nthird line",
+    text: "edited after removal",
   });
   assert.equal(submittedParts?.some((part) => part.type === "image"), false);
   assert.equal(submittedParts?.some((part) => part.type === "file"), true);
+});
+
+test("image labels survive editing when the source has no filename", async () => {
+  const message = baseUserMessage({
+    parts: [
+      { type: "text", text: "question" },
+      { type: "image", source: "/attachments/", name: " " },
+      { type: "image", source: "/attachments/report.png?version=2" },
+    ],
+  });
+  render(
+    <UChatThreadView
+      activeThreadId="thread-1" title="Thread" messages={[message]}
+      composer={{ text: "", attachments: [] }} runStatus={{ type: "idle" }}
+      threadStatus="ready" capabilities={{ composerActions: [], messagePresentation: {} }}
+      placeholder="Type" isSendDisabled={false} onComposerTextChange={vi.fn()}
+      onComposerAttachmentsChange={vi.fn()} onSend={vi.fn()} onEditUserMessage={vi.fn()}
+      onComposerAction={vi.fn()} threadContextTags={[]} resolveAttachmentSource={(value) => value}
+    />,
+  );
+  expect(screen.getByRole("img", { name: "Image attachment" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByText("Image attachment")).toBeInTheDocument();
+  expect(screen.getByText("report.png")).toBeInTheDocument();
+  try {
+    await act(async () => { await i18n.changeLanguage("zh-CN"); });
+    expect(screen.getByText("图片附件")).toBeInTheDocument();
+  } finally {
+    await act(async () => { await i18n.changeLanguage("en-US"); });
+  }
 });
 
 function threadView(id: string, loading = false) {
@@ -310,6 +343,47 @@ test("welcome submission slides only the composer from its measured position", (
   } finally {
     if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
     else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
+});
+
+test("late scroll events from following a reply do not hide its new receipt or pull a reader back", () => {
+  vi.useFakeTimers();
+  try {
+    const { container, rerender } = render(threadView("a"));
+    const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
+    let height = 1200, top = 0;
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: () => height },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, height - 400); } },
+    });
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 800);
+    // The receipt is measured after the previous frame scrolled to the old
+    // bottom, before the browser reports that programmatic scroll.
+    height += 100;
+    rerender(threadView("a"));
+    fireEvent.scroll(viewport);
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 900);
+
+    // Chromium can anchor down by 50px when the next turn adds 148px,
+    // dispatching scroll before the first scheduled tail frame.
+    height += 148;
+    rerender(threadView("a"));
+    viewport.scrollTop = 950;
+    fireEvent.scroll(viewport);
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 1048);
+
+    viewport.scrollTop = 620;
+    fireEvent.scroll(viewport);
+    height += 100;
+    rerender(threadView("a"));
+    act(() => vi.advanceTimersByTime(32));
+    assert.equal(top, 620);
+  } finally {
+    vi.useRealTimers();
   }
 });
 
@@ -905,7 +979,7 @@ test("Durable approval is reachable with exact identity even when activity is co
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"running"}} threadStatus="ready"
     capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
-    agent={{enabled:true,onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
+    agent={{onApprove,onReject:()=>Promise.resolve()}} threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
   const group=screen.getByRole("button",{name:"Activity · 2"});
   assert.ok(container.querySelector('[data-durable-status="approval_wait"]'));
   fireEvent.click(group);
@@ -934,12 +1008,16 @@ test("Durable direct answer does not create extra activity, legacy trace or sett
 test("Durable terminal failure is expressed once without the redundant legacy failure card",()=>{
   render(<UChatThreadView activeThreadId="thread-1" title="Thread" messages={[baseAssistantMessage({
     status:"error",metadata:{agent:{runtime:"durable",status:"failed",runId:"native-run"}},
-    parts:[{type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}}],
+    parts:[
+      {type:"data",name:"durable-activity",value:{id:"thinking:1",kind:"model_thinking",conversationId:1,entryId:1,committed:true,text:"Checking before failure."}},
+      {type:"data",name:"durable-activity",value:{id:"outcome:run",conversationId:1,kind:"run_outcome",status:"unanswered",effectsUncertain:false}},
+    ],
   })]} composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
     capabilities={{composerActions:[],messagePresentation:{}}} placeholder="Type" isSendDisabled={false}
     onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}} onComposerAction={()=>{}}
     threadContextTags={[]} resolveAttachmentSource={v=>v}/>);
-  assert.ok(screen.getByText("Task ended without an answer"));
+  expect(screen.getByText("Task ended without an answer")).toBeVisible();
+  expect(screen.getByText("Checking before failure.")).toBeVisible();
   assert.equal(screen.queryByText("Agent failed"),null);
 });
 
@@ -963,6 +1041,30 @@ test("Durable workspace links use the resource slot; external links and literal 
   assert.deepEqual(onReference.mock.calls,[[{id:"assistant-1",threadId:"thread-1"},"#mira-workspace/%E6%8A%A5%E5%91%8A%201.svg"]]);
   assert.ok(screen.getByRole("button",{name:"Website"}).hasAttribute("data-streamdown"));
   assert.equal(screen.queryByRole("button",{name:"literal"}),null);
+});
+
+test("web links use the host slot alongside workspace references in durable Markdown", async () => {
+  const handle = vi.fn();
+  render(<UChatThreadView
+    activeThreadId="thread-1" title="Thread"
+    messages={[baseAssistantMessage({parts:[
+      {type:"data",name:"durable-binding",value:{runId:"run-1"}},
+      {type:"text",id:"native:1",text:"[Report](#mira-workspace/report.svg) [Docs](https://example.org/doc?q=1#title)"},
+    ]})]}
+    composer={{text:"",attachments:[]}} runStatus={{type:"idle"}} threadStatus="ready"
+    capabilities={{composerActions:[],messagePresentation:{}}}
+    placeholder="Type" isSendDisabled={false}
+    onComposerTextChange={()=>{}} onComposerAttachmentsChange={()=>{}} onSend={()=>{}}
+    threadContextTags={[]} resolveAttachmentSource={value=>value}
+    slots={{
+      WorkspaceReferenceLink:({href,children})=><span data-reference={href}>{children}</span>,
+      WebLink:({href,threadId,children})=><button onClick={()=>handle(threadId,href)}>{children}</button>,
+    }}
+  />);
+  fireEvent.click(await screen.findByRole("button",{name:"Docs"}));
+  expect(handle).toHaveBeenCalledWith("thread-1","https://example.org/doc?q=1#title");
+  expect(screen.getByText("Report")).toHaveAttribute("data-reference","#mira-workspace/report.svg");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("SMOKE-01 hides only the active assistant actions until settlement, including restored approval", () => {
@@ -1103,10 +1205,14 @@ test("native live generation remains visible after public prose and disappears a
     id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false
   }}],false));
   expect(screen.queryByText("Checking")).toBeNull();
-  expect(screen.getByText("Checked")).toBeVisible();
+  const header = screen.getByRole("button", { name: "Task completed" });
+  expect(header).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Checked")).not.toBeVisible();
   expect(screen.getByText("Checked").closest("[data-uchat-process-viewport]")).toBe(processWindow);
   expect(screen.getByText("Done").closest("[data-uchat-process-viewport]")).toBeNull();
   expect(screen.getByText("Done")).toBeVisible();
+  fireEvent.click(header);
+  expect(screen.getByText("Checked")).toBeVisible();
   rerender(view([{type:"text",id:"entry:8:0",text:"Finished."},{type:"data",name:"durable-activity",value:{id:"outcome:run",kind:"run_outcome",conversationId:1,status:"answered",answerEntryId:8,effectsUncertain:false}}],false));
   expect(screen.queryByText("Model generating…")).toBeNull();
   expect(screen.queryByText("Waiting to retry…")).toBeNull();
@@ -1117,6 +1223,7 @@ test("native live generation remains visible after public prose and disappears a
 test("disclosure choices survive thread remount and stay scoped to native run", () => {
   const parts: ChatMessage["parts"] = [
     {type:"text",id:"entry:3:0",text:"Preparing."},
+    {type:"data",name:"durable-activity",value:{id:"thinking:3",kind:"model_thinking",conversationId:1,entryId:3,committed:true,text:"Checking tools."}},
     {type:"data",name:"durable-activity",value:{id:"tool:4",kind:"tool",conversationId:1,taskId:4,callId:"call-4",toolId:"delegate_task",status:"completed"}},
     {type:"data",name:"durable-activity",value:{id:"child:5",kind:"child",conversationId:5,taskId:4,parentConversationId:1,parentTaskId:4,status:"completed"}},
     {type:"data",name:"durable-activity",value:{id:"tool:7",kind:"tool",conversationId:5,taskId:7,parentConversationId:1,parentTaskId:4,callId:"call-7",toolId:"read",status:"completed"}},
@@ -1133,6 +1240,7 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   const header=()=>screen.getByRole("button",{name:"Task completed"});
   const group=()=>screen.getByRole("button",{name:/^Activity · 3/});
   const child=()=>screen.getByRole("button",{name:"Collaborator 1 · Completed"});
+  expect(header()).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(header()); fireEvent.click(child());
   expect(screen.getByText("Read file")).toBeVisible();
   fireEvent.click(group());
@@ -1147,6 +1255,7 @@ test("disclosure choices survive thread remount and stay scoped to native run", 
   expect(group()).toHaveAttribute("aria-expanded","false");
   fireEvent.click(group());
   expect(child()).toHaveAttribute("aria-expanded","true");
+  expect(screen.getByText("Checking tools.")).toBeVisible();
   expect(screen.getByText("Read file")).toBeVisible();
 });
 
@@ -1168,7 +1277,7 @@ test("unchanged history avoids repeated row work during live output, without fre
       capabilities={capabilities} placeholder="Type" isSendDisabled={false}
       onComposerTextChange={noop} onComposerAttachmentsChange={noop} onSend={noop} onComposerAction={noop}
       threadContextTags={[]} resolveAttachmentSource={identity} slots={slots}
-      agent={{enabled:true,running:true,onApprove}} onRegenerate={onRegenerate}/>;
+      agent={{running:true,onApprove}} onRegenerate={onRegenerate}/>;
   const {rerender}=render(view(current,""));
   const node=screen.getByText("Stable historical answer.");
   Extension.mockClear();
@@ -1223,7 +1332,12 @@ test("one process viewport spans thinking, public commentary and later tools, ex
   const {container,rerender} = render(view(true));
   const viewport = container.querySelector("[data-uchat-process-viewport]")!;
   for (const running of [true,false]) {
-    if (!running) rerender(view(false));
+    if (!running) {
+      rerender(view(false));
+      expect(viewport).not.toBeVisible();
+      expect(screen.getByText("Final standings.")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Task completed" }));
+    }
     expect(container.querySelectorAll("[data-uchat-process-viewport]")).toHaveLength(1);
     expect(viewport).toBeVisible();
     expect(viewport).toContainElement(screen.getByText("I will check the standings."));
@@ -1231,4 +1345,92 @@ test("one process viewport spans thinking, public commentary and later tools, ex
     expect(viewport.querySelectorAll("[data-durable-activity-id]")).toHaveLength(2);
     expect(viewport).not.toContainElement(screen.getByText("Final standings."));
   }
+});
+
+test("long histories mount a window and resolve exact offscreen focus only once", async () => {
+  const messages = Array.from({ length: 501 }, (_, i) => baseAssistantMessage({
+    id: "m" + i, threadId: "A", parentId: "p" + i,
+    parts: [
+      { type: "text", id: "entry:1:0", text: "Reply " + i },
+      { type: "data", name: "durable-activity", value: {
+        id: "outcome:" + i, conversationId: 1, kind: "run_outcome",
+        status: "answered", answerEntryId: 1, effectsUncertain: false,
+      } },
+    ],
+  }));
+  const focus = { threadId: "A", requestId: 1, messageId: "m31", textId: "entry:1:0" };
+  const view = (request?: typeof focus, list = messages) => (
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={list} focus={request} />
+    </VirtuosoMockContext.Provider>
+  );
+  const { container, rerender } = render(view());
+  const row = (id: string) => container.querySelector('[data-uchat-message-id="' + id + '"]');
+  await waitFor(() => expect(row("m500")).toBeInTheDocument());
+  expect(row("m31")).toBeNull();
+  expect(container.querySelectorAll("[data-uchat-message-id]").length).toBeLessThan(25);
+  rerender(view(focus));
+  await waitFor(() => expect(row("m31")?.querySelector('[data-durable-text-id="entry:1:0"]')).toHaveFocus());
+  const input = screen.getByPlaceholderText("Type");
+  input.focus();
+  rerender(view({ ...focus }, [...messages, baseAssistantMessage({ id: "m501", threadId: "A" })]));
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(document.activeElement).toBe(input);
+  rerender(view({ ...focus, requestId: 2, messageId: "m480" }));
+  rerender(threadView("B"));
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(document.activeElement).not.toHaveTextContent("Reply 480");
+});
+
+test("an initial trajectory jump waits until the measured row becomes visible", async () => {
+  const messages = Array.from({ length: 80 }, (_, i) => baseAssistantMessage({
+    id: "cold-" + i, threadId: "A", parentId: "parent-" + i,
+  }));
+  const { container } = render(
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={messages}
+        focus={{ threadId: "A", messageId: "cold-12", requestId: 2 }} />
+    </VirtuosoMockContext.Provider>,
+  );
+  const viewport = container.querySelector<HTMLElement>("[aria-busy]")!;
+  viewport.style.visibility = "hidden";
+  const row = await waitFor(() => {
+    const item = container.querySelector('[data-uchat-message-id="cold-12"]');
+    expect(item).toBeInTheDocument();
+    return item!;
+  });
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(row).not.toHaveFocus();
+  viewport.style.visibility = "visible";
+  await waitFor(() => expect(row).toHaveFocus());
+});
+
+test("recycling an edited row keeps the draft and removed images without taking focus", async () => {
+  const messages = Array.from({ length: 90 }, (_, i) => baseAssistantMessage({
+    id: "m" + i, threadId: "A", parentId: "p" + i,
+  }));
+  messages.push(baseUserMessage({
+    id: "editing", threadId: "A", parts: [
+      { type: "text", text: "original" },
+      { type: "image", name: "draft.png", source: "/draft.png", mimeType: "image/png", assetId: "img" },
+    ],
+  }));
+  const submit = vi.fn();
+  const view = (focus?: { threadId: string; messageId: string; requestId: number }) => (
+    <VirtuosoMockContext.Provider value={{ viewportHeight: 600, itemHeight: 96 }}>
+      <UChatThreadView {...threadView("A").props} messages={messages} focus={focus} onEditUserMessage={submit} />
+    </VirtuosoMockContext.Provider>
+  );
+  const { container, rerender } = render(view());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.change(screen.getByPlaceholderText("Edit"), { target: { value: "keep this draft" } });
+  rerender(view({ threadId: "A", messageId: "m4", requestId: 1 }));
+  await waitFor(() => expect(screen.queryByPlaceholderText("Edit")).toBeNull());
+  // Bring the edited row back with a jump to its neighbor.
+  rerender(view({ threadId: "A", messageId: "m89", requestId: 2 }));
+  await waitFor(() => expect(container.querySelector('[data-uchat-message-id="m89"]')).toHaveFocus());
+  expect(screen.getByPlaceholderText("Edit")).toHaveValue("keep this draft");
+  expect(screen.queryByRole("img", { name: "draft.png" })).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
 });

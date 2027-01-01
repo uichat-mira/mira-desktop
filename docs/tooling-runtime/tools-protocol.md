@@ -178,6 +178,12 @@ grep   content query   -> matching content locations
 
 Canonical Tool 的 `offset / limit / nextOffset` 是单次上下文预算与 continuation，不是最终能力上限。默认 ignore 规则允许通过显式 `includeIgnored` 覆盖，但 workspace/symlink authority 不因此放宽。
 
+模型用 `read` 读普通文本、Skill 资源或已授权的定时来源时，先按请求的行数取窗口，再用宿主提供的剩余空间、Harness JSON 投影、Pi 输出字节与行数限制校验整页。范围、转义字符和续读坐标都占空间。能放完整行时优先返回整行。一行过长时按 UTF-16 列分开，保留完整码点。下一页以原 `path` 加 `cursor: nextCursor` 读取，不再传 `offset`。只有落在行边界时才提供兼容的 `nextOffset`。来源变更或单页连必要字段都放不下时显式报错。游标只记录位置与版本，每次仍须通过原文件、资源或任务的访问检查。
+
+内置知屿搜索保留放得下的完整命中，剩余命中以 `continuations` 提供含来源、版本与分块的 `atlas_read` 参数。原文页按实际交付的 `range` 引用，用绝对 `start_offset` 和同一版本续读。若连引用都放不下则明确失败。既有图像数量、字节与格式限制继续生效，Pi 适配后的整组图片、说明和回执合计放不下时，不发送任何像素并明确告知模型，避免重做已执行的操作。
+
+通用外部 MCP 未约定续读协议时，若成功结果经 Harness 裁剪或超过单页预算，原生模型只收到 `status: completed` 和 `truncated: true` 的完整回执。已完成动作不重放，不伪造游标。可分页的只读查询沿用连接器原生参数。
+
 历史 `read_open` 仅作为迁移期兼容入口保留，不进入新的 Agent exposure；待已验证的 persisted/runtime consumer 迁移完成后删除。
 
 ### External MCP Projected Tool

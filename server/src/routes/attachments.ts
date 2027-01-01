@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { getAuthUserFromRequest } from "@/db/auth.db.js";
 import { attachmentStorageService, MAX_CHAT_ATTACHMENT_BYTES } from "@/services/attachment-storage.service.js";
+import { registerStorageOwner } from "@/services/storage-expiry.js";
 import { parseChatFilePart } from "@/services/chat-file-context.service.js";
 import { success } from "@/utils/index.js";
 import { badRequest, routeHandler, unauthorized } from "@/utils/route-errors.js";
@@ -140,6 +141,12 @@ export default async function attachmentRoute(app: FastifyInstance) {
         }
       }
 
+      try {
+        await registerStorageOwner(user.id, "attachment", saved.fileName);
+      } catch (error) {
+        await attachmentStorageService.remove(saved.fileName);
+        throw error;
+      }
       return success(saved, "Attachment uploaded");
     }),
   );

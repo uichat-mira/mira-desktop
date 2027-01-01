@@ -1,134 +1,44 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cloud, LockKeyhole, RefreshCw } from "lucide-react";
+import { LockKeyhole, RefreshCw } from "lucide-react";
+import miraIdIcon from "@/assets/brands/mira-id-app.svg";
 import { Button } from "@/shared/ui/Button";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
+import AuthorizedApps from "./AuthorizedApps";
 import { useAuth } from "@/app/providers/AuthProvider";
 
 import MobileAccessPermissions from "../shared/MobileAccessPermissions";
 import { MOBILE_ACCESS_SCOPES } from "../shared/mobileAccessModes";
-
-type CloudView = Awaited<ReturnType<NonNullable<Window["cloudAccount"]>["status"]>>;
-const emptyView: CloudView = {
-  status: "checking", account: null, hostId: null, scopes: [],
-  message: "", expiresAt: null, permissionsConfigured: false,
-};
+import { useCloudAccount } from "../shared/useCloudAccount";
 
 export default function CloudAccountPage() {
-  const api = window.cloudAccount;
   const { session, isCheckingSession } = useAuth();
   const { t, i18n } = useTranslation();
   const english = i18n.resolvedLanguage?.toLowerCase().startsWith("en") ?? false;
-  const [view, setView] = useState<CloudView>(emptyView);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [editingPolicy, setEditingPolicy] = useState(false);
-  const [policyScopes, setPolicyScopes] = useState<string[]>([]);
-  const [policyRevision, setPolicyRevision] = useState<number | null>(null);
+  const { api, view, setView, error, setError } = useCloudAccount(isCheckingSession ? undefined : session?.user.id);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  // Different Cloud accounts never inherit a previous user's initial Host scope choices.
+  const [selected, setSelected] = useState<string[]>([]);
   useEffect(() => {
-    setSelected([]);
-    setEditingPolicy(false);
-    setPolicyScopes([]);
-    setPolicyRevision(null);
-  }, [view.account?.id]);
-
-  useEffect(() => {
-    if (!api) return;
-    let active = true;
-    const dispose = api.subscribe((next) => { if (active) setView(next); });
-    void api.status().then((next) => { if (active) setView(next); })
-      .catch(() => { if (active) setError("无法读取 Cloud Account 状态"); });
-    return () => { active = false; dispose(); };
-  }, [api]);
-
-  const signIn = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try {
-      if (isCheckingSession || !session?.token) {
-        throw new Error("请先登录 Mira 本地账户，再关联云账号");
-      }
-      const result = view.canReenroll
-        ? await api.signIn(selected, session.token, true)
-        : await api.signIn(selected, session.token);
-      if (result && typeof result === "object" && "status" in result) {
-        setView(result as CloudView);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "无法发起云登录");
-    } finally {
-      setBusy(false);
+    if (view.status === "signed_out" || view.status === "rejected" || view.permissionsConfigured || !session?.user.id) {
+      setSelected([]);
     }
-  };
-  const cancelSignIn = async () => {
-    if (!api) return;
-    setError("");
-    try { setView(await api.cancelSignIn() as CloudView); }
-    catch (err) { setError(err instanceof Error ? err.message : "无法取消云账号授权"); }
-  };
-  const retryHostSetup = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try { setView(await api.retryHostSetup() as CloudView); }
-    catch (err) { setError(err instanceof Error ? err.message : "Host 权限重试失败"); }
-    finally { setBusy(false); }
-  };
-  const resetLocalCredentials = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try { setView(await api.resetLocalCredentials() as CloudView); setSelected([]); }
-    catch (err) { setError(err instanceof Error ? err.message : "无法重置本机 Cloud 凭据"); }
-    finally { setBusy(false); }
-  };
-  const signOut = async () => {
-    if (!api) return;
-    setBusy(true); setError("");
-    try { setView(await api.signOut() as CloudView); setSelected([]); }
-    catch (err) { setError(err instanceof Error ? err.message : "云账号退出失败"); }
-    finally { setBusy(false); }
-  };
-  const beginPolicyEdit = async () => {
-    if (!api || !session?.token || isCheckingSession ||
-        view.status !== "signed_in" || view.localOwnerBound !== true) {
-      setError("请先登录当前 Mira 本地账户并确认云端 Host 身份");
-      return;
-    }
+  }, [session?.user.id, view.status, view.permissionsConfigured]);
+
+  const run = async (action: "signIn" | "retryRelay" | "signOut" | "cancelSignIn" | "retrySession" | "resetLocalCredentials") => {
+    if (!api || !session?.token || isCheckingSession) return;
     setBusy(true);
     setError("");
     try {
-      // The server's CURRENT policy is the edit baseline, never the restored
-      // encrypted local snapshot or a renderer-owned default.
-      const fresh = await api.readHostPolicy(session.token);
-      setPolicyScopes(fresh.scopes);
-      setPolicyRevision(fresh.revision);
-      setEditingPolicy(true);
+      if (action === "signIn") {
+        setView(await api.signIn(selected, session.token, view.canReenroll === true));
+      } else if (action === "retryRelay") {
+        setView(await api.retryRelay(selected, session.token));
+      } else {
+        setView(await api[action](session.token));
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取云端 Host 权限失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const updateHostPolicy = async () => {
-    if (!api || !session?.token || isCheckingSession ||
-        view.status !== "signed_in" || view.localOwnerBound !== true ||
-        policyRevision === null) {
-      setError("请先从 Cloud Auth 读取最新 Host 授权，再保存");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      // Native compares against the latest server snapshot and obtains a
-      // trusted Electron-owned confirmation before ANY scope widening.
-      setView(await api.updateHostPolicy(policyScopes, policyRevision, session.token));
-      setEditingPolicy(false);
-      setPolicyRevision(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "云端 Host 授权保存失败");
+      setError(err instanceof Error ? err.message : (english ? "Mira ID request failed" : "Mira ID 操作失败"));
     } finally {
       setBusy(false);
     }
@@ -137,9 +47,22 @@ export default function CloudAccountPage() {
   const canSignIn = hasNative && !busy && !isCheckingSession &&
     Boolean(session?.token) &&
     (view.status === "signed_out" || view.status === "rejected");
+  const needsRelay = view.status === "signed_in" && view.localOwnerBound &&
+    !view.permissionsConfigured && !view.relayBusy;
   const signedIn = Boolean(view.account) &&
     (view.status === "signed_in" || view.status === "unavailable" ||
-     view.status === "setup_failed" || view.status === "checking");
+     view.status === "checking");
+
+  const statusLabel = !hasNative
+    ? (english ? "This version does not support Mira ID sign-in." : "当前版本不支持登录 Mira ID。")
+    : {
+      checking: english ? "Checking session…" : "正在检查登录状态…",
+      signed_in: english ? "Signed in" : "已登录",
+      authorizing: english ? "Waiting for browser authorization" : "等待浏览器授权",
+      unavailable: english ? "Mira ID is unavailable. Local access is unaffected." : "Mira ID 暂不可用，本地 Mira 不受影响",
+      rejected: english ? "Session expired. Local access is unaffected." : "登录已失效，本地 Mira 不受影响",
+      signed_out: english ? "Signed out" : "尚未登录",
+    }[view.status];
 
   return (
     <AppPageLayout
@@ -150,123 +73,86 @@ export default function CloudAccountPage() {
       contentMode="flow"
     >
       <div className="space-y-4">
-        <SectionCard title={english ? "Mira Cloud Account" : "Mira 云账号"}
-          icon={<Cloud size={18} />} contentClassName="space-y-0">
+        <SectionCard title={english ? "Account" : "账号"} contentClassName="space-y-0">
           <SectionCardRow>
-            <div className="min-w-0">
-              <p className="font-medium text-sm text-text-primary">
-                {signedIn ? view.account?.username : "Mira Cloud"}
-              </p>
-              <p className="text-xs text-text-secondary">
-                {!hasNative ? "此构建尚不支持原生 Cloud OAuth，请使用支持的 Desktop 客户端。" :
-                 view.status === "checking" ? "正在检查云端会话…" :
-                 view.status === "signed_in" ? "云账号已登录" :
-                 view.status === "authorizing" ? "等待系统浏览器授权" :
-                 view.status === "unavailable" ? "云服务暂不可用，本地 Mira 不受影响" :
-                 view.status === "rejected" ? "云凭据已失效，本地 Mira 不受影响" :
-                 view.status === "setup_failed" ? "云账号已登录，但首次授权尚未完成" :
-                 "当前未登录云账号"}
-              </p>
+            <div className="flex min-w-0 items-center gap-3">
+              <img src={miraIdIcon} alt="" className="size-11 shrink-0" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-text-primary">
+                  {signedIn ? view.account?.username : statusLabel}
+                </p>
+                {signedIn && <p className="text-xs text-text-secondary">{statusLabel}</p>}
+                {hasNative && view.status === "signed_out" && (
+                  <p className="text-xs text-text-secondary">
+                    {english ? "Continue in your system browser." : "在系统浏览器中完成授权"}
+                  </p>
+                )}
+              </div>
             </div>
             {signedIn ?
               <div className="flex flex-wrap gap-2">
-                {view.status === "setup_failed" ? (
-                  <Button variant="primary" disabled={busy} onClick={() => void retryHostSetup()}>
-                    {english ? "Retry Host setup" : "重试 Host 权限设置"}
+                {needsRelay && (
+                  <Button variant="outline" disabled={busy || isCheckingSession || !session?.token}
+                    onClick={() => void run("retryRelay")}>
+                    {english ? "Retry Cloud Relay" : "重试云中继"}
                   </Button>
-                ) : null}
-                <Button variant="outline" disabled={busy} onClick={() => void signOut()}>
-                  {english ? "Sign out" : "退出云账号"}
+                )}
+                {view.status === "unavailable" && (
+                  <Button variant="outline" disabled={busy} onClick={() => void run("retrySession")}>
+                    {english ? "Verify again" : "重新验证"}
+                  </Button>
+                )}
+                <Button variant="outline" disabled={busy} onClick={() => void run("signOut")}>
+                  {english ? "Sign out" : "退出登录"}
                 </Button>
               </div> :
               view.status === "authorizing" && hasNative ?
-              <Button variant="outline" onClick={() => void cancelSignIn()}>
+              <Button variant="outline" onClick={() => void run("cancelSignIn")}>
                 {english ? "Cancel sign-in" : "取消本次授权"}
               </Button> :
-              <span className="text-xs text-text-secondary">
-                <LockKeyhole size={16} aria-hidden="true" />
-              </span>}
+              hasNative ? (
+                <Button variant="primary" disabled={!canSignIn} onClick={() => void run("signIn")}>
+                  {busy && <RefreshCw size={16} className="animate-spin" />}
+                  {view.canReenroll
+                    ? (english ? "Re-enroll this device" : "重新登记此设备")
+                    : (english ? "Sign in to Mira ID" : "登录 Mira ID")}
+                </Button>
+              ) : <LockKeyhole size={16} aria-hidden="true" />}
           </SectionCardRow>
-          <p className="px-4 pb-3 text-xs text-text-secondary">
-            {english ? "Optional cloud identity, separate from your local Mira sign-in."
-              : "可选的云端身份，与 Mira 本地账户和工作空间完全独立。"}
-          </p>
-          {view.message ? <p role="status" className="px-4 pb-3 text-sm text-text-secondary">{view.message}</p> : null}
+          {hasNative && (needsRelay || view.status === "signed_out" || view.status === "rejected") && (
+            <div className="space-y-3 border-t border-border px-4 py-3">
+              <p className="text-sm font-medium text-text-primary">
+                {english ? "Mobile permissions" : "手机访问权限"}
+              </p>
+              <p className="text-xs text-text-secondary">
+                {needsRelay
+                  ? (view.message || (english ? "Cloud Relay setup is incomplete." : "云中继尚未配置。"))
+                  : (english ? "Signing in starts Cloud Relay and pauses Tailscale Direct."
+                    : "登录后自动开启云中继，暂停 Tailscale 直连。")}
+                {english ? " Existing cloud permissions take precedence." : "已有手机权限以云端设置为准。"}
+              </p>
+              <MobileAccessPermissions scopes={selected} available={MOBILE_ACCESS_SCOPES}
+                english={english} disabled={busy || isCheckingSession || !session?.token} onChange={setSelected} />
+            </div>
+          )}
+          {view.status === "signed_in" && (view.relayBusy || view.permissionsConfigured) && (
+            <p role="status" className="px-4 pb-3 text-xs text-text-secondary">
+              {view.relayBusy ? (english ? "Setting up Cloud Relay…" : "正在配置云中继…")
+                : (english ? "Cloud Relay is configured. Manage mobile permissions in " + t("app.navigation.remoteAccess") + "."
+                  : "云中继已配置，可在「" + t("app.navigation.remoteAccess") + "」调整手机权限。")}
+            </p>
+          )}
+          {view.status !== "signed_in" && view.message ? <p role="status" className="px-4 pb-3 text-sm text-text-secondary">{view.message}</p> : null}
           {view.canResetCredentials && !view.account && hasNative ? (
             <div className="px-4 pb-3">
-              <Button variant="outline" disabled={busy} onClick={() => void resetLocalCredentials()}>
-                {english ? "Reset local Cloud credentials" : "重置本机 Cloud 凭据"}
+              <Button variant="outline" disabled={busy} onClick={() => void run("resetLocalCredentials")}>
+                {english ? "Reset local Mira ID credentials" : "重置本机 Mira ID 凭据"}
               </Button>
             </div>
           ) : null}
           {error ? <p role="alert" className="px-4 pb-3 text-sm text-danger-text">{error}</p> : null}
         </SectionCard>
-
-        {signedIn && view.permissionsConfigured ? (
-          <SectionCard title={english ? "Authorized Mobile scopes" : "已保存的手机访问权限"}>
-            <div className="space-y-2 px-4 py-4 text-sm">
-              <p className="text-text-secondary">授权仅代表云端允许范围。具体执行还必须通过 Desktop Gateway 和 Harness 检查。</p>
-              {!editingPolicy ? (
-                <MobileAccessPermissions scopes={view.scopes} available={MOBILE_ACCESS_SCOPES} english={english} />
-              ) : null}
-              {view.localOwnerBound !== true ? (
-                <p role="alert" className="text-xs text-danger-text">
-                  此云登录早于本地用户绑定，手机访问仍被拒绝。请退出云账号，再以当前 Mira 本地账户重新登录云账号。
-                </p>
-              ) : null}
-              <p className="text-xs text-text-secondary">本页修改 Host 的权限上限；单台手机的缩小或撤销仍在 Mira Cloud Account Portal 管理。</p>
-              {view.status === "signed_in" && view.localOwnerBound === true && api ? (
-                <div className="space-y-3 pt-2">
-                  {!editingPolicy ? (
-                    <Button variant="outline" disabled={busy || isCheckingSession || !session?.token}
-                      onClick={() => void beginPolicyEdit()}>
-                      {english ? "Edit Host permission ceiling" : "调整 Host 权限上限"}
-                    </Button>
-                  ) : (
-                    <>
-                      <p className="text-xs text-text-secondary">
-                        {english
-                          ? "The editor loads the latest Cloud Auth policy. Widening requires a separate native confirmation, and current or future eligible devices may inherit the new ceiling."
-                          : "正在编辑 Cloud Auth 最新权限策略。扩大权限需要再次在系统确认框中授权，现有或未来符合条件的手机可能继承新的上限。"}
-                      </p>
-                      <MobileAccessPermissions scopes={policyScopes} available={MOBILE_ACCESS_SCOPES}
-                        english={english} disabled={busy} onChange={setPolicyScopes} />
-                      <div className="flex flex-wrap gap-2">
-                        <Button variant="primary" disabled={busy || isCheckingSession || !session?.token}
-                          onClick={() => void updateHostPolicy()}>
-                          {english ? "Save Host policy to Cloud Auth" : "保存 Host 授权"}
-                        </Button>
-                        <Button variant="outline" disabled={busy}
-                          onClick={() => { setEditingPolicy(false); setPolicyRevision(null); }}>
-                          {english ? "Cancel" : "取消"}
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </SectionCard>
-        ) : !signedIn && hasNative ? (
-          <SectionCard title={english ? "Set initial Mobile Host permissions" : "登录时设置手机可访问的权限"}
-            icon={<LockKeyhole size={16} />}>
-            <div className="space-y-4 p-4">
-              <p className="text-sm leading-6 text-text-secondary">
-                {english ? "Choose how your phone may use this computer; both modes start disabled. If this Host already has a Cloud policy, existing scopes are preserved. After login change the Host ceiling here; individual device restrictions remain in Cloud Portal. No QR pairing is needed."
-                  : "首次登录可选择手机使用这台电脑的方式，两种模式默认关闭；若云端已有此 Host 的权限策略，将保留原设置；登录后可在本页修改权限上限，单台手机权限在 Cloud Portal 管理。不需要二维码或现场配对。"}
-              </p>
-              <MobileAccessPermissions scopes={selected} available={MOBILE_ACCESS_SCOPES}
-                english={english} disabled={!canSignIn} onChange={setSelected} />
-              <Button variant="primary" disabled={!canSignIn} onClick={() => void signIn()}>
-                {busy ? <RefreshCw size={16} /> : <Cloud size={16} />}
-                {view.canReenroll
-                  ? (english ? "Re-enroll this device" : "重新登记此设备")
-                  : (english ? "Sign in via system browser" : "使用系统浏览器登录云账号")}
-              </Button>
-              <p className="text-xs text-text-secondary">Cloud 登录不会替换本地账户、Provider Key、MCP 密钥或 Tailscale 配对。</p>
-            </div>
-          </SectionCard>
-        ) : null}
+        {view.status === "signed_in" && <AuthorizedApps />}
       </div>
     </AppPageLayout>
   );

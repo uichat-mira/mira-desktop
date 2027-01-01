@@ -132,6 +132,22 @@ export const forgeApi = {
     get<ForgeMainThread[]>("/forge/threads", {
       params: projectId ? { projectId } : undefined,
     }),
+  listChatThreads: (chatId: string) =>
+    get<ForgeMainThread[]>(`/forge/chat/${encodeURIComponent(chatId)}/threads`),
+  getChatThread: (chatId: string, id: string) =>
+    get<ForgeMainThreadSnapshot>(
+      `/forge/chat/${encodeURIComponent(chatId)}/threads/${encodeURIComponent(id)}`,
+    ),
+  sendChatTurn: (
+    chatId: string,
+    input: Partial<import("@ui-chat-mira/core").TeamHandoff> & {
+      threadId?: string;
+      adapter: ForgeMainThread["adapter"];
+      message: string;
+    },
+  ) => post<ForgeMainThreadSnapshot>(
+    `/forge/chat/${encodeURIComponent(chatId)}/messages`, input,
+  ),
   openThread: (input: {
     id?: string;
     projectId: string;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -164,6 +164,61 @@ describe("Atlas SettingsPage", () => {
     api.retryAtlasIndexJob.mockResolvedValue(runningJob);
   });
 
+  it("only reads jobs on a visible index tab and never overlaps a slow poll", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.useFakeTimers();
+    const { unmount } = renderPage();
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).not.toHaveBeenCalled();
+      expect(api.getAtlasIndexStatus).not.toHaveBeenCalled();
+      api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.index.section" }));
+      await act(() => vi.advanceTimersByTimeAsync(16_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(1);
+      const first = api.listAtlasIndexJobs.mock.calls[0][1].signal;
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(first.aborted).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(1);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(3);
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.model.section" }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(3);
+      api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(() => {}));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "atlas.settings.index.section" }));
+      const last = api.listAtlasIndexJobs.mock.calls[3][1].signal;
+      unmount();
+      expect(last.aborted).toBe(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(api.listAtlasIndexJobs).toHaveBeenCalledTimes(4);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores an old job result after an explicit refresh and recovers from a read failure", async () => {
+    let resolveOld!: (jobs: unknown[]) => void;
+    api.listAtlasIndexJobs.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    api.listAtlasIndexJobs.mockRejectedValueOnce(new Error("jobs offline"));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "atlas.settings.index.section" }));
+    await user.click(screen.getByRole("button", { name: "atlas.common.refresh" }));
+    expect(await screen.findByText("jobs offline")).toBeVisible();
+    expect(api.listAtlasIndexJobs.mock.calls[0][1].signal.aborted).toBe(true);
+    await user.click(screen.getByRole("button", { name: "atlas.common.refresh" }));
+    expect(await screen.findByText("job-failed")).toBeVisible();
+    await act(async () => { resolveOld([]); });
+    expect(screen.getByText("job-failed")).toBeVisible();
+    expect(screen.queryByText("jobs offline")).not.toBeInTheDocument();
+  });
+
   it("keeps Agent consent separate from embedding consent and supports recheck", async () => {
     api.setAtlasAgent.mockResolvedValue({state:"ready",agentEnabled:true});
     api.checkAtlasAgent.mockResolvedValue({state:"unverified",agentEnabled:true});
@@ -252,6 +307,20 @@ describe("Atlas SettingsPage", () => {
     expect(document.body.textContent).not.toContain("secret-value");
   });
 
+  it("switches to the built-in model without a key or cloud permission", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const provider = await screen.findByLabelText("atlas.settings.model.provider");
+    await user.click(provider);
+    await user.click(await screen.findByText("atlas.settings.model.providerBuiltin"));
+    expect(screen.queryByLabelText("atlas.settings.model.credential")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /atlas.settings.model.egress/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "atlas.settings.model.save" }));
+    expect(api.saveAtlasModel).toHaveBeenCalledWith({
+      provider: "builtin", model: "bge-small-zh-v1.5", dimensions: 512, endpoint: "", allowCloudTextEgress: false,
+    });
+  });
+
   it("defaults egress authorization off and saves it only after explicit consent", async () => {
     const user = userEvent.setup();
     api.getAtlasModel.mockResolvedValue(unconfiguredModel);
@@ -300,6 +369,42 @@ describe("Atlas SettingsPage", () => {
       allowCloudTextEgress: false,
     });
     expect(api.saveAtlasModel.mock.calls[0][0]).not.toHaveProperty("credential");
+  });
+
+  it("revokes the saved grant without submitting or dropping draft edits", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const revoked = {
+      ...configuredModel,
+      config: { ...configuredModel.config, allowCloudTextEgress: false },
+    };
+    api.saveAtlasModel.mockResolvedValue(revoked);
+    api.getAtlasModel.mockResolvedValueOnce(configuredModel).mockResolvedValue(revoked);
+    renderPage(configuredModel, indexStatus, onClose);
+
+    const model = await screen.findByLabelText("atlas.settings.model.model");
+    await user.clear(model);
+    await user.type(model, "draft-model");
+    await user.type(screen.getByLabelText("atlas.settings.model.credential"), "draft-key");
+    await user.click(screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ }));
+    await user.click(screen.getByRole("button", { name: "atlas.settings.model.revoke" }));
+    const dialog = screen.getAllByRole("dialog").find((item) =>
+      within(item).queryByText("atlas.settings.model.revokeDescription"),
+    )!;
+    await user.click(within(dialog).getByRole("button", { name: "atlas.common.confirm" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "atlas.settings.model.save" })).toBeEnabled());
+    expect(api.saveAtlasModel).toHaveBeenCalledTimes(1);
+    expect(api.saveAtlasModel).toHaveBeenCalledWith({
+      provider: "cloudflare", model: "@cf/baai/bge-m3", dimensions: 1024,
+      endpoint: "0123456789abcdef0123456789abcdef", allowCloudTextEgress: false,
+    });
+    expect(screen.getByLabelText("atlas.settings.model.model")).toHaveValue("draft-model");
+    expect(screen.getByLabelText("atlas.settings.model.credential")).toHaveValue("draft-key");
+    expect(screen.getByRole("checkbox", { name: /atlas.settings.model.egress/ })).not.toBeChecked();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("atlas.settings.unsavedDescription")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("gates connection tests on an authorized provider and states that success is not an index", async () => {

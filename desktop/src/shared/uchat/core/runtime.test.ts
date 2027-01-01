@@ -2419,3 +2419,33 @@ test("multiple persisted Durable runs reattach independently and stale callbacks
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(runtime.getThread(ids[1])?.messages.at(-1)?.parts, [{ type: "text", text: "B only" }]);
 });
+
+test("refresh consumes each local match once, preserves error order and respects Durable snapshots", async () => {
+  const reply = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+    id, threadId: "thread-1", role: "assistant", parentId: "parent", status: "complete",
+    createdAt: "2026-12-01", parts: [{ type: "text", text: id }], ...extra,
+  });
+  const durable = reply("server", { metadata: { agent: { runtime: "durable" } } });
+  const persisted = createThread({ messages: [
+    reply("fixed"), reply("new"), reply("same"), durable, reply("unmatched"),
+  ] });
+  const runtime = new ChatRuntime({
+    repository: createRepositoryStub({ thread: persisted }),
+    runDriver: createRunDriverStub(),
+  });
+  runtime.store.getState().upsertThread(createThread({ messages: [
+    reply("fixed", { metadata: { tag: "first" } }),
+    reply("failed", { status: "error" }),
+    reply("same", { metadata: { tag: "fallback" } }),
+    reply("same", { metadata: { tag: "second" } }),
+    reply("local", { metadata: { tag: "stale" } }),
+    reply("failed-again", { status: "error" }),
+  ] }));
+  const { messages } = await runtime.refreshThread("thread-1");
+  assert.deepEqual(messages.map(m => m.id), [
+    "fixed", "new", "same", "server", "unmatched", "failed", "failed-again",
+  ]);
+  assert.deepEqual(messages.slice(0, 3).map(m => m.metadata?.tag), ["first", "fallback", "second"]);
+  assert.deepEqual(messages[3], durable);
+  assert.equal(messages[4].metadata, undefined);
+});

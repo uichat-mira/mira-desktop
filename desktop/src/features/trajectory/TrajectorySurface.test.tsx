@@ -41,6 +41,29 @@ function fixture() {
   const open = () => runtime.openSurface(TRAJECTORY_ID, { instanceId: runtime.getSurfaceDefinition(TRAJECTORY_ID)?.entry?.instanceId });
   return { runtime, open };
 }
+test.each([
+  ["zh-CN", "等待用户回复", "等待审批"],
+  ["en-US", "Waiting for your reply", "Awaiting approval"],
+])("renders translated run and tool statuses in %s", async (lng, runLabel, toolLabel) => {
+  const previous = i18n.language;
+  await i18n.changeLanguage(lng);
+  try {
+    const { open } = fixture();
+    const waiting = { ...run("A"), status: "waiting_user" };
+    api.listRuns.mockResolvedValue({ threadId: "A", runs: [waiting] });
+    api.readPage.mockResolvedValue({ ...page(waiting), rows: [{ ...row("A"), status: "approval_wait" }] });
+    act(() => { open(); });
+    await screen.findByText("read-A");
+    expect(screen.getByText(lng === "zh-CN" ? "主会话" : "Main")).toBeInTheDocument();
+    expect(document.body).toHaveTextContent(runLabel);
+    expect(screen.getByText(toolLabel)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/waiting_user|approval_wait/);
+  } finally {
+    cleanup();
+    await i18n.changeLanguage(previous);
+  }
+});
+
 test("one thread-owned tab, lazy raw details, hide aborts, switch and restore independently", async () => {
   const { runtime, open } = fixture();
   act(() => { open(); open(); });

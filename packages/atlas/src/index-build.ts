@@ -3,7 +3,7 @@ import type { AtlasStore, EmbeddingReceipt, IndexJob } from './store.ts';
 import { chunkText } from './chunker.ts';
 import { sha256Hex, type EmbeddingProvider } from './embeddings.ts';
 import { AtlasError, failureDetail } from './errors.ts';
-import { tokenizeForStorage } from './tokenizer.ts';
+import { tokenizeForStorage } from '@ui-chat-mira/vector/tokenizer';
 
 const PAGE = 16;
 const BATCH = 64;

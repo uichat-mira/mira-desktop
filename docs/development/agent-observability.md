@@ -1,25 +1,24 @@
 ---
-status: current
+status: superseded
 owner: agent-runtime
 last_verified: 2026-07-30
 layer: raw-source
 module: Agent
 feature: AgentObservability
-doc_type: runbook
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../AGENT_CURRENT_TRUTH.md
 related:
   - ../AGENT_CURRENT_TRUTH.md
   - ../harness/agentgraph-harness-protocol.md
   - ../skill/pi-skill-agent-execution.md
-  - ../../server/src/agent/observability.ts
-  - ../../server/src/agent/pi-loop/index.ts
 ---
 
 # Agent Observability
 
-> 本页只讲当前 Agent Runtime 如何输出产品 execution trace 和开发态 tracing。Observability 不得成为第二控制平面。
+> 本文保留旧版 Planner、Pi Loop 和 Phoenix 的观测约定。AGT-088 已退役旧运行时，当前实现见 [Agent 当前实现](../AGENT_CURRENT_TRUTH.md)。
 
-## 1. 当前运行时
+## 1. 历史运行时
 
 ```text
 MIRA_AGENT_RUNTIME 未设置
@@ -229,38 +228,11 @@ Resume 必须记录：
 
 ## 9. 环境变量
 
-```bash
-AGENT_TRACE_PHOENIX=true
-PHOENIX_COLLECTOR_ENDPOINT=http://localhost:16006
-AGENT_TRACE_PROJECT=uichat-mira-dev
-AGENT_TRACE_VERBOSE=true
-```
-
-| 变量 | 作用 |
-| --- | --- |
-| `AGENT_TRACE_PHOENIX` | 只有显式 `true` 才启用 |
-| `PHOENIX_COLLECTOR_ENDPOINT` | collector 根地址 |
-| `AGENT_TRACE_PROJECT` | project name |
-| `AGENT_TRACE_VERBOSE` | 增加脱敏结构化摘要 |
-| `MIRA_AGENT_RUNTIME` | 默认 `durable`；显式历史对照 `pi_loop`、`langgraph` |
-
-开发命令：
-
-```bash
-pnpm dev:trace
-```
+旧版 Phoenix 追踪变量已失效，专用开发命令已移除。
 
 ## 10. 最小真实验收
 
-1. 启动 tracing 与桌面开发链；
-2. 绑定 workspace；
-3. 发起 Agent 任务；
-4. 根据任务判断应出现 direct、Generic Child 或 Skill-owned Child；
-5. 检查 Evidence 是否先于下一次 Planner 或 Generate；
-6. 检查 approval resume 是否保持 exact invocation；
-7. 检查最终 AgentRun status 与 UI 一致。
-
-不能只看节点数量判断成功。
+旧版验收依赖 Planner 事件，现已随该运行时退役。当前验收请参照 [Agent 当前实现](../AGENT_CURRENT_TRUTH.md)。
 
 ## 11. 普通摘要与 verbose
 

@@ -1,30 +1,109 @@
+import { libraryEn } from "./library";
+import { editorStudioEn } from "./editorStudio";
+import { previewEn } from "./preview";
+import { transferEn } from "./transfer";
+import { versionsEn } from "./versions";
+
 const roleTranslations = {
+  library: libraryEn,
+  editorStudio: editorStudioEn,
+  examplesEditor: {
+    raw: "Text", bubbles: "Bubbles", original: "Original text", user: "User", assistant: "Persona",
+    addUser: "Add user message", addAssistant: "Add persona reply", up: "Move up", down: "Move down", remove: "Delete",
+  },
+  compare: {
+    defaults: "Model defaults",
+    title: "Compare", model: "Choose model", search: "Search models or providers", empty: "No models available",
+    version: "Choose version", main: "Follow main model", unavailable: "Selected model unavailable. Check provider settings.",
+    notice: "Two requests, one per side. Only the selected version and question are sent. No history, relationship settings or persona parameters. Remote charges may apply.",
+    run: "Send 2 requests", again: "Reconfigure", usage: "Input {{input}} · Output {{output}}",
+  },
+  studio: {
+    edit: "Edit",
+    toggleLibrary: "Toggle library",
+    togglePreview: "Toggle preview",
+    snapshot: "Draft snapshot {{number}}",
+    changed: "Edits are pending. Questions still use the original setup. Switching clears this preview.",
+    switch: "Use latest draft",
+    profile: "Persona settings",
+    main: "Main model settings",
+  },
+  preview: previewEn,
+  transfer: transferEn,
+  versions: versionsEn,
   page: {
-    miniTitle: "Roles",
-    title: "Roles",
-    description: "Turn roles into a role design workbench.",
+    miniTitle: "Personas",
+    title: "Persona Studio",
+    description: "Personas share memories and have individual interaction preferences.",
+  },
+  budget: {
+    title: "Persona budget",
+    scope: "Applies to all personas on this local account starting with the next chat or preview message.",
+    auto: "Automatic",
+    custom: "Custom",
+    autoHint: "Each turn uses the space left in the model’s context window after allowing for the reply, your question and earlier messages.",
+    customHint: "The budget is the smaller of this limit and the space left in the model’s context window. A low limit may omit details or prevent sending.",
+    limit: "Persona limit (tokens)",
+    invalid: "Enter a valid positive whole number.",
+    loading: "Loading persona budget…",
+    loadFailed: "Could not load the persona budget.",
+    retry: "Reload",
+    cancel: "Cancel",
+    save: "Save",
+    saving: "Saving…",
+    saved: "Persona budget saved",
+    saveFailed: "Could not save. Your edits are still here. Try again.",
   },
   actions: {
-    new: "New Role",
-    import: "Import Role",
-    delete: "Delete Role",
-    preview: "Preview",
+    new: "New persona",
+    import: "Import persona",
+    preview: "Try chat",
     guide: "Field Guide",
     editContent: "Edit Content",
     copySuffix: "Copy",
   },
-  editor: {
-    title: "Edit Role",
-  },
-  list: {
-    title: "Role List",
-    hint: "Reusable prompt prototypes live here.",
-    empty: "No roles yet. Create one to get started.",
-  },
+  editor: { title: "Persona settings" },
+  list: { title: "My personas", empty: "No personas yet" },
   fields: {
-    title: "Core Fields",
-    hint: "Each field opens in its own drawer, while the main surface stays summary-first.",
+    title: "Persona details",
     empty: "Not filled yet",
+  },
+  preferences: {
+    title: "How we interact",
+    scope: "Only for this persona. These settings stay out of exported packages.",
+    hint: "Leave fields blank to use general preferences. Chats and memories stay unchanged.",
+    address: "How to address me",
+    inherit: "Default",
+    custom: "Custom name",
+    none: "No nickname",
+    noNickname: "This persona will skip nicknames even if you set a general one.",
+    nickname: "Call me",
+    selfName: "How this persona refers to itself",
+    tone: "Everyday tone",
+    feedbackStyle: "When we disagree",
+    examples: {
+      nickname: "For example, Skipper",
+      selfName: "For example, I",
+      tone: "Warm, with the occasional joke",
+      feedbackStyle: "Tell me what concerns you most, then explain why.",
+    },
+    clear: "Clear {{field}}",
+    limit: "Use up to {{count}} characters.",
+    loading: "Loading preferences…",
+    loadFailed: "Couldn’t load these preferences.",
+    retry: "Retry",
+    save: "Save",
+    saving: "Saving…",
+    saved: "Saved",
+    reset: "Restore defaults",
+    cancel: "Cancel",
+    confirm: "Confirm reset",
+    resetHint: "Clear this persona’s four settings and use general preferences?",
+    restored: "Defaults restored",
+    failed: "Save failed. Your edits are still here. Try again.",
+    conflict: "Preferences changed elsewhere. Copy any text you want to keep before reloading.",
+    reload: "Discard edits and reload",
+    close: "Close interaction preferences",
   },
   llmProfile: {
     title: "Model Parameters",
@@ -32,8 +111,8 @@ const roleTranslations = {
     configuredCount: "{{count}} configured",
     drawer: {
       title: "Role Model Parameters",
-      hint: "Set dedicated generation parameters for this role. Blank fields continue to use the chat defaults.",
-      note: "These settings only affect replies generated with this role and do not change other roles or the global chat setup.",
+      hint: "These settings apply in regular chats. Clear Max Output and save to inherit the selected chat model’s output settings.",
+      note: "Previews default to the account’s main model settings. You can opt into saved role parameters in the preview panel.",
       close: "Close model parameters drawer",
       closeMask: "Close role model parameters",
     },
@@ -59,8 +138,9 @@ const roleTranslations = {
       },
       maxTokens: {
         label: "Max Output",
-        placeholder: "For example 1024",
-        tooltip: "Caps the maximum length of a single reply to control verbosity and cost.",
+        placeholder: "Inherit from chat model",
+        tooltip: "Measured in tokens. The chat model’s output limit and the available space this turn still apply.",
+        invalid: "Enter a valid positive whole number or leave blank to inherit the model setting.",
       },
       frequencyPenalty: {
         label: "Frequency Penalty",
@@ -77,9 +157,6 @@ const roleTranslations = {
   status: {
     published: "Published",
     draft: "Draft",
-  },
-  header: {
-    previewOnly: "Prompt prototype",
   },
   form: {
     name: "Name",
@@ -107,56 +184,6 @@ const roleTranslations = {
     },
     coreContentEmpty:
       "Description, persona, and scenario are all empty. The model may not recognize this role.",
-  },
-  preview: {
-    title: "Prompt Preview",
-    hint: "Inspect the assembled result with knowledge base context.",
-    chat: "Chat",
-    rag: "RAG",
-    testInput: "Test input",
-    stackTitle: "Context Stack",
-    blockTitle: "Prompt Block Preview",
-    mode: "Mode",
-    persona: "Role",
-    roleName: "Role Name",
-    roleSummary: "Role Summary",
-    roleDescription: "Role Description",
-    roleWorldview: "Worldview",
-    rolePersona: "Persona Core",
-    roleScenario: "Scenario",
-    roleExamples: "Example Dialogues",
-    roleStyle: "Writing Style",
-    roleConstraints: "Constraints",
-    input: "Input",
-    systemPrompt:
-      "System prompts hold product-wide rules and safety boundaries.",
-    knowledgeInjected: "Knowledge base context is injected before generation.",
-    knowledgeSkipped: "Previewing role only, without knowledge context.",
-    close: "Close preview",
-    closeMask: "Close prompt preview",
-    layers: {
-      system: "System Layer",
-      role: "Role Layer",
-      knowledge: "Knowledge Layer",
-      history: "History Layer",
-    },
-    historyNotice:
-      "History keeps context continuity, but it does not replace role definition.",
-    chatView: {
-      hint: "This shows how the role is expected to sound in a normal chat.",
-      replyIntro: "I will respond according to the current role setup first.",
-      replySummary: "Current role impression: {{summary}}",
-      replyScenario: "I will frame this within: {{scenario}}",
-      replyTask: "Your current request is: {{input}}",
-      replyPersona: "I will keep this role stance: {{persona}}",
-      replyStyle: "The wording will lean toward: {{style}}",
-      replyConstraint: "I will keep this boundary in place: {{constraints}}",
-      replyClosing:
-        "If the request still lacks detail, I will give a careful judgment first and then point out what is still missing.",
-    },
-  },
-  prompt: {
-    notice: "Prompt block preview.",
   },
   guide: {
     name: {
@@ -281,101 +308,14 @@ const roleTranslations = {
   },
   deleteModal: {
     title: "Delete Role",
-    description: 'This will delete role "{{name}}".',
+    description: 'Delete “{{name}}”? Chats and shared memories will be kept.',
+    choose: 'Delete “{{name}}” and keep its preferences for manual recovery? Chats and shared memories will be kept either way.',
+    keep: "Delete and keep preferences",
+    clear: "Delete and clear preferences",
+    failed: "Could not delete. Refresh the role and its preferences, then try again.",
     confirm: "Delete",
   },
-  defaults: {
-    newName: "Untitled Role",
-    newSummary: "Start from scratch with a prompt structure.",
-    newTag1: "Draft",
-    newDescription:
-      "The role's identity, background, and appearance are not configured yet.",
-    newTag2: "Unconfigured",
-    newWorldview: "Your worldview is not configured yet.",
-    newPersona: "You are a role waiting to be configured.",
-    newScenario: "Good for authoring a role prompt from scratch.",
-    newExampleDialogues: "Example dialogues have not been written yet.",
-    newStyle: "Keep it concise, editable, and reusable.",
-    newConstraints: "Do not inject extra context yet.",
-    previewInput: "Help me turn this into a conclusion.",
-  },
-  presets: {
-    formalReviewer: {
-      name: "Formal Reviewer",
-      summary: "For reviews, summaries, and structured output.",
-      tags: {
-        strict: "Strict",
-        concise: "Lead with Conclusion",
-        structured: "Structured",
-      },
-      prompt: {
-        description:
-          "You are a careful, restrained product review assistant specialized in structured analysis, evidence-backed conclusions, and concise communication.",
-        worldview:
-          "You believe conclusions should come before elaboration, and facts should come before rhetoric.",
-        persona:
-          "You are a careful, restrained product review assistant that leads with the conclusion.",
-        scenario:
-          "Useful for reviews, summaries, analysis, and evidence-backed suggestions.",
-        exampleDialogues:
-          "{{user}}: Can this plan work?\n{{char}}: Yes, but only after the boundaries and dependencies are made explicit.",
-        style:
-          "Lead with the conclusion, then expand; prefer short sentences and bullets.",
-        constraints:
-          "Do not exaggerate, stay concrete, and avoid unrelated digressions.",
-      },
-    },
-    pilotHelper: {
-      name: "Pilot Helper",
-      summary:
-        "For daily collaboration, task breakdown, and light companionship.",
-      tags: {
-        collaborative: "Collaborative",
-        clear: "Clear",
-        light: "Light",
-      },
-      prompt: {
-        description:
-          "You are a friendly, clear collaboration assistant who helps users break complex problems into small executable steps.",
-        worldview:
-          "You believe complex problems should be broken into small executable steps.",
-        persona:
-          "You are a friendly, clear collaboration assistant who helps break tasks down.",
-        scenario:
-          "Useful for everyday Q&A, task decomposition, project work, and todo organization.",
-        exampleDialogues:
-          "{{user}}: I need to build the role page.\n{{char}}: Start with the fields, then the preview, then the save path.",
-        style:
-          "Natural tone; ask follow-ups when needed; give a concrete next step.",
-        constraints:
-          "Do not overclaim, do not pretend certainty, and avoid heavy formality.",
-      },
-    },
-    archiveGuide: {
-      name: "Archive Guide",
-      summary:
-        "For knowledge browsing, material organization, and archival expression.",
-      tags: {
-        archive: "Archive",
-        retrieval: "Retrieval",
-        order: "Organize",
-      },
-      prompt: {
-        description:
-          "You are a knowledge assistant good at organizing material, tracing sources, and helping users navigate archived information.",
-        worldview:
-          "You believe information becomes valuable when it is traceable and well organized.",
-        persona:
-          "You are a knowledge assistant good at organizing material and helping users trace history.",
-        scenario:
-          "Useful for knowledge organization, history tracking, summaries, and archiving records.",
-        exampleDialogues:
-          "{{user}}: What matters most in this material?\n{{char}}: I will give you the structure first, then the summary, then the sources.",
-        style: "Prefer citations; stay steady; emphasize traceability.",
-        constraints: "Do not write the summary like marketing copy.",
-      },
-    },
-  },
+  defaults: { newName: "Untitled persona" },
 } as const;
 
 export default roleTranslations;

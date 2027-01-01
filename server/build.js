@@ -1,3 +1,4 @@
+import { stageEmbeddings } from "./scripts/stage-embeddings.mjs";
 import { connectorPackages, stagedSkillDirectory } from "./src/mcp/connector-packages.ts";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
@@ -12,6 +13,9 @@ const __dirname = path.dirname(__filename);
 const projectRoot = path.join(__dirname, "..");
 const outputDir = path.join(projectRoot, ".artifacts", "server-bundle");
 const outputNodeModules = path.join(outputDir, "node_modules");
+const swaggerUiEntry = createRequire(import.meta.url).resolve("@fastify/swagger-ui");
+const swaggerUiBundle = "swagger-ui/lib/index";
+const swaggerUiModule = `./${swaggerUiBundle}.cjs`;
 const pnpmStore = path.join(projectRoot, "node_modules", ".pnpm");
 const pnpmVirtualNodeModules = path.join(pnpmStore, "node_modules");
 const targetPlatform = process.platform;
@@ -56,7 +60,7 @@ function copySkillsDir() {
 function copyStaticDir() {
   const staticSource = path.join(__dirname, "static");
   const staticDest = path.join(outputDir, "static");
-  const swaggerUiPackageSource = resolveInstalledPackageSource("@fastify/swagger-ui");
+  const swaggerUiPackageSource = path.dirname(swaggerUiEntry);
   const brandingLogoSource = path.join(
     projectRoot,
     "desktop",
@@ -76,17 +80,10 @@ function copyStaticDir() {
     throw new Error(`Missing branding logo: ${brandingLogoSource}`);
   }
 
-  if (!swaggerUiPackageSource) {
-    throw new Error("Cannot find installed package for @fastify/swagger-ui");
-  }
-
-  const swaggerUiLogoSource = path.join(swaggerUiPackageSource, "logo.svg");
-  if (!fs.existsSync(swaggerUiLogoSource)) {
-    throw new Error(`Missing Swagger UI logo: ${swaggerUiLogoSource}`);
-  }
-
   fs.copyFileSync(brandingLogoSource, path.join(staticDest, "logo.png"));
-  fs.copyFileSync(swaggerUiLogoSource, path.join(staticDest, "logo.svg"));
+  fs.cpSync(path.join(swaggerUiPackageSource, "static"), path.join(outputDir, "swagger-ui", "static"), {
+    recursive: true,
+  });
   console.log(`Copied static assets: ${staticDest}`);
 }
 
@@ -217,6 +214,7 @@ writeBackendPackageJson();
 writeAppMetaJson();
 copySkillsDir();
 copyStaticDir();
+stageEmbeddings(outputDir);
 
 const wenshu = path.join(projectRoot, "packages/wenshu");
 const documents = path.join(outputDir, "wenshu");
@@ -235,19 +233,24 @@ for (const name of ["requirements.txt","requirements.lock"]) {
 build({
   entryPoints: {
     server: path.join(__dirname, "src/index.ts"),
+    // The plugin resolves ../static from its routes module. Preserve that layout
+    // without enabling the additional wildcard route registered by baseDir.
+    [swaggerUiBundle]: swaggerUiEntry,
     "wenshu/pptx-sdk": path.join(wenshu, "src/pptx-sdk.cjs"),
     "wenshu/deck": path.join(wenshu, "src/deck.js"),
     "wenshu-mcp": path.join(wenshu, "src/bin.js"),
     "atlas-index": path.join(__dirname, "src/atlas/index-worker.ts"),
   },
-  define: { __ATLAS_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true", __FEISHU_OFFICE_BUNDLED__: "true" },
+  define: { __SERVER_BUNDLED__: "true", __WENSHU_BUNDLED__: "true", __WECOM_OFFICE_BUNDLED__: "true", __FEISHU_OFFICE_BUNDLED__: "true" },
   bundle: true,
   platform: "node",
   format: "cjs",
   outdir: outputDir,
   outExtension: { ".js": ".cjs" },
   absWorkingDir: __dirname,
+  alias: { "@fastify/swagger-ui": swaggerUiModule },
   external: [
+    swaggerUiModule,
     "./pptx-sdk.cjs",
     "better-sqlite3",
     "jsdom",

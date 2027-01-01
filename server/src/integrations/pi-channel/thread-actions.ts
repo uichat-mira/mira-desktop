@@ -39,7 +39,7 @@ function page(user: number, binding: Binding, workspace: string | null,
     workspaceId: threads.workspaceId, workspaceName: chatWorkspaces.name,
   }).from(threads).leftJoin(chatWorkspaces, eq(threads.workspaceId, chatWorkspaces.id))
     .where(and(
-      eq(threads.userId, user), eq(threads.status, "active"), isNull(threads.knowledgeBaseId),
+      eq(threads.userId, user), eq(threads.status, "active"), eq(threads.temporary, false), isNull(threads.knowledgeBaseId),
       or(isNull(threads.workspaceId), and(eq(chatWorkspaces.userId, user),
         eq(chatWorkspaces.status, "active"), sql`length(trim(${chatWorkspaces.rootPath})) > 0`)),
       sql`NOT EXISTS (SELECT 1 FROM pi_channel_group_threads WHERE thread_id = ${threads.id})`,

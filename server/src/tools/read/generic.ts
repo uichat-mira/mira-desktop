@@ -3,6 +3,7 @@ import path from "node:path";
 import readline from "node:readline";
 import iconv from "iconv-lite";
 import { lookup as lookupMimeType } from "mime-types";
+import { HARNESS_LLM_MAX_STRING_CHARS } from "@/harness/llm-content";
 import { createArtifact } from "../core/artifacts.js";
 import type {
   ToolArtifact,
@@ -12,6 +13,7 @@ import type {
 } from "../core/definitions.js";
 import { mcpBadRequest, mcpInternalError } from "../core/errors.js";
 import { resolveWorkspaceFilePath } from "../workspace.js";
+import { fitReadPage, readVersion, type ReadPosition } from "./text-page.js";
 import { buildContinuation, parseBoundedLimit, parseOffset } from "./paging.js";
 
 export const DEFAULT_GENERIC_READ_LIMIT = 400;
@@ -117,6 +119,7 @@ type GenericReadExecutionResult = {
 type GenericReadExecutionContext = {
   args: Record<string, unknown>;
   approvedOutside?: boolean;
+  modelPage?: ReadPosition;
   environment?: ToolExecutionEnvironment;
   pushEvent?: (event: ToolInvocationEventInput) => void;
 };
@@ -271,9 +274,12 @@ const detectTextEncoding = (probe: {
   }
 };
 
+const fileVersion = (targetPath: string, stat: fs.Stats) =>
+  readVersion(JSON.stringify([targetPath, stat.dev, stat.ino, stat.size, stat.ctimeMs, stat.mtimeMs]));
+
 const readTextWindow = async (
   targetPath: string,
-  input: { offset?: unknown; limit?: unknown },
+  input: { offset?: unknown; limit?: unknown; pageChars?: number },
 ) => {
   const offset = parseOffset(input.offset);
   const limit = parseBoundedLimit(input.limit, {
@@ -301,6 +307,7 @@ const readTextWindow = async (
 
   const selected: string[] = [];
   let lineIndex = 0;
+  let selectedChars = 0;
   let hasMore = false;
   try {
     for await (const line of lines) {
@@ -308,11 +315,12 @@ const readTextWindow = async (
         lineIndex += 1;
         continue;
       }
-      if (selected.length >= limit) {
+      if (selected.length >= limit || (input.pageChars !== undefined && selectedChars >= input.pageChars)) {
         hasMore = true;
         break;
       }
       selected.push(line);
+      selectedChars += line.length + 1;
       lineIndex += 1;
     }
   } finally {
@@ -373,6 +381,7 @@ const artifactKindForText = (
 export const executeGenericRead = async ({
   args,
   approvedOutside,
+  modelPage,
   environment,
   pushEvent,
 }: GenericReadExecutionContext): Promise<GenericReadExecutionResult> => {
@@ -385,6 +394,10 @@ export const executeGenericRead = async ({
 
   const targetPath = resolveWorkspaceFilePath(inputPath, approvedOutside);
   const stat = fs.statSync(targetPath);
+
+  const version = modelPage && fileVersion(targetPath, stat);
+  if (modelPage?.version && modelPage.version !== version)
+    throw mcpBadRequest("Read source version changed. Start again without cursor.");
 
   const extension = path.extname(targetPath).toLowerCase();
   const officeFormat = OFFICE_FORMATS.get(extension);
@@ -454,6 +467,7 @@ export const executeGenericRead = async ({
   const sliced = await readTextWindow(targetPath, {
     offset: args.offset,
     limit: args.limit,
+    ...(modelPage && { pageChars: HARNESS_LLM_MAX_STRING_CHARS + modelPage.column }),
   });
   if (sliced.kind === "binary") {
     pushEvent?.({
@@ -487,7 +501,7 @@ export const executeGenericRead = async ({
   }
 
   const mimeType = mimeTypeForText(extension);
-  const contents: GenericReadTextResult = {
+  const window: GenericReadTextResult = {
     type: "read",
     path: inputPath,
     offset: sliced.offset,
@@ -510,6 +524,11 @@ export const executeGenericRead = async ({
     },
   };
 
+  if (version && fileVersion(targetPath, fs.statSync(targetPath)) !== version)
+    throw mcpBadRequest("Read source version changed during reading. Retry without cursor.");
+  const contents = modelPage && version ? fitReadPage(window, modelPage, version) : window;
+  const { source, ...range } = contents;
+
   pushEvent?.({
     type: "invocation:progress",
     message: `Generic read plan: streamed-line-window (${sliced.encoding})`,
@@ -522,18 +541,8 @@ export const executeGenericRead = async ({
         kind: artifactKindForText(extension),
         title: `Read ${inputPath}`,
         mimeType,
-        data: sliced.text,
-        metadata: {
-          path: inputPath,
-          encoding: sliced.encoding,
-          sizeBytes: sliced.sizeBytes,
-          offset: sliced.offset,
-          limit: sliced.limit,
-          returnedCount: sliced.returnedCount,
-          totalLines: sliced.totalLines,
-          hasMore: sliced.hasMore,
-          ...(sliced.nextOffset === undefined ? {} : { nextOffset: sliced.nextOffset }),
-        },
+        data: source.text,
+        metadata: { ...range, encoding: sliced.encoding, sizeBytes: sliced.sizeBytes },
       }),
     ],
   };

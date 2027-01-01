@@ -17,10 +17,13 @@
 - `CoverageReportPanel`
 - `CompactAudioPlayer`
 - `CollapsiblePanel`
+- `ConfirmDialog`
 - `Drawer`
+- `AccessPointPreviewDrawer`
 - `ExternalLink`
 - `ErrorBoundary`
 - `Divider`
+- `Dictation`
 - `DropdownMenu`
 - `ExpandableSection`
 - `FileIcon`
@@ -33,18 +36,24 @@
 - `Input`
 - `Message`
 - `MarkdownEditor`
+- `MarkdownText`
+- `MicroFrontend`
 - `Markdown / Long-form Content`
 - `Modal`
 - `NavItem`
 - `NavigationCardTabs`
 - `GroupedSearchSelect`
 - `SearchSelectModal`
+- `SearchSelectModalChrome`
 - `Skeleton`
+- `Slider`
 - `Select`
 - `SegmentedTabs`
 - `StatusIndicator`
 - `StepIndicator`
 - `Switch`
+- `Tag`
+- `TagInput`
 - `TabCard`
 - `Table`
 - `Tooltip`
@@ -110,7 +119,7 @@
 | 属性 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `children` | `React.ReactNode` | - | 按钮内容 |
-| `variant` | `"primary" \| "secondary" \| "outline" \| "ghost" \| "success-ghost" \| "info-ghost" \| "danger" \| "danger-ghost" \| "link"` | `"secondary"` | 视觉变体 |
+| `variant` | `"primary" \| "secondary" \| "outline" \| "ghost" \| "success-ghost" \| "info-ghost" \| "danger" \| "danger-ghost" \| "danger-outline" \| "link"` | `"secondary"` | 视觉变体 |
 | `size` | `"xs" \| "sm" \| "md" \| "lg" \| "small" \| "medium" \| "large"` | `"md"` | 尺寸，兼容旧写法 |
 | `disabled` | `boolean` | `false` | 禁用态 |
 
@@ -124,6 +133,7 @@
 - `info-ghost`：轻信息操作，使用 `info-soft + info-text`
 - `danger`：仅用于危险确认和不可逆操作
 - `danger-ghost`：危险幽灵按钮，默认只用于破坏性次级操作
+- `danger-outline`：白底 + `danger-border` + `danger-text`，用于需要保留轮廓的危险次级操作
 - `link`：只用于行内文本动作，不承担主要 CTA，不再额外做按钮壳
 
 ## Alert
@@ -274,7 +284,7 @@
 
 ### 约束
 
-- 必须提供 `ariaLabel`
+- 必须提供 `ariaLabel`：类型为必填，漏传直接编译报错
 - 默认保持轻量，不承担主操作角色
 - 尺寸统一跟随按钮体系：`xs / sm / md / lg`
 - 视觉统一通过 `styleType` 和 `tone` 组合，而不是业务页自己拼 `className`
@@ -344,11 +354,49 @@
 - `meta` 适合平台、状态或版本徽标，不承载主要操作
 - `action` 仅放置与整个分组相关的紧凑操作，优先使用小尺寸按钮或图标按钮
 
+## ConfirmDialog
+
+二次确认内容的组件层，负责图标、标题、说明、错误与两个操作按钮；遮罩、层级和关闭时机由外层 `Modal`（或 `Drawer`）负责。
+
+### Props
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `title` | `string` | - | 确认标题 |
+| `description` | `string` | - | 说明当前操作的影响 |
+| `confirmText` | `string` | `"确认"` | 确认按钮文案 |
+| `cancelText` | `string` | `"取消"` | 取消按钮文案 |
+| `loadingText` | `string` | - | 执行中替换确认按钮文案 |
+| `errorMessage` | `string` | - | 内联错误，展示在按钮上方 |
+| `tone` | `"default" \| "warning" \| "danger"` | `"danger"` | 图标徽标与确认按钮变体 |
+| `onCancel` / `onConfirm` | `() => void` / `() => void \| Promise<void>` | - | 操作回调 |
+| `loading` | `boolean` | `false` | 执行中禁用两个按钮 |
+
+### 色彩与交互
+
+- `tone` 同时决定徽标底色和确认按钮变体：`default` 用 `primary` 强调 + `secondary` 按钮；`warning` / `danger` 用状态色 + `danger` 按钮
+- 错误以 `danger-soft + danger-border + danger-text` 内联呈现，不再叠加第二层浮层
+- `loading` 期间两个按钮一起禁用，避免重复提交
+
 ## Drawer
 
 Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native Surface 的遮挡协调（包含退场动画），不依赖 Browser 或 Workbench。
 
 用于从页面右侧滑出展示详情，适合表格行详情、运行记录复盘和保持当前列表上下文的查看场景。
+
+### 关闭与可访问性
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `enableEscapeClose` | `boolean` | `true` | 是否允许 Esc 关闭；阻塞式步骤可关掉 |
+| `closeLabel` | `string` | `"Close"` | 关闭按钮的可访问名，也是无 header 时的弹层名称 |
+| `closeMaskLabel` | `string` | `closeLabel ?? "Close drawer"` | 遮罩按钮的可访问名 |
+
+- 三条关闭路径：Esc、点击遮罩、右上角关闭按钮
+- 抽屉、声明式弹窗和 `Modal.show`、`Modal.confirm` 共用 Esc 处理。弹窗优先于抽屉，同层只响应最后打开的一项。顶层禁止关闭时，下层保持打开。
+- 语义为 `role="dialog"` + `aria-modal="true"`：有 `header` 时以 header 内容作为可访问名，没有 header 时回退 `closeLabel`
+- 打开后焦点进入面板，关闭或卸载后回到触发元素；当前没有焦点陷阱，Tab 仍可能离开面板
+- 层级为 `z-[90]`，低于 `Modal`（`z-[100]`），因此弹窗会叠在抽屉之上
 
 ### 使用建议
 
@@ -620,7 +668,8 @@ message.destroy();
 
 - UChat passes canonical received Markdown directly to `MarkdownText`: live text uses Streamdown streaming mode; committed and historical text uses static mode.
 - Mounting, switching threads, or settling a response must never replay an already received prefix. There is no artificial character playback queue.
-- Streamdown 2.5.0 native word/character animations are not enabled in Chat: mounting a nonempty stream animates previously received characters. Re-evaluate append-only visual motion separately from text visibility.
+- Chat uses Streamdown 2.8.4 without character or word animations. A chunk can replace a previous paragraph and start a new block at once. Render the entire current value, including corrections of equal length.
+- A virtualized UChat row can unmount and return. Keep editing and disclosure choices outside the row and treat a remount as a snapshot, never as a new stream.
 - Ordinary Markdown consumers retain the existing component defaults; code, math, Mermaid and workspace references keep their existing plugin contract.
 
 ## MarkdownEditor
@@ -647,6 +696,41 @@ message.destroy();
 - 代码块、日志、JSON 与正文明确区分，但仍保持安静基调
 - 复杂结果优先“摘要 -> 正文 -> 来源/附件 -> 过程细节”的顺序
 
+## MarkdownText
+
+只读 Markdown 渲染，用于消息正文、说明文档等长文本展示。
+
+### Props
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `children` | `string` | `""` | Markdown 文本 |
+| `features` | `"full" \| "basic"` | `"full"` | `full` 启用代码高亮、KaTeX 数学与 Mermaid；`basic` 只用纯 Markdown |
+| `className` | `string` | - | 追加类名，与默认排版类叠加 |
+
+其余属性透传给底层 `Streamdown`。渲染前会剥离内部 transport 标记（`mira-skill-report` 注释），业务侧不需要自行处理。
+
+## MicroFrontend
+
+以 iframe 承载外部面板的轻量容器，带标题栏与四种加载状态。
+
+### Props
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `src` | `string` | - | iframe 地址 |
+| `title` | `React.ReactNode` | - | 面板标题 |
+| `headerAside` | `React.ReactNode` | - | 标题栏右侧辅助内容 |
+| `height` | `string \| number` | `360` | 面板高度 |
+| `emptyText` / `errorText` | `React.ReactNode` | - | 空态与失败态文案 |
+| `checkExists` | `boolean` | `true` | 是否先探测报告是否存在 |
+| `className` / `iframeClassName` | `string` | - | 容器与 iframe 追加类名 |
+
+### 使用建议
+
+- 状态机为 `checking / ready / empty / error`，加载失败时给出可读文案而不是空白 iframe
+- 只承载外部报告面板；需要站内交互的界面不要包在 iframe 里
+
 ## CodeBlock
 
 用于代码、日志片段、JSON、命令输出等等宽内容块。
@@ -665,6 +749,47 @@ message.destroy();
 - 只适合 2 到 4 个轻量选项
 - 优先用于局部视图切换，不替代主导航
 - 业务页不要再手写 `p-1 + rounded + active` 那套胶囊切换结构
+
+## Tag
+
+单枚标签的展示形态，用于已选值、筛选条件和只读标记。
+
+### Props
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `label` | `string` | - | 标签文本 |
+| `onRemove` | `() => void` | - | 传入才显示移除按钮 |
+| `disabled` | `boolean` | `false` | 禁用时不显示移除按钮 |
+| `className` | `string` | - | 追加类名 |
+
+### 使用建议
+
+- 单行截断到 `max-w-[140px]`，完整文本通过 `title` 提供
+- 容器色是 `border + surface-secondary + text-primary`，不承担状态色
+- 需要可编辑的标签集合时用 `TagInput`，不要自己拼输入框
+
+## TagInput
+
+标签集合编辑器：输入、回车或失焦提交，重复项与上限由组件拦截。
+
+### Props
+
+| 属性 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `label` | `string` | - | 字段标题 |
+| `labelHelp` | `string` | - | 标题旁的说明文案 |
+| `value` | `string[]` | - | 已选标签 |
+| `onChange` | `(tags: string[]) => void` | - | 变更回调 |
+| `maxTags` | `number` | `3` | 上限，达到后隐藏输入框 |
+| `placeholder` | `string` | - | 输入占位 |
+| `disabled` | `boolean` | `false` | 整组禁用 |
+
+### 交互与色彩
+
+- `Enter` 提交，输入框失焦也会提交，空输入时 `Backspace` 删除最后一个标签
+- 去重忽略大小写；上限内才渲染输入框，标题右侧显示 `已选/上限`
+- 焦点环挂在容器上（`focus-within:ring-2 ring-primary/20`），输入框自身不再重复描边
 
 ## TabCard
 
@@ -709,7 +834,7 @@ message.destroy();
 
 ## TerminalPanel
 
-用于模拟终端、运行日志、命令输出和过程回放面板。
+用于模拟终端、运行日志、命令输出和过程回放面板。输出区直接渲染 `children`，通过 `scrollRef` 访问滚动容器。
 
 ### 使用建议
 
@@ -772,6 +897,7 @@ message.destroy();
 - 主操作不超过一个
 - 默认优先内容自适应，仅在复杂表单或长内容场景下再显式传入 `height / maxHeight`
 - 涉及删除、清空、不可逆等二次确认，优先使用 `Modal.confirm(...)`
+- `Modal.confirm` 等待异步操作时会禁用 Esc 和取消，失败后保留错误并允许重试。自定义 `Modal.show` 内容可调用 `useModalDismissLock(saving)`，在保存期间禁用当前弹窗的 Esc、遮罩、右上角关闭和默认底部关闭按钮。自定义操作按钮仍由内容组件禁用。
 - `Modal.confirm` 适合紧凑确认，不要在业务页再手写同类危险 footer
 - 确认失败时应保留弹窗并展示错误信息，不要关闭后再额外弹一次信息
 
@@ -966,6 +1092,12 @@ message.destroy();
 - 不在 Tooltip 中承载主操作
 - 浮层优先 `surface-elevated + border-border`
 
+## Divider
+
+区块之间的轻量分隔线。无 Props，固定 `my-4`、1px 高。
+
+> 当前实现使用氛围色 `bg-cloudy-3/70`。结构分隔应优先 `border`，后续收敛 token 时一并调整；业务页不要照抄这个类名。
+
 ## DropdownMenu
 
 用于轻量菜单、工具入口菜单和带二级子菜单的操作浮层。
@@ -1039,6 +1171,22 @@ UChat 的排版与密度已从组件中的任意值抽到 `styles.css` 的 `--ch
 
 当前使用紧凑密度预设：消息正文 `14px`，Markdown 段落行高 `24px`，消息行、气泡、头像、操作栏和轨迹间距同步缩小。后续调整继续只修改 `--chat-*` token，并按 `ui-design-guidelines-tailwind.md` 的 Chat / Thread 回归范围验证；不要在 UChat 组件内重新引入局部任意值。
 
+## Dictation（内部）
+
+语音听写按钮组，依赖 `MediaRecorder` 和语音设置，目前只服务于设置页的输入源试听与听写。
+
+- 传入 `settings` 与 `onText`，`test` 为真时渲染成带文案的 `Button`，否则是纯图标按钮
+- 状态为 `idle / opening / recording / recognizing`，中间态用 `role="status"` 播报
+- 待收敛：当前类名未走 token（`rounded-lg`、`hover:bg-black/5 dark:hover:bg-white/10`、`text-red-500`），且缺少 `focus-visible` 环；改这些样式时要同步本页约束
+
+## SearchSelectModalChrome（内部）
+
+`SearchSelectModal` 与 `AppDrawer` 共用的弹窗外壳：标题栏、搜索框、加载/错误/空态、列表滚动区和底部操作。
+
+- 受控组件，`open`、`searchText`、`items`、`selectedId`、`submittingId` 全部由调用方持有
+- 只负责布局与状态呈现，不发起请求、不做选中决策
+- 业务侧优先用 `SearchSelectModal`；只有需要不同数据来源时才直接复用它
+
 ## 更新说明
 
 当修改或新增共享组件时，请同时更新：
@@ -1047,3 +1195,4 @@ UChat 的排版与密度已从组件中的任意值抽到 `styles.css` 的 `--ch
 - `desktop/src/shared/ui/ui-design-guidelines-tailwind.md`
 
 - DropdownMenu 子菜单支持 trailingText 展示当前值。可用 panel 嵌入 GroupedSearchPanel 搜索目录，由外层控制菜单关闭。搜索框保留输入和上下键选择，Esc 退出子菜单。
+- Drawer 支持 Esc 关闭并补上 `role="dialog"` / `aria-modal` / 焦点进入与恢复；Modal 与 Drawer 共用关闭栈，一次 Esc 只关最上层。IconButton 的 `ariaLabel` 改为类型必填。

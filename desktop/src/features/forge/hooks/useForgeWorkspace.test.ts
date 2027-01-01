@@ -98,6 +98,87 @@ afterEach(() => {
 });
 
 describe("useForgeWorkspace", () => {
+  it("keeps task order and selects the same batch in the list and inspector", async () => {
+    const task = { id: "repo", title: "Repo", status: "reviewing", dependsOn: [] };
+    const archived = { id: "archive", status: "integrated", updatedAt: "2026-09-04" };
+    const active = { id: "current", status: "active", updatedAt: "2026-09-03" };
+    const project = {
+      ...projectData,
+      taskSource: { ...projectData.taskSource, tasks: [task, { ...task, id: "repo-only" }] },
+      batches: [
+        { ...archived, tasks: [{ ...task, id: "runtime" }, task] },
+        { ...active, id: "old", updatedAt: "2026-09-02", tasks: [task] },
+        { ...active, tasks: [task] },
+        { ...active, id: "tie", tasks: [task] },
+      ],
+      dispatches: [
+        { id: "other", taskId: "runtime", updatedAt: "2026-09-05" },
+        { id: "d1", taskId: "repo", updatedAt: "2026-09-02" },
+        { id: "d2", taskId: "repo", updatedAt: "2026-09-03" },
+      ],
+    };
+    const loadInspector = vi.fn().mockResolvedValue(null);
+    const protocol = {
+      loadShell: vi.fn().mockResolvedValue(shell),
+      loadProject: vi.fn().mockResolvedValue(project),
+      loadInspector,
+    } as unknown as ForgeDesktopProtocol;
+
+    const { result } = renderHook(() => useForgeWorkspace({ protocol }));
+    await waitFor(() => expect(result.current.snapshot?.selectedTaskId).toBe("repo"));
+    expect(result.current.snapshot?.tasks.map(({ id, batchId }) => [id, batchId])).toEqual([
+      ["repo", "current"], ["repo-only", null], ["runtime", "archive"],
+    ]);
+    expect(loadInspector).toHaveBeenLastCalledWith({
+      projectId: "P-1", taskId: "repo", batchId: "current", dispatchId: "d2", threadId: "MT-1",
+    });
+
+    await act(() => result.current.selectTask("runtime"));
+    await act(() => result.current.refresh());
+    expect(result.current.snapshot?.selectedTaskId).toBe("runtime");
+    expect(loadInspector).toHaveBeenLastCalledWith({
+      projectId: "P-1", taskId: "runtime", batchId: "archive", dispatchId: "other", threadId: "MT-1",
+    });
+  });
+
+  it("pauses live reads while hidden, drops superseded work and stops on unmount", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const loadShell = vi.fn().mockResolvedValue(shell);
+    const loadProject = vi.fn().mockResolvedValue({
+      ...projectData,
+      threadSnapshot: { thread: { ...thread, status: "running" }, events: [] },
+    });
+    const protocol = { loadShell, loadProject } as unknown as ForgeDesktopProtocol;
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useForgeWorkspace({ protocol }));
+    const visibility = (value: boolean) => act(async () => {
+      hidden.mockReturnValue(value);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(loadShell).toHaveBeenCalledTimes(1);
+      let finish!: (value: typeof shell) => void;
+      loadShell.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(loadShell).toHaveBeenCalledTimes(2);
+      await visibility(true);
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(loadShell).toHaveBeenCalledTimes(2);
+      await visibility(false);
+      expect(loadShell).toHaveBeenCalledTimes(3);
+      await act(async () => { finish(shell); });
+      expect(loadProject).toHaveBeenCalledTimes(2);
+      expect(result.current.error).toBeNull();
+      unmount();
+      await visibility(false);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(loadShell).toHaveBeenCalledTimes(3);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
   it("starts refresh polling while a Main Thread send request is still in flight", async () => {
     let resolveSend:
       | ((value: typeof projectData.threadSnapshot) => void)

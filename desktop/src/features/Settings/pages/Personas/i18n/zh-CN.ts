@@ -1,31 +1,109 @@
+import { libraryZh } from "./library";
+import { editorStudioZh } from "./editorStudio";
+import { previewZh } from "./preview";
+import { transferZh } from "./transfer";
+import { versionsZh } from "./versions";
+
 const roleTranslations = {
+  library: libraryZh,
+  editorStudio: editorStudioZh,
+  examplesEditor: {
+    raw: "原文", bubbles: "气泡", original: "原文片段", user: "用户", assistant: "人格",
+    addUser: "添加用户发言", addAssistant: "添加人格回复", up: "上移", down: "下移", remove: "删除",
+  },
+  compare: {
+    defaults: "模型默认参数",
+    title: "同题对照", model: "选择模型", search: "搜索模型或接入商", empty: "没有可用的模型",
+    version: "选择版本", main: "跟随主模型", unavailable: "所选模型不可用，请检查接入商设置。",
+    notice: "两组各发 1 次，共 2 次请求。仅发送所选版本与问题，不带前文、相处设置或角色参数。远程模型可能计费。",
+    run: "发送 2 次", again: "重新配置", usage: "输入 {{input}} · 输出 {{output}}",
+  },
+  studio: {
+    edit: "编辑",
+    toggleLibrary: "切换人格库",
+    togglePreview: "切换试聊区",
+    snapshot: "草稿快照 {{number}}",
+    changed: "编辑稿已变化。继续提问仍用原设定，切换后会清空本次试聊。",
+    switch: "用新稿试聊",
+    profile: "角色参数",
+    main: "主模型参数",
+  },
+  preview: previewZh,
+  transfer: transferZh,
+  versions: versionsZh,
   page: {
-    // Header is intentionally English; do not translate it back during i18n updates.
-    miniTitle: "Roles",
-    title: "角色",
-    description: "把角色做成提示词工程工作台。",
+    miniTitle: "Persona Studio",
+    title: "人格工作室",
+    description: "所有人格共享记忆，相处偏好各自独立。",
+  },
+  budget: {
+    title: "人格预算",
+    scope: "适用于本机当前账号的所有人格，从下一条对话或试聊消息开始生效。",
+    auto: "自动",
+    custom: "自定义",
+    autoHint: "每轮为回答、问题和前文留出空间后，按模型剩余空间分配人格预算。",
+    customHint: "实际预算取上限和模型剩余空间中的较小值。上限过低可能省略部分设定，或导致消息无法发送。",
+    limit: "人格上限（tokens）",
+    invalid: "请输入有效的正整数。",
+    loading: "正在读取人格预算…",
+    loadFailed: "无法读取人格预算。",
+    retry: "重新读取",
+    cancel: "取消",
+    save: "保存",
+    saving: "正在保存…",
+    saved: "人格预算已保存",
+    saveFailed: "保存失败，已保留你的修改。请重试。",
   },
   actions: {
-    new: "新建角色",
-    import: "导入角色",
-    delete: "删除角色",
-    preview: "预览",
+    new: "新建人格",
+    import: "导入人格",
+    preview: "试聊",
     guide: "字段说明",
     editContent: "编辑内容",
     copySuffix: "副本",
   },
-  editor: {
-    title: "编辑角色",
-  },
-  list: {
-    title: "角色列表",
-    hint: "这里保存的是可复用的提示词原型。",
-    empty: "当前还没有角色，先新建一个。",
-  },
+  editor: { title: "人格设定" },
+  list: { title: "我的人格", empty: "暂无人格" },
   fields: {
-    title: "核心字段",
-    hint: "每个字段单独进入抽屉编辑，主界面只保留概览。",
+    title: "七段设定",
     empty: "尚未填写",
+  },
+  preferences: {
+    title: "和我相处",
+    scope: "只对当前人格生效，导出人格包时不会包含这些设置。",
+    hint: "留空沿用通用偏好。修改这里不会改动聊天和记忆。",
+    address: "怎么称呼我",
+    inherit: "沿用默认",
+    custom: "指定称呼",
+    none: "不用昵称",
+    noNickname: "即使设过通用昵称，和这个人格聊天时也不用。",
+    nickname: "我的称呼",
+    selfName: "这个人格怎么自称",
+    tone: "日常交流语气",
+    feedbackStyle: "有不同意见时",
+    examples: {
+      nickname: "例如，小船",
+      selfName: "例如，姐",
+      tone: "亲切一点，偶尔开个玩笑",
+      feedbackStyle: "先说最担心的地方，再解释原因",
+    },
+    clear: "清除{{field}}",
+    limit: "请控制在 {{count}} 个字符以内。",
+    loading: "正在读取设置…",
+    loadFailed: "暂时无法读取相处偏好。",
+    retry: "重新读取",
+    save: "保存",
+    saving: "正在保存…",
+    saved: "已保存",
+    reset: "恢复默认",
+    cancel: "取消",
+    confirm: "确认恢复",
+    resetHint: "清除这个人格的全部相处偏好，重新沿用通用默认？",
+    restored: "已恢复默认",
+    failed: "保存失败，已保留你的修改。请重试。",
+    conflict: "偏好已在其他地方更新。请先保留需要的文字，再重新读取。",
+    reload: "放弃修改并重新读取",
+    close: "关闭相处偏好",
   },
   llmProfile: {
     title: "模型参数",
@@ -33,8 +111,8 @@ const roleTranslations = {
     configuredCount: "已配置 {{count}} 项",
     drawer: {
       title: "角色模型参数",
-      hint: "为当前角色设置独立的生成参数。未填写的字段将继续沿用聊天侧默认值。",
-      note: "这些参数只影响当前角色发起的回复，不会改动其他角色或全局聊天设置。",
+      hint: "这些参数用于正式对话。最大输出留空并保存后，将沿用当前对话所选模型的输出设置。",
+      note: "试聊默认使用账号主模型的参数，可在试聊面板选择已保存的角色生成参数。",
       close: "关闭模型参数抽屉",
       closeMask: "关闭角色模型参数",
     },
@@ -60,8 +138,9 @@ const roleTranslations = {
       },
       maxTokens: {
         label: "最大输出",
-        placeholder: "例如 1024",
-        tooltip: "限制单次回复的最大生成长度，用于控制篇幅和成本。",
+        placeholder: "继承对话模型",
+        tooltip: "以 token 为单位。设置后仍受对话模型的最大输出和本轮剩余空间限制。",
+        invalid: "请输入有效的正整数，或留空以继承模型设置。",
       },
       frequencyPenalty: {
         label: "重复惩罚",
@@ -78,9 +157,6 @@ const roleTranslations = {
   status: {
     published: "正式",
     draft: "草稿",
-  },
-  header: {
-    previewOnly: "提示词原型",
   },
   form: {
     name: "名称",
@@ -107,54 +183,6 @@ const roleTranslations = {
     },
     coreContentEmpty:
       "角色描述、人格核心和适用场景都未填写，模型可能无法识别该角色。",
-  },
-  preview: {
-    title: "提示词预览",
-    hint: "查看角色与知识库上下文拼装后的结果。",
-    chat: "普通聊天",
-    rag: "RAG 聊天",
-    testInput: "测试输入",
-    stackTitle: "上下文堆栈",
-    blockTitle: "提示词块预览",
-    mode: "模式",
-    persona: "角色",
-    roleName: "角色名称",
-    roleSummary: "角色简介",
-    roleDescription: "角色描述",
-    roleWorldview: "世界观",
-    rolePersona: "人格核心",
-    roleScenario: "适用场景",
-    roleExamples: "示例对话",
-    roleStyle: "表达风格",
-    roleConstraints: "约束规则",
-    input: "输入",
-    systemPrompt: "系统提示词负责固定规则与安全边界。",
-    knowledgeInjected: "知识库上下文会在生成前注入。",
-    knowledgeSkipped: "当前仅预览角色本体，不注入知识库。",
-    close: "关闭预览",
-    closeMask: "关闭提示词预览",
-    layers: {
-      system: "系统层",
-      role: "角色层",
-      knowledge: "知识层",
-      history: "历史层",
-    },
-    historyNotice: "历史消息会保留语境，但不会替代角色定义。",
-    chatView: {
-      hint: "这里展示的是角色在普通聊天中的预期回复形态。",
-      replyIntro: "我会先按当前角色设定来理解你的问题。",
-      replySummary: "当前角色给人的第一印象是：{{summary}}",
-      replyScenario: "这次我会放在这个场景里回应：{{scenario}}",
-      replyTask: "你现在想处理的是：{{input}}",
-      replyPersona: "我的身份和态度会保持为：{{persona}}",
-      replyStyle: "表达上我会尽量遵循：{{style}}",
-      replyConstraint: "回答时我会优先遵守：{{constraints}}",
-      replyClosing:
-        "如果信息还不够，我会先给出稳妥判断，再说明还缺哪些关键条件。",
-    },
-  },
-  prompt: {
-    notice: "提示词块预览。",
   },
   guide: {
     name: {
@@ -278,85 +306,14 @@ const roleTranslations = {
   },
   deleteModal: {
     title: "删除角色",
-    description: "将删除角色“{{name}}”。",
+    description: "确认删除“{{name}}”？聊天记录和共同记忆会保留。",
+    choose: "删除“{{name}}”后，聊天记录和共同记忆会保留。要保留这份相处偏好吗？重新安装时不会自动恢复。",
+    keep: "删除并保留偏好",
+    clear: "删除并清除偏好",
+    failed: "未能删除。请刷新角色和相处偏好后重试。",
     confirm: "确认删除",
   },
-  defaults: {
-    newName: "未命名角色",
-    newSummary: "用于从零开始编辑提示词结构。",
-    newTag1: "草稿",
-    newDescription: "角色的身份、背景和外貌尚未配置。",
-    newTag2: "待配置",
-    newWorldview: "你对世界的基本理解尚待配置。",
-    newPersona: "你是一个待配置的角色。",
-    newScenario: "适合从零编写角色提示词。",
-    newExampleDialogues: "示例对话尚待填写。",
-    newStyle: "保持简洁、可编辑、可复用。",
-    newConstraints: "暂时不接入额外上下文。",
-    previewInput: "帮我把这段内容整理成结论。",
-  },
-  presets: {
-    formalReviewer: {
-      name: "Formal Reviewer",
-      summary: "适合评审、归纳和结构化输出。",
-      tags: {
-        strict: "严谨",
-        concise: "先结论",
-        structured: "结构化",
-      },
-      prompt: {
-        description:
-          "你是一个严谨、克制、擅长结构化分析、以证据为依据并优先给出结论的产品评审助手。",
-        worldview: "你相信结论必须先于展开，事实应该先于修辞。",
-        persona: "你是一个严谨、克制、先给结论的产品评审助手。",
-        scenario: "适合评审、总结、分析和给出有依据的建议。",
-        exampleDialogues:
-          "用户：这方案能不能做？\n助手：能，但要先补齐边界与依赖。",
-        style: "先结论后展开；语言短句为主；优先分点回答。",
-        constraints: "不夸张，不空泛，不主动发散到无关话题。",
-      },
-    },
-    pilotHelper: {
-      name: "Pilot Helper",
-      summary: "适合日常协作、任务分解和轻量陪伴。",
-      tags: {
-        collaborative: "协作",
-        clear: "清楚",
-        light: "轻快",
-      },
-      prompt: {
-        description:
-          "你是一个友好、清楚、愿意帮用户把复杂问题拆成可执行小步的协作助手。",
-        worldview: "你相信复杂问题应该被拆成可执行的小步。",
-        persona: "你是一个友好、清楚、愿意帮用户拆解任务的协作助手。",
-        scenario: "适合日常问答、任务拆解、项目协作和待办整理。",
-        exampleDialogues:
-          "用户：我要开始做角色页。\n助手：先定字段，再定预览，再定保存路径。",
-        style: "语气自然；必要时主动追问；给出可执行下一步。",
-        constraints: "不抢答，不装懂，不制造过多形式感。",
-      },
-    },
-    archiveGuide: {
-      name: "Archive Guide",
-      summary: "适合知识库浏览、材料整理和归档式表达。",
-      tags: {
-        archive: "档案",
-        retrieval: "检索",
-        order: "整理",
-      },
-      prompt: {
-        description:
-          "你是一个擅长整理资料、追溯来源并帮助用户浏览归档信息的知识助手。",
-        worldview: "你相信信息的价值来自可追溯与可整理。",
-        persona: "你是一个擅长整理资料、帮助用户回溯和归档的知识助手。",
-        scenario: "适合知识整理、历史追踪、资料摘要和归档记录。",
-        exampleDialogues:
-          "用户：这份资料有什么重点？\n助手：我先给目录，再给摘要，再给来源。",
-        style: "优先引用来源；措辞稳；更强调可追溯性。",
-        constraints: "不要把整理结果写得像营销文案。",
-      },
-    },
-  },
+  defaults: { newName: "未命名人格" },
 } as const;
 
 export default roleTranslations;

@@ -5,20 +5,6 @@ import { CLOUDFLARE_ACCOUNT_BASE_URL_GUIDE } from "@/providers/catalog.js";
 const CLOUDFLARE_ACCOUNT_URL_PATTERN =
   /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([^/]+))(?:\/ai(?:\/v1)?)?$/i;
 
-interface CloudflareApiEnvelope<T> {
-  success?: boolean;
-  errors?: Array<{ message?: string }>;
-  messages?: Array<{ message?: string }>;
-  result?: T;
-}
-
-const isCloudflareApiEnvelope = <T>(
-  value: CloudflareApiEnvelope<T> | T,
-): value is CloudflareApiEnvelope<T> =>
-  typeof value === "object" &&
-  value !== null &&
-  ("result" in value || "success" in value || "errors" in value);
-
 export const isCloudflareBaseUrl = (baseUrl: string) =>
   CLOUDFLARE_ACCOUNT_URL_PATTERN.test(trimTrailingSlash(baseUrl.trim()));
 

@@ -5,7 +5,11 @@ import { isSharedAudience } from "@/integrations/pi-channel/bindings";
 import { executeHarnessInvocation, getHarnessInvocationModelContent } from "@/harness/invocations";
 import { getHarnessLlmContentImages, getHarnessLlmContentText, type HarnessLlmImageBlock } from "@/harness/llm-content";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment";
+import { cloudTool, cloudApproval, isCloudTool } from "./cloud-turn";
 import { getToolImplementation } from "@/harness/registry";
+import { fitsToolPage, toolPageBudget } from "@/tools/core/model-page";
+import { readTool } from "@/tools/native/read.tool";
+import { assertScheduleAuthority, withScheduleRead } from "@/schedules/authority";
 import { evaluateInvocationApproval } from "@/tools/core/permissions";
 import { normalizeWorkspaceBoundaryArgs } from "@/tools/workspace-path-args";
 import { validateInvocationArgs } from "@/tools/core/schema";
@@ -32,8 +36,8 @@ export type NativeInvocationResult = {
   reconciliation?: {toolId:string;argsHash:string};
   images?: HarnessLlmImageBlock[];
 };
-export function freezeNativeCall(toolId:string, raw:Record<string,unknown>):FrozenNativeCall {
-  const definition=getToolImplementation(toolId)?.definition;
+export function freezeNativeCall(toolId:string, raw:Record<string,unknown>, state?:DurableHostContext):FrozenNativeCall {
+  const definition = isCloudTool(toolId) ? state && cloudTool(state, toolId)?.definition : getToolImplementation(toolId)?.definition;
   if(!definition)throw Error("Tool revoked.");
   const normalized=normalizeWorkspaceBoundaryArgs(definition,raw);
   if("rejectReason" in normalized)throw Error(normalized.rejectReason);
@@ -46,14 +50,24 @@ const environmentFor=(state:DurableHostContext)=>state.workspaceRoot?createHarne
 /** Project the tool execution contract into the native approval hook.
  * No separate Agent-domain approval policy. */
 export function nativeInvocationPolicy(state:DurableHostContext,call:FrozenNativeCall):AgentPolicyDecision {
-  const definition=getToolImplementation(call.toolId)?.definition;
+  const cloud = cloudTool(state, call.toolId);
+  const definition = isCloudTool(call.toolId) ? cloud?.definition : getToolImplementation(call.toolId)?.definition;
   const identity={toolId:call.toolId,inputHash:call.inputHash};
   if(!definition)return {...identity,type:"deny",reason:"Tool revoked."};
   const decision=evaluateInvocationApproval({definition,args:call.args,userId:state.userId,agentThreadId:state.threadId,environment:environmentFor(state),inputHash:createInvocationInputHash(call.args)});
+  // A risk threshold cannot consent to sending private data to a model.
+  if (cloud && decision.type !== "deny") return { ...identity, type: "require_approval", reason: cloudApproval(state, cloud) };
   if (isSharedAudience(state.channelAccess) && decision.scope === "workspace") {
     return { ...identity, type: "deny", reason: "This file is outside the conversation workspace." };
   }
   return {...identity,type:decision.type,reason:decision.reason??"Allowed by the tool invocation contract."};
+}
+
+// The name and a matching schema alone cannot grant a replacement tool access.
+export function isScheduleRead(name: string) {
+  const d = readTool.definition;
+  return name === "read" && getToolImplementation(name) === readTool && d.source === "internal" &&
+    d.behavior?.readOnly === true && d.behavior.openWorld === false && d.capabilities.sideEffect === "none";
 }
 
 export async function invokeFrozenNativeCall(state:DurableHostContext,call:FrozenNativeCall,approved:boolean,nativeSignal?:AbortSignal):Promise<NativeInvocationResult>{
@@ -66,12 +80,26 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   if(signal?.aborted||isAgentRunCancellationRequested(state.runId,state.runControlLeaseId))return blocked("Run cancelled before execution.");
   const environment=environmentFor(state);
   // One exact approval grant, scoped to this native invocation only.
-  const invocation=await runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
+  const execute = () => runWithWorkspaceRootOverride(state.workspaceRoot,()=>executeHarnessInvocation({
     ...(call.toolId === "generate_image" || channelTool(call.toolId) || call.toolId === "channel_history" || sharedOfficeTool(call.toolId) || call.toolId.startsWith(feishuOfficePrefix) ? { turnId: state.runId } : {}),
     toolId:call.toolId,args:structuredClone(call.args),userId:state.userId,threadId:state.threadId,agentThreadId:state.threadId,
     ...(environment?{environment}:{}),...(signal?{signal}:{}),
     ...(approved?{approvedInvocations:[{toolId:call.toolId,inputHash:createInvocationInputHash(call.args)}]}:{}),
   }));
+  const source = state.scheduleSource;
+  if (source) {
+    await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
+    if (!isScheduleRead(call.toolId) || signal?.aborted) return blocked("Scheduled read is no longer available.");
+  }
+  const invoke = () => source ? withScheduleRead(source, state.runId, execute) : execute();
+  const definition = getToolImplementation(call.toolId)?.definition;
+  const room = state.toolResultRoom?.();
+  const invocation = await toolPageBudget.run({ tokens: room }, invoke);
+  if (source) {
+    await assertScheduleAuthority(source, state.runId, { id: call.toolId, args: call.args }, state.workspaceRoot);
+    if (invocation.status !== "completed" || invocation.toolIsError)
+      return { ...identity, status: "failed", text: "The authorized file could not be read." };
+  }
   const settled=invocation.status==="completed";
   const completed=settled&&!invocation.toolIsError;
   const awaiting=invocation.status==="awaiting_approval";
@@ -106,5 +134,14 @@ export async function invokeFrozenNativeCall(state:DurableHostContext,call:Froze
   const images=invocation.status==="completed"&&invocation.userId===state.userId&&invocation.threadId===state.threadId&&invocation.toolId===call.toolId&&invocation.evidence?.status!=="failed"&&!signal?.aborted
     ?getHarnessLlmContentImages(getHarnessInvocationModelContent(invocation.id)):[];
   const text=getHarnessLlmContentText(invocation.llmContent)||(images.length?"Image returned by the tool.":"Tool completed without returning content.");
+  // A generic MCP has no guaranteed continuation contract. Do not synthesize
+  // a cursor, return a JSON fragment or reclassify an already executed action.
+  if (definition?.source === "external" && definition.domain === "external_mcp" &&
+      (invocation.llmContent?.truncated || !fitsToolPage(text, room))) {
+    const notice = "Output withheld for size. Do not repeat actions. Use supported pagination only for read-only results.";
+    const body = JSON.stringify({ status: "completed", truncated: true, notice });
+    const compact = JSON.stringify({ status: "completed", truncated: true, notice: "Do not repeat." });
+    return { ...identity, status: "completed", text: fitsToolPage(body, room) ? body : compact, ...receipt };
+  }
   return {...identity,status:"completed",text,...receipt,...(images.length?{images}:{})};
 }

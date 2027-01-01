@@ -1,9 +1,10 @@
 import {
+  Brain,
   Braces,
   Cable,
   PlugZap,
   CircleHelp,
-  Cloud,
+  Clock3,
   ExternalLink,
   GitBranch,
   Info,
@@ -16,6 +17,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import miraIdIcon from "@/assets/brands/mira-id-app.svg";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { WindowChromeRegion } from "@/app/Layouts/WindowChromeRegion";
@@ -24,7 +26,7 @@ import DropdownMenu from "@/shared/ui/DropdownMenu";
 import { message } from "@/shared/ui/Message";
 import { openExternalUrl } from "@/shared/platform/desktopRuntime";
 
-type RailLinkId = "home" | "forge" | "settings";
+type RailLinkId = "home" | "memory" | "forge" | "settings";
 
 type RailLinkItem = {
   id: RailLinkId;
@@ -44,6 +46,7 @@ const primaryItems: PrimaryRailItem[] = [
     icon: MessageSquareText,
     to: "/chat",
   },
+  { id: "memory", label: "app.navigation.memory", icon: Brain, to: "/memory" },
   { id: "remote-access" },
   { id: "extensions" },
   {
@@ -64,6 +67,7 @@ function resolveActiveItem(pathname: string): RailLinkId | null {
     return null;
   }
   if (matchesRoute(pathname, "/settings")) return "settings";
+  if (matchesRoute(pathname, "/memory")) return "memory";
   if (matchesRoute(pathname, "/forge")) return "forge";
   return null;
 }
@@ -340,7 +344,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
         {
           id: "cloud-account",
           label: t("app.navigation.cloudAccount"),
-          leadingIcon: <Cloud className="h-4 w-4" />,
+          leadingIcon: <img src={miraIdIcon} alt="" className="size-4" />,
           selected: cloudActive,
         },
         {
@@ -355,7 +359,7 @@ function RemoteAccessMenu({ pathname }: { pathname: string }) {
   );
 }
 
-export function AppNavigationRail() {
+export function AppNavigationRail({ onSchedules, temporary }: { onSchedules?: () => void; temporary?: boolean }) {
   const { pathname } = useLocation();
   const { t } = useTranslation();
   const activeItem = resolveActiveItem(pathname);
@@ -370,7 +374,11 @@ export function AppNavigationRail() {
         <div className="mt-1 flex flex-col items-center gap-1">
           {primaryItems.map((item) => (
             <div key={item.id}>
-              {item.id === "remote-access" ? (
+              {item.id === "memory" && temporary ? (
+                <button disabled aria-label={t(item.label)} title={t("chat.sidebar.temporaryHint")} className="flex h-9 w-9 items-center justify-center text-text-tertiary opacity-40">
+                  <Brain size={18} />
+                </button>
+              ) : item.id === "remote-access" ? (
                 <RemoteAccessMenu pathname={pathname} />
               ) : item.id === "extensions" ? (
                 <ExtensionsMenu
@@ -388,6 +396,22 @@ export function AppNavigationRail() {
         </div>
 
         <div className="mt-auto flex flex-col items-center gap-1">
+          {onSchedules && (
+            <button
+              type="button"
+              aria-label={t("app.navigation.schedules")}
+              title={t("app.navigation.schedules")}
+              aria-current={matchesRoute(pathname, "/schedules") ? "page" : undefined}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 ${
+                matchesRoute(pathname, "/schedules")
+                  ? "bg-primary/10 text-primary"
+                  : "text-text-tertiary hover:bg-surface-primary/70 hover:text-text-primary"
+              }`}
+              onClick={onSchedules}
+            >
+              <Clock3 className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            </button>
+          )}
           <RailButton
             item={{
               id: "settings",

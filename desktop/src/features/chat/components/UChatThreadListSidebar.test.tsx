@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider, initReactI18next } from "react-i18next";
@@ -35,14 +35,14 @@ const mockSidebarState = {
       workspaceId: null,
     },
   ],
-  activeThreadId: null,
+  activeThreadId: null as string | null,
   runStatuses: {},
   threadListStatus: "ready",
   capabilities: {
     archiveThread: true,
     deleteThread: true,
   },
-} as const;
+};
 
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mockedApis.navigateMock,
@@ -53,7 +53,6 @@ vi.mock("@/features/chat/core/runtime", () => ({
     isThreadBusy: () => false,
     enterWelcomeState: mockedApis.runtimeEnterWelcomeStateMock,
     selectThread: mockedApis.runtimeSelectThreadMock,
-    getState: () => ({ activeThreadId: mockSidebarState.activeThreadId }),
     archiveThread: mockedApis.runtimeArchiveThreadMock,
     deleteThread: mockedApis.runtimeDeleteThreadMock,
     refreshThread: vi.fn(),
@@ -124,6 +123,7 @@ vi.mock("@/shared/uchat/ui", () => ({
     onSelectThread,
     onCreateWorkspace,
     onDeleteWorkspace,
+    onArchiveThread,
     onDeleteThread,
   }: {
     sidebarEntries?: Array<{ id: string; label: string }>;
@@ -133,6 +133,7 @@ vi.mock("@/shared/uchat/ui", () => ({
     onSelectThread?: (threadId: string) => void | Promise<void>;
     onCreateWorkspace?: () => void | Promise<void>;
     onDeleteWorkspace?: (workspaceId: string) => void | Promise<void>;
+    onArchiveThread?: (threadId: string) => void | Promise<void>;
     onDeleteThread?: (threadId: string) => void | Promise<void>;
   }) => (
     <div>
@@ -164,6 +165,9 @@ vi.mock("@/shared/uchat/ui", () => ({
       <button type="button" onClick={() => void onDeleteWorkspace?.("workspace-1")}>
         Delete Workspace
       </button>
+      <button type="button" onClick={() => void onArchiveThread?.("thread-1")}>
+        Archive Thread
+      </button>
       <button type="button" onClick={() => void onDeleteThread?.("thread-1")}>
         Delete Thread
       </button>
@@ -184,6 +188,7 @@ vi.mock("./UChatSidebarToolsModal", () => ({
     ) : null,
 }));
 
+import { ChatWorkspacesProvider } from "./ChatWorkspacesProvider";
 import { UChatThreadListSidebar } from "./UChatThreadListSidebar";
 
 const i18n = i18next.createInstance();
@@ -201,6 +206,9 @@ void i18n.use(initReactI18next).init({
           "Deleting this conversation will permanently remove all messages in it. This action cannot be undone.",
         "chat.sidebar.threadDeleteConfirm": "Delete Conversation",
         "chat.sidebar.workspaceName": "Workspace Name",
+        "chat.sidebar.workspaceNameRequired": "Name is required",
+        "chat.sidebar.workspaceRootPathRequired": "Path is required",
+        "chat.sidebar.workspaceCreateFailed": "Could not create workspace",
         "chat.sidebar.workspaceRootPath": "Workspace Root Path",
         "chat.sidebar.workspaceRootPathInvalid": "Enter a valid absolute directory path",
         "chat.sidebar.workspaceDeleteTitle": "Delete Workspace",
@@ -214,9 +222,22 @@ void i18n.use(initReactI18next).init({
   },
 });
 
+function renderSidebar() {
+  return render(
+    <I18nextProvider i18n={i18n}>
+      <ChatWorkspacesProvider>
+        <UChatThreadListSidebar />
+      </ChatWorkspacesProvider>
+    </I18nextProvider>,
+  );
+}
+
 describe("UChatThreadListSidebar", () => {
   beforeEach(() => {
-    mockedApis.createChatWorkspaceMock.mockReset();
+    mockedApis.createChatWorkspaceMock.mockReset().mockImplementation(async (input) => ({
+      id: "workspace-new", ...input, isDefault: false,
+    }));
+    mockedApis.deleteChatWorkspaceMock.mockReset();
     mockedApis.listChatWorkspacesMock.mockReset();
     mockedApis.listChatWorkspacesMock.mockResolvedValue([]);
     mockedApis.runtimeSelectThreadMock.mockReset();
@@ -251,11 +272,7 @@ describe("UChatThreadListSidebar", () => {
       },
     ]);
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await waitFor(() => {
       expect(screen.getByText("Project Alpha")).toBeInTheDocument();
@@ -266,11 +283,7 @@ describe("UChatThreadListSidebar", () => {
   it("switches Workbench session before hydrating an existing thread", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Select Thread" }));
 
@@ -287,11 +300,7 @@ describe("UChatThreadListSidebar", () => {
   it("starts a fresh welcome Workbench before entering a new conversation", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "New Conversation" }));
 
@@ -309,11 +318,7 @@ describe("UChatThreadListSidebar", () => {
   it("shows confirmation before deleting a thread", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Delete Thread" }));
 
@@ -329,15 +334,11 @@ describe("UChatThreadListSidebar", () => {
     expect(mockedApis.runtimeDeleteThreadMock).not.toHaveBeenCalled();
   });
 
-  it("clears the active thread after deleting the selected history thread", async () => {
+  it("discards only the deleted workbench and lets the runtime manage selection", async () => {
     const user = userEvent.setup();
     mockSidebarState.activeThreadId = "thread-1";
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Delete Thread" }));
     const confirmConfig = mockedApis.modalConfirmMock.mock.calls.at(-1)?.[0];
@@ -354,30 +355,24 @@ describe("UChatThreadListSidebar", () => {
       mockedApis.workbenchRuntime,
       "thread-1",
     );
-    expect(mockedApis.runtimeSetActiveThreadIdMock).toHaveBeenCalledWith(null);
+    expect(mockedApis.runtimeSetActiveThreadIdMock).not.toHaveBeenCalled();
     mockSidebarState.activeThreadId = null;
   });
 
-  it("clears the active thread after archiving the selected history thread", async () => {
+  it("archives through the runtime without overwriting a newer selection", async () => {
+    const user = userEvent.setup();
     mockSidebarState.activeThreadId = "thread-1";
-
-    const runtime = (await import("@/features/chat/core/runtime")).useChatRuntime();
-    await runtime.archiveThread("thread-1");
-    runtime.store.getState().setActiveThreadId(null);
-
+    renderSidebar();
+    await user.click(screen.getByRole("button", { name: "Archive Thread" }));
     expect(mockedApis.runtimeArchiveThreadMock).toHaveBeenCalledWith("thread-1");
-    expect(mockedApis.runtimeSetActiveThreadIdMock).toHaveBeenCalledWith(null);
+    expect(mockedApis.runtimeSetActiveThreadIdMock).not.toHaveBeenCalled();
     mockSidebarState.activeThreadId = null;
   });
 
   it("shows confirmation before deleting a workspace", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Delete Workspace" }));
 
@@ -391,16 +386,14 @@ describe("UChatThreadListSidebar", () => {
       }),
     );
     expect(mockedApis.deleteChatWorkspaceMock).not.toHaveBeenCalled();
+    await act(async () => mockedApis.modalConfirmMock.mock.calls.at(-1)?.[0].onConfirm());
+    expect(mockedApis.deleteChatWorkspaceMock).toHaveBeenCalledWith("workspace-1");
   });
 
   it("opens the search modal from the sidebar entry", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Chat Search" }));
 
@@ -408,11 +401,7 @@ describe("UChatThreadListSidebar", () => {
   });
 
   it("keeps app integrations out of the chat sidebar entries", () => {
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     expect(screen.queryByRole("button", { name: "淬行" })).not.toBeInTheDocument();
     expect(mockedApis.navigateMock).not.toHaveBeenCalled();
@@ -421,11 +410,7 @@ describe("UChatThreadListSidebar", () => {
   it("shows inline validation for invalid workspace root paths", async () => {
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Create Workspace" }));
     await user.type(await screen.findByRole("textbox", { name: "Workspace Name" }), "Project Alpha");
@@ -436,15 +421,73 @@ describe("UChatThreadListSidebar", () => {
     expect(screen.getByText("Enter a valid absolute directory path")).toBeInTheDocument();
   });
 
+  it("keeps the form on create failure and distinguishes it from path validation", async () => {
+    const user = userEvent.setup();
+    mockedApis.createChatWorkspaceMock.mockRejectedValueOnce(new Error("offline"));
+    renderSidebar();
+    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const save = dialog.getByRole("button", { name: "Create Workspace" });
+    await user.click(save);
+    expect(dialog.getByText("Name is required")).toBeInTheDocument();
+    expect(dialog.getByText("Path is required")).toBeInTheDocument();
+    expect(mockedApis.createChatWorkspaceMock).not.toHaveBeenCalled();
+    const name = dialog.getByRole("textbox", { name: "Workspace Name" });
+    const path = dialog.getByRole("textbox", { name: "Workspace Root Path" });
+    await user.type(name, "  Project  ");
+    await user.type(path, "  D:/Project  ");
+    await user.click(save);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Could not create workspace");
+    expect(dialog.queryByText("Enter a valid absolute directory path")).not.toBeInTheDocument();
+    expect(name).toHaveValue("  Project  ");
+    expect(path).toHaveValue("  D:/Project  ");
+    expect(save).toBeEnabled();
+    expect(mockedApis.createChatWorkspaceMock).toHaveBeenCalledWith({ name: "Project", rootPath: "D:/Project" });
+    expect(mockedApis.listChatWorkspacesMock).toHaveBeenCalledTimes(1);
+    await user.click(save);
+    expect(mockedApis.createChatWorkspaceMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("submits once and ignores a late initial list after a successful create", async () => {
+    const user = userEvent.setup();
+    const created = { id: "w", name: "Project", rootPath: "D:/Project", isDefault: false };
+    let finishInitial!: () => void;
+    let finishCreate!: () => void;
+    let finishRefresh!: () => void;
+    mockedApis.listChatWorkspacesMock
+      .mockReturnValueOnce(new Promise((resolve) => { finishInitial = () => resolve([]); }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishRefresh = () => resolve([created]); }));
+    mockedApis.createChatWorkspaceMock.mockReturnValueOnce(
+      new Promise((resolve) => { finishCreate = () => resolve(created); }),
+    );
+    renderSidebar();
+    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByRole("textbox", { name: "Workspace Name" }), created.name);
+    await user.type(dialog.getByRole("textbox", { name: "Workspace Root Path" }), created.rootPath);
+    const save = dialog.getByRole("button", { name: "Create Workspace" });
+    // Electron can deliver both submits before React commits the disabled state.
+    act(() => {
+      save.click();
+      save.click();
+    });
+    expect(save).toBeDisabled();
+    expect(mockedApis.createChatWorkspaceMock).toHaveBeenCalledTimes(1);
+    await act(async () => finishCreate());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Project")).toBeInTheDocument();
+    await act(async () => finishInitial());
+    expect(screen.getByText("Project")).toBeInTheDocument();
+    await act(async () => finishRefresh());
+    expect(screen.getAllByText("Project")).toHaveLength(1);
+  });
+
   it("creates a workspace with a POSIX absolute path on macOS", async () => {
     mockedApis.desktopPlatform = "darwin";
     const user = userEvent.setup();
 
-    render(
-      <I18nextProvider i18n={i18n}>
-        <UChatThreadListSidebar />
-      </I18nextProvider>,
-    );
+    renderSidebar();
 
     await user.click(screen.getByRole("button", { name: "Create Workspace" }));
     await user.type(

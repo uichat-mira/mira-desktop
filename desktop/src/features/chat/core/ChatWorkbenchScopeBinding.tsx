@@ -15,14 +15,28 @@ import {
 export function ChatWorkbenchScopeBinding() {
   const workbench = useWorkbenchRuntime();
   const activeThreadId = useChatRuntimeSelector((state) => state.activeThreadId);
+  const temporary = useChatRuntimeSelector(state =>
+    state.threads.some(item => item.id === state.activeThreadId && item.metadata?.temporary));
+  const temporarySessionRef = useRef<string>();
   const previousThreadIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     const previousThreadId = previousThreadIdRef.current;
     const targetSessionId = activeThreadId
-      ? chatWorkbenchThreadSessionId(activeThreadId)
+      ? temporary ? "chat:temporary:" + activeThreadId : chatWorkbenchThreadSessionId(activeThreadId)
       : CHAT_WORKBENCH_WELCOME_SESSION_ID;
     const currentSessionId = workbench.getActiveSessionId();
+
+    const leaving = temporarySessionRef.current;
+    temporarySessionRef.current = temporary ? targetSessionId : undefined;
+    if (leaving && leaving !== targetSessionId) {
+      // Preserve the original tabs even when the return address is Welcome.
+      workbench.activateSession(targetSessionId, { discardCurrent: currentSessionId === leaving });
+      if (currentSessionId !== leaving) workbench.resetSession(leaving);
+      ensureWorkbenchHome(workbench);
+      previousThreadIdRef.current = activeThreadId;
+      return;
+    }
 
     if (previousThreadId === undefined) {
       workbench.activateSession(targetSessionId, {
@@ -43,7 +57,7 @@ export function ChatWorkbenchScopeBinding() {
     }
 
     if (
-      previousThreadId === null &&
+      !temporary && previousThreadId === null &&
       activeThreadId !== null &&
       currentSessionId === CHAT_WORKBENCH_WELCOME_SESSION_ID &&
       !workbench.hasSession(targetSessionId)
@@ -59,7 +73,7 @@ export function ChatWorkbenchScopeBinding() {
     workbench.activateSession(targetSessionId);
     ensureWorkbenchHome(workbench);
     previousThreadIdRef.current = activeThreadId;
-  }, [activeThreadId, workbench]);
+  }, [activeThreadId, temporary, workbench]);
 
   return null;
 }

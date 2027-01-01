@@ -441,6 +441,30 @@ describe("BrowserService", () => {
     expect(timeout.error?.code).toBe("wait_timeout");
   });
 
+  it.each(["text", "url"] as const)("observes the new document after navigation interrupts a %s wait", async (kind) => {
+    const { service, session, page } = await createHarness("Welcome Mira");
+    const destination = "https://example.com/success";
+    page.evaluate.mockImplementationOnce(async () => {
+      await page.goto(destination);
+      throw new Error("page.evaluate: Execution context was destroyed, most likely because of a navigation");
+    });
+    const condition = kind === "text" ? { kind, value: "Welcome Mira" } : { kind, value: destination };
+    const result = await service.wait({ sessionId: session.id, condition, timeoutMs: 1000 });
+    expect(result).toMatchObject({ ok: true, page: { url: destination } });
+    expect(page.evaluate).toHaveBeenCalledTimes(2);
+    expect(page.goto).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a non-navigation failure without repeating the observation", async () => {
+    const { service, session, page } = await createHarness("Welcome Mira");
+    page.evaluate.mockRejectedValueOnce(new Error("The page was closed"));
+    const result = await service.wait({
+      sessionId: session.id, condition: { kind: "text", value: "Welcome Mira" }, timeoutMs: 1000,
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "wait_failed", message: "The page was closed" } });
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+  });
+
   it("does not treat a URL prefix as a matching destination", async () => {
     const { service, session } = await createHarness();
     await service.navigate({ sessionId: session.id, url: "https://example.com/checkout/success-error" });

@@ -10,7 +10,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:memory": "vitest run src/features/Settings/pages/Personalization/index.test.tsx",
+    "test:memory": "vitest run src/features/memory src/features/chat/components/MemoryChatOutput.test.tsx",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:protocol": "vitest run src/features/chat/core/protocol.test.ts src/features/chat/core/durable-public-adapter.test.ts src/features/chat/adapters src/shared/uchat/core"
@@ -52,7 +52,7 @@
     "react-typewriter-plus": "^1.0.3",
     "react-virtuoso": "^4.18.26",
     "shiki": "3.23.0",
-    "streamdown": "^2.5.0",
+    "streamdown": "^2.8.4",
     "yaml": "^2.9.0",
     "zustand": "^5.0.14"
   },

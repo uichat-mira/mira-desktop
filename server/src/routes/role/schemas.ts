@@ -46,6 +46,8 @@ export const roleSchema = {
   type: "object",
   required: [
     "id",
+    "generation",
+    "revisionId",
     "name",
     "summary",
     "avatarId",
@@ -59,6 +61,8 @@ export const roleSchema = {
   additionalProperties: false,
   properties: {
     id: { type: "string" },
+    generation: { type: "integer" },
+    revisionId: { type: "string" },
     name: { type: "string" },
     summary: { type: "string" },
     avatarId: { type: ["string", "null"] },
@@ -73,6 +77,15 @@ export const roleSchema = {
     updatedAt: { type: "string", format: "date-time" },
   },
 } as const;
+
+const outputLimit = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } as const;
+const profileInput = (allowClear: boolean) => ({
+  ...roleLlmProfileSchema,
+  properties: {
+    ...roleLlmProfileSchema.properties,
+    maxTokens: allowClear ? { ...outputLimit, type: ["integer", "null"] } : outputLimit,
+  },
+});
 
 const roleMutationBodySchema = {
   type: "object",
@@ -92,11 +105,99 @@ const roleMutationBodySchema = {
       additionalProperties: false,
       properties: rolePromptSchema.properties,
     },
-    llmProfile: roleLlmProfileSchema,
+    llmProfile: profileInput(false),
   },
 } as const;
 
+const revisionId = { type: "string", minLength: 1 };
+const generation = { type: "integer", minimum: 1 };
+const revisionParams = {
+  ...idParamsSchema,
+  required: ["id", "revisionId"],
+  properties: { ...idParamsSchema.properties, revisionId },
+};
+
+const content = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "summary", "avatarId", "tags", "prompt"],
+  properties: {
+    name: { type: "string", pattern: "\\S" },
+    summary: roleSchema.properties.summary,
+    avatarId: roleSchema.properties.avatarId,
+    tags: roleMutationBodySchema.properties.tags,
+    prompt: rolePromptSchema,
+  },
+};
+
+const version = {
+  type: "object",
+  additionalProperties: false,
+  required: ["revisionId", "status", "createdAt", "source"],
+  properties: {
+    revisionId,
+    status: roleSchema.properties.status,
+    createdAt: { type: "string" },
+    source: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      properties: {
+        packageId: { type: "string" },
+        version: { type: "string" },
+        sha256: { type: "string" },
+      },
+    },
+  },
+};
+
+const history = {
+  type: "object",
+  required: ["personaId", "generation", "currentRevisionId", "draft", "versions"],
+  properties: {
+    personaId: { type: "string" },
+    generation,
+    currentRevisionId: { type: ["string", "null"] },
+    draft: { ...content, type: ["object", "null"] },
+    versions: { type: "array", items: version },
+  },
+};
+
+const roleOperation = (operationId: string, data: object, params: object = idParamsSchema) => ({
+  operationId,
+  tags: ["Role"],
+  params,
+  response: {
+    200: successEnvelope({ ...data }),
+    400: errorEnvelope,
+    404: errorEnvelope,
+    409: errorEnvelope,
+    500: errorEnvelope,
+  },
+});
+
+function editOperation(operationId: string, fields: Record<string, unknown> = {}) {
+  return {
+    ...roleOperation(operationId, roleSchema),
+    body: {
+      type: "object",
+      required: ["expectedGeneration", ...Object.keys(fields)],
+      additionalProperties: false,
+      properties: { expectedGeneration: generation, ...fields },
+    },
+  };
+}
+
 export const roleRouteSchemas = {
+  getRoleVersions: roleOperation("getRoleVersions", history),
+  getRoleVersion: roleOperation("getRoleVersion", {
+    ...version,
+    required: [...version.required, "personaId", "content"],
+    properties: { ...version.properties, personaId: { type: "string" }, content },
+  }, revisionParams),
+  saveRoleDraft: editOperation("saveRoleDraft", { content }),
+  publishRoleDraft: editOperation("publishRoleDraft"),
+  rollbackRole: editOperation("rollbackRole", { revisionId }),
+  cloneRole: roleOperation("cloneRole", roleSchema, revisionParams),
   listRoles: {
     tags: ["Role"],
     summary: "List roles",
@@ -149,15 +250,15 @@ export const roleRouteSchemas = {
     },
   },
   updateRole: {
-    tags: ["Role"],
+    ...roleOperation("updateRole", roleSchema),
     summary: "Update role",
-    operationId: "updateRole",
-    params: idParamsSchema,
-    body: roleMutationBodySchema,
-    response: {
-      200: successEnvelope(roleSchema),
-      404: errorEnvelope,
-      500: errorEnvelope,
+    body: {
+      ...roleMutationBodySchema,
+      properties: {
+        ...roleMutationBodySchema.properties,
+        expectedGeneration: generation,
+        llmProfile: profileInput(true),
+      },
     },
   },
   deleteRole: {

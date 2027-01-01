@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { EventEmitter } from "node:events";
@@ -148,13 +149,32 @@ export const getLoggerConfig = () => {
   };
 };
 
-export const readRecentLogLines = async (limit: number): Promise<string[]> => {
+export async function readLogTail(file: FileHandle, limit: number): Promise<string[]> {
+  const { size } = await file.stat();
+  const count = Math.max(1, limit);
+  let length = Math.min(size, 64 * 1024);
+  while (length > 0) {
+    const start = size - length;
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await file.read(buffer, 0, length, start);
+    const lines = buffer.toString("utf8", 0, bytesRead).split(/\r?\n/);
+    // A partial window may start mid-character or mid-line.
+    if (start > 0) lines.shift();
+    const entries = lines.filter(Boolean);
+    if (start === 0 || entries.length >= count) return entries.slice(-count);
+    length = Math.min(size, length * 2);
+  }
+  return [];
+}
+
+export const readRecentLogLines = async (limit: number) => {
   try {
-    const content = await fs.promises.readFile(LOG_FILE, "utf8");
-    return content
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .slice(-Math.max(1, limit));
+    const file = await fs.promises.open(LOG_FILE, "r");
+    try {
+      return await readLogTail(file, limit);
+    } finally {
+      await file.close();
+    }
   } catch {
     return [];
   }

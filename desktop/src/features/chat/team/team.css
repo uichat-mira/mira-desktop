@@ -1,0 +1,26 @@
+.team-board .roster {
+  @apply relative flex w-full items-center gap-2.5 rounded-ui-control px-3 py-2 text-left hover:bg-surface-tertiary;
+}
+.team-board .roster[aria-current="true"] {
+  @apply bg-info-soft;
+}
+.team-board .roster[aria-current="true"]::before {
+  content: "";
+  @apply absolute left-0 h-6 w-0.5 rounded-full bg-info;
+}
+/* Keep the workbench controls available when the chat cannot fit beside the team. */
+[data-workbench-layout="split-right"][data-workbench-auxiliary="visible"]:has(
+    > aside [data-workbench-surface-id="agent-team:current"]:not([hidden])
+  ) {
+  container-type: inline-size;
+  container-name: team-split;
+}
+@container team-split (max-width: 648px) {
+  [data-workbench-layout] > [data-workbench-primary],
+  [data-workbench-layout] > [role="separator"] {
+    display: none;
+  }
+  [data-workbench-layout] > aside {
+    width: 100% !important;
+  }
+}

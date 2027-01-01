@@ -523,7 +523,7 @@ export class TailscaleRemoteAccessService {
     const assertMode = () => {
       if (!cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
         throw new TailscaleRemoteAccessError("TAILSCALE_CLOUD_MODE_BLOCKED",
-          "Tailscale Direct remote access is unavailable while Mira Cloud owns remote access");
+          "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID");
       }
     };
     assertMode();

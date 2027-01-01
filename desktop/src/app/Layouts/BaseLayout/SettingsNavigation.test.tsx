@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BookOpen } from "lucide-react";
+import * as settings from "@/app/routes/settingsRoutes";
+import { SettingsWorkspace } from "./SettingsWorkspace";
 import { SettingsNavigation } from "./SettingsNavigation";
 
 vi.mock("react-i18next", async (importOriginal) => {
@@ -15,70 +18,68 @@ vi.mock("react-i18next", async (importOriginal) => {
   };
 });
 
-vi.mock("@/app/routes/settingsRoutes", () => ({
-  useSettingsNavigationItems: () => [
-    { label: "settings.navigation.general", icon: () => null, to: "/settings/general", group: "basic", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.personalization", icon: () => null, to: "/settings/personalization", group: "basic", order: 20, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.providers", icon: () => null, to: "/settings/providers", group: "basic", order: 35, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.agent", icon: () => null, to: "/settings/agent", group: "basic", order: 40, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.browser", icon: () => null, to: "/settings/browser", group: "integration", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.channels", icon: () => null, to: "/settings/channels", group: "integration", order: 15, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.knowledgeBase", icon: () => null, to: "/settings/knowledge-base", group: "knowledge", order: 10, match: "prefix", preserveSearch: true },
-    { label: "settings.navigation.evaluationCenter", icon: () => null, to: "/settings/evaluation/center", group: "knowledge", order: 20, match: "prefix", preserveSearch: false },
-    { label: "settings.navigation.roles", icon: () => null, to: "/settings/roles", group: "app", order: 10, match: "exact", preserveSearch: false },
-    { label: "settings.navigation.development", icon: () => null, to: "/settings/development", group: "other", order: 10, match: "prefix", preserveSearch: false },
-    { label: "settings.navigation.about", icon: () => null, to: "/settings/about", group: "other", order: 20, match: "exact", preserveSearch: false },
-  ],
-}));
+vi.mock("@/features/Settings/pages/Personas/index", () => ({ default: () => null }));
+
+afterEach(() => vi.restoreAllMocks());
+
+function renderWorkspace() {
+  render(
+    <MemoryRouter initialEntries={["/settings/agent"]}>
+      <Routes>
+        <Route path="/settings/*" element={<SettingsWorkspace visible />} />
+        <Route path="/chat" element={<div>Chat workspace</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
 
 describe("SettingsNavigation", () => {
-  it("renders the requested section headings", () => {
-    render(
-      <MemoryRouter>
-        <SettingsNavigation />
-      </MemoryRouter>,
-    );
-
-    const basic = screen.getByText("settings.navigation.basicConfig").parentElement!;
-    expect(Array.from(basic.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual([
-      "/settings/general",
-      "/settings/personalization",
-      "/settings/providers",
-      "/settings/agent",
+  it("groups only the seven live settings destinations in reading order", () => {
+    renderWorkspace();
+    const navigation = within(screen.getByRole("navigation", { name: "app.navigation.settings" }));
+    const groups = navigation.getAllByRole("region");
+    expect(groups.map((group) => within(group).getByRole("heading").textContent)).toEqual([
+      "settings.navigation.preferencesGroup",
+      "settings.navigation.intelligenceGroup",
+      "settings.navigation.integrationGroup",
     ]);
-    expect(screen.queryByRole("link", { name: "common.actions.backToChat" })).not.toBeInTheDocument();
-    expect(screen.getByText("settings.navigation.knowledgeGroup")).toBeInTheDocument();
-    expect(screen.getByText("settings.navigation.appGroup")).toBeInTheDocument();
-    const integrations = screen.getByText("settings.navigation.integrationGroup").parentElement!;
-    expect(integrations).toContainElement(screen.getByRole("link", { name: "settings.navigation.browser" }));
-    expect(integrations).toContainElement(screen.getByRole("link", { name: "settings.navigation.channels" }));
-    expect(screen.getByText("settings.navigation.otherGroup")).toBeInTheDocument();
-    expect(
-      screen.queryByText("settings.navigation.developmentLogs"),
-    ).not.toBeInTheDocument();
+    expect(groups.map((group) => within(group).getAllByRole("link").map((link) => link.getAttribute("href")))).toEqual([
+      ["/settings/general", "/settings/speech"],
+      ["/settings/providers", "/settings/agent", "/settings/roles"],
+      ["/settings/browser", "/settings/channels"],
+    ]);
+    expect(navigation.getAllByRole("link")).toHaveLength(7);
+    expect(screen.queryByText("UIChat Mira")).not.toBeInTheDocument();
+    expect(navigation.getByRole("link", { current: "page" })).toHaveAccessibleName("settings.navigation.agent");
   });
 
-  it("keeps the parent item active on a deep knowledge base route", () => {
+  it("moves the active state and returns directly to chat from the header after switching pages", async () => {
+    renderWorkspace();
+    const agent = screen.getByRole("link", { name: "settings.navigation.agent" });
+    const speech = screen.getByRole("link", { name: "settings.navigation.speech" });
+    fireEvent.click(speech);
+    expect(speech).toHaveAttribute("aria-current", "page");
+    expect(speech).toHaveClass("bg-surface-soft");
+    expect(agent).not.toHaveClass("bg-surface-soft");
+    fireEvent.click(screen.getByRole("link", { name: "common.actions.backToChat" }));
+    expect(await screen.findByText("Chat workspace")).toBeInTheDocument();
+  });
+
+  it("keeps a nested destination active and preserves its own query only", () => {
+    vi.spyOn(settings, "useSettingsNavigationItems").mockReturnValue([
+      { label: "Parent", icon: BookOpen, to: "/settings/parent", group: "preferences", order: 10, match: "prefix", preserveSearch: true },
+      { label: "Sibling", icon: BookOpen, to: "/settings/sibling", group: "preferences", order: 20, match: "prefix", preserveSearch: true },
+    ]);
     render(
-      <MemoryRouter initialEntries={["/settings/knowledge-base/detail"]}>
+      <MemoryRouter initialEntries={["/settings/parent/detail?item=1"]}>
         <SettingsNavigation />
       </MemoryRouter>,
     );
-
-    expect(screen.getByRole("link", { name: "settings.navigation.knowledgeBase" })).toHaveClass("bg-surface-soft");
-    expect(screen.getByRole("link", { name: "settings.navigation.evaluationCenter" })).not.toHaveClass("bg-surface-soft");
-  });
-
-  it("preserves the active knowledge base query when linking inside the knowledge base section", () => {
-    render(
-      <MemoryRouter initialEntries={["/settings/knowledge-base?knowledgeBaseId=kb1"]}>
-        <SettingsNavigation />
-      </MemoryRouter>,
-    );
-
-    expect(screen.getByRole("link", { name: "settings.navigation.knowledgeBase" })).toHaveAttribute(
-      "href",
-      "/settings/knowledge-base?knowledgeBaseId=kb1",
-    );
+    const parent = screen.getByRole("link", { name: "Parent" });
+    const sibling = screen.getByRole("link", { name: "Sibling" });
+    expect(parent).toHaveClass("bg-surface-soft");
+    expect(parent).toHaveAttribute("href", "/settings/parent?item=1");
+    expect(sibling).not.toHaveClass("bg-surface-soft");
+    expect(sibling).toHaveAttribute("href", "/settings/sibling");
   });
 });

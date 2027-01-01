@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 const path = require("path");
 const fs = require("fs");
-const { DESKTOP_BROWSER_CHANNELS } = require("./browser-host.cjs");
+const { DESKTOP_BROWSER_CHANNELS } = require("./browser-channels.cjs");
 
 function loadRuntimeConfig() {
   const candidates = [
@@ -29,18 +29,32 @@ const desktopRuntime = {
   backendUrl,
 };
 
+contextBridge.exposeInMainWorld("cloudServices", {
+  status: token => ipcRenderer.invoke("cloud-services:status", token),
+  refresh: token => ipcRenderer.invoke("cloud-services:refresh", token),
+  change: (token, key, action) => ipcRenderer.invoke("cloud-services:change", token, key, action),
+  brand: (token, appId) => ipcRenderer.invoke("cloud-services:brand", token, appId),
+  subscribe: callback => {
+    const listener = () => callback();
+    ipcRenderer.on("cloud-services:changed", listener);
+    return () => ipcRenderer.removeListener("cloud-services:changed", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("cloudAccount", {
   status: () => ipcRenderer.invoke("cloud-account:status"),
+  setLocalSession: token => ipcRenderer.invoke("cloud-account:local-session", token),
+  retrySession: token => ipcRenderer.invoke("cloud-account:retry-session", token),
   signIn: (scopes, localAccessToken, reenroll) =>
-    ipcRenderer.invoke("cloud-account:login", scopes, localAccessToken, reenroll),
+    ipcRenderer.invoke("cloud-account:login", localAccessToken, scopes, reenroll),
   readHostPolicy: (localAccessToken) =>
     ipcRenderer.invoke("cloud-account:read-host-policy", localAccessToken),
   updateHostPolicy: (scopes, revision, localAccessToken) =>
-    ipcRenderer.invoke("cloud-account:update-host-policy", scopes, revision, localAccessToken),
-  cancelSignIn: () => ipcRenderer.invoke("cloud-account:cancel-login"),
-  retryHostSetup: () => ipcRenderer.invoke("cloud-account:retry-host"),
-  resetLocalCredentials: () => ipcRenderer.invoke("cloud-account:reset-credentials"),
-  signOut: () => ipcRenderer.invoke("cloud-account:logout"),
+    ipcRenderer.invoke("cloud-account:update-host-policy", localAccessToken, scopes, revision),
+  cancelSignIn: token => ipcRenderer.invoke("cloud-account:cancel-login", token),
+  retryRelay: (scopes, localAccessToken) => ipcRenderer.invoke("cloud-account:retry-relay", localAccessToken, scopes),
+  resetLocalCredentials: token => ipcRenderer.invoke("cloud-account:reset-credentials", token),
+  signOut: token => ipcRenderer.invoke("cloud-account:logout", token),
   subscribe: (callback) => {
     if (typeof callback !== "function") return () => {};
     const listener = (_event, snapshot) => callback(snapshot);
@@ -53,6 +67,34 @@ contextBridge.exposeInMainWorld("desktopRuntime", desktopRuntime);
 
 contextBridge.exposeInMainWorld("desktopShell", {
   openExternal: (url) => ipcRenderer.invoke("desktop:open-external", url),
+  syncScheduleSession: (token) => ipcRenderer.invoke("schedule:session", token),
+});
+
+// A notification can open a cold window before React verifies the login.
+// Keep only its latest opaque destination. The signed-in Host resolves it.
+let pendingScheduleOpen;
+const scheduleListeners = new Set();
+const scheduleId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+ipcRenderer.on("mira:schedule:open", (_event, input) => {
+  const { planId, occurrenceId } = input ?? {};
+  const recent = input?.view === "recent";
+  if (!recent && ![planId, occurrenceId].every(id => typeof id === "string" && scheduleId.test(id))) return;
+  const target = recent ? { view: "recent" } : { planId, occurrenceId };
+  if (!scheduleListeners.size) pendingScheduleOpen = target;
+  for (const listener of scheduleListeners) listener(target);
+});
+
+contextBridge.exposeInMainWorld("desktopSchedule", {
+  onOpen(listener) {
+    if (typeof listener !== "function") throw new TypeError("Expected schedule listener");
+    scheduleListeners.add(listener);
+    if (pendingScheduleOpen) {
+      const target = pendingScheduleOpen;
+      pendingScheduleOpen = undefined;
+      listener(target);
+    }
+    return () => scheduleListeners.delete(listener);
+  },
 });
 
 contextBridge.exposeInMainWorld("desktopUserTerminal", {

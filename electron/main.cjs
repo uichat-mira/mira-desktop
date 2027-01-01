@@ -1,5 +1,5 @@
 const { app, BrowserWindow, WebContentsView, View, dialog, ipcMain, shell, clipboard, safeStorage, net, session } = require("electron");
-const { getWindowShellOptions } = require("./window-shell.cjs");
+const { getWindowShellOptions, loadDevRenderer } = require("./window-shell.cjs");
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
@@ -11,6 +11,8 @@ const { attachWorkspaceFileIpc } = require("./workspace-files.cjs");
 const { attachBrowserObservationIpc } = require("./browser-observation-ipc.cjs");
 
 let mainWindow;
+let scheduleDesktop;
+let quitting = false;
 let backendProcess;
 let cloudRelayTicketBridge = null;
 let cloudHostGrantBridge = null;
@@ -25,6 +27,7 @@ let devBackendLaunch = null;
 let devBackendWatcher = null;
 
 let cloudAccount;
+let detachCloudServices;
 let cloudCallbackRegistered = false;
 const queuedCloudCallbacks = [];
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -49,15 +52,14 @@ app.on("open-url", (event, url) => {
 app.on("second-instance", (_event, args) => {
   const candidate = args.find((arg) => arg.startsWith("mira-desktop://oauth/callback?"));
   if (candidate) receiveCloudCallback(candidate);
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
+  scheduleDesktop?.open();
 });
 
 function cloudIpcAuth(event) {
-  if (!mainWindow || event.sender !== mainWindow.webContents) {
-    throw new Error("Cloud Account IPC is only available to Mira's main window");
+  if (!mainWindow || event.sender !== mainWindow.webContents ||
+      !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+      !isAppFrame(event.senderFrame.url)) {
+    throw new Error("Mira ID IPC is only available to Mira's main window");
   }
 }
 ipcMain.handle("cloud-account:status", (event) => {
@@ -69,12 +71,12 @@ ipcMain.handle("cloud-account:status", (event) => {
 async function verifyCloudLocalOwner(token) {
   if (typeof token !== "string" || token.length < 20 ||
       token.length > 4096 || token.startsWith("mira_device_")) {
-    throw new Error("请先登录 Mira 本地账户，再关联云账号");
+    throw new Error("请先登录 Mira 本地账户，再关联 Mira ID");
   }
   let response;
   try {
     response = await net.fetch(getBackendUrl() + "/me", {
-      method: "GET",
+      method: "GET", redirect: "error",
       headers: { authorization: "Bearer " + token, accept: "application/json" },
       signal: AbortSignal.timeout(8000),
     });
@@ -87,7 +89,7 @@ async function verifyCloudLocalOwner(token) {
   if (!Number.isSafeInteger(user?.id) || user.id <= 0 ||
       typeof user.username !== "string" ||
       (user.role !== "admin" && user.role !== "user")) {
-    throw new Error("本地 Mira 用户身份无效，拒绝关联云账号");
+    throw new Error("本地 Mira 用户身份无效，拒绝关联 Mira ID");
   }
   return user.id;
 }
@@ -111,19 +113,41 @@ async function fetchBrowserSettings(token, proxy) {
   return { profileId: id, proxy: body.data.proxy };
 }
 
-ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, reenroll) => {
+// A late /me response must never reinstall the owner after a local logout.
+let cloudOwnerRevision = 0;
+ipcMain.handle("cloud-account:local-session", async (event, token) => {
   cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
+  const revision = ++cloudOwnerRevision;
+  cloudAccount.setLocalOwner(null);
+  if (token === null) return;
+  const owner = await verifyCloudLocalOwner(token);
+  if (revision === cloudOwnerRevision) await cloudAccount.setLocalOwner(owner);
+});
+
+function cloudOwnerAction(channel, action) {
+  ipcMain.handle(channel, async (event, token, ...args) => {
+    cloudIpcAuth(event);
+    const revision = cloudOwnerRevision;
+    const owner = await verifyCloudLocalOwner(token);
+    if (revision !== cloudOwnerRevision || !cloudAccount.isLocalOwner(owner)) {
+      throw new Error("本地登录已变化，请重试");
+    }
+    const result = await action(owner, event, token, ...args);
+    if (revision !== cloudOwnerRevision) throw new Error("本地登录已变化，请重试");
+    return result;
+  });
+}
+
+cloudOwnerAction("cloud-account:login", async (localOwnerUserId, event, localAccessToken, scopes, reenroll) => {
   if (!cloudCallbackRegistered) {
-    throw new Error("当前桌面构建无法接收 Mira Cloud OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
+    throw new Error("当前桌面构建无法接收 Mira ID OAuth 回调；请使用已安装并注册协议的 Electron 版本。");
   }
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
   if (reenroll === true) {
     if (!cloudAccount.status().canReenroll) throw new Error("当前设备无法重新登记");
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: "question",
       title: "重新登记此设备",
-      message: "要使用新的设备身份登录 Mira Cloud 吗？",
+      message: "要使用新的设备身份登录 Mira ID 吗？",
       detail: "你需要在系统浏览器重新授权。旧设备的会话和手机访问授权仍处于撤销状态。",
       buttons: ["取消", "重新登记"],
       defaultId: 0,
@@ -131,21 +155,12 @@ ipcMain.handle("cloud-account:login", async (event, scopes, localAccessToken, re
     });
     if (response !== 1) return cloudAccount.status();
     cloudIpcAuth(event);
-    return cloudAccount.begin(scopes, await verifyCloudLocalOwner(localAccessToken), true);
+    if (await verifyCloudLocalOwner(localAccessToken) !== localOwnerUserId) throw new Error("本地登录已变化");
   }
-  return cloudAccount.begin(scopes, localOwnerUserId);
+  return cloudAccount.begin(localOwnerUserId, scopes, reenroll === true);
 });
-ipcMain.handle("cloud-account:read-host-policy", async (event, localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
-  return cloudAccount.readHostPolicy(localOwnerUserId);
-});
-ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expectedRevision,
-  localAccessToken) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  const localOwnerUserId = await verifyCloudLocalOwner(localAccessToken);
+cloudOwnerAction("cloud-account:read-host-policy", owner => cloudAccount.readHostPolicy(owner));
+cloudOwnerAction("cloud-account:update-host-policy", (localOwnerUserId, event, _token, scopes, expectedRevision) => {
   return cloudAccount.updateHostPolicy(scopes, localOwnerUserId, expectedRevision,
     async (addedScopes) => {
       cloudIpcAuth(event);
@@ -163,26 +178,19 @@ ipcMain.handle("cloud-account:update-host-policy", async (event, scopes, expecte
       return response === 1;
     });
 });
-ipcMain.handle("cloud-account:cancel-login", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.cancelAuthorization();
-});
-ipcMain.handle("cloud-account:retry-host", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.retryHostSetup();
-});
-ipcMain.handle("cloud-account:reset-credentials", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.resetLocalCredentials();
-});
-ipcMain.handle("cloud-account:logout", (event) => {
-  cloudIpcAuth(event);
-  if (!cloudAccount) throw new Error("Cloud Account not initialized");
-  return cloudAccount.signOut();
-});
+cloudOwnerAction("cloud-account:retry-relay", (owner, _event, _token, scopes) =>
+  cloudAccount.retryRelay(scopes, owner));
+cloudOwnerAction("cloud-account:cancel-login", () => cloudAccount.cancelAuthorization());
+cloudOwnerAction("cloud-account:retry-session", () => cloudAccount.refreshSession());
+cloudOwnerAction("cloud-account:reset-credentials", () => cloudAccount.resetLocalCredentials());
+cloudOwnerAction("cloud-account:logout", () => cloudAccount.signOut());
+
+cloudOwnerAction("cloud-services:status", () => cloudAccount.services.status());
+cloudOwnerAction("cloud-services:refresh", () => cloudAccount.services.reload());
+cloudOwnerAction("cloud-services:change", (_owner, _event, _token, key, action) =>
+  cloudAccount.services.change(key, action));
+cloudOwnerAction("cloud-services:brand", (_owner, _event, _token, appId) =>
+  cloudAccount.services.brand(appId));
 
 const BACKEND_START_TIMEOUT_MS = 15000;
 const DEV_BACKEND_START_TIMEOUT_MS = 60000;
@@ -297,17 +305,13 @@ async function waitForBackendReady(timeoutMs = BACKEND_START_TIMEOUT_MS) {
 
 let trustedRendererEntry;
 function resolveRendererEntry() {
-  const candidates = [
-    path.join(app.getAppPath(), "desktop", "dist", "index.html"),
-    path.join(app.getAppPath(), "dist", "index.html"),
-    path.join(__dirname, "desktop", "dist", "index.html"),
-    path.join(__dirname, "dist", "index.html"),
-    path.join(process.resourcesPath, "app.asar", "desktop", "dist", "index.html"),
-    path.join(process.resourcesPath, "app.asar", "dist", "index.html"),
-  ];
+  const roots = new Set([app.getAppPath(), __dirname, path.join(process.resourcesPath, "app.asar")]);
+  const candidates = Array.from(roots).flatMap((root) => [
+    path.join(root, "desktop", "dist", "index.html"),
+    path.join(root, "dist", "index.html"),
+  ]);
 
   for (const candidate of candidates) {
-    console.log("Checking renderer entry:", candidate, fs.existsSync(candidate));
     if (fs.existsSync(candidate)) {
       return candidate;
     }
@@ -333,6 +337,7 @@ function createWindow() {
     },
   });
 
+  mainWindow.on("focus", () => cloudAccount.services.onFocus());
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
     mainWindow?.focus();
@@ -366,14 +371,9 @@ function createWindow() {
     // resolve to another project's IPv6 loopback service on Windows.
     const rendererHost = "127.0.0.1";
     trustedRendererEntry = new URL(`http://${rendererHost}:${runtimeConfig.dev.desktopPort}`);
-    void mainWindow
-      .loadURL(trustedRendererEntry.href)
-      .then(() => {
-        mainWindow?.webContents.openDevTools({ mode: "detach" });
-      })
-      .catch((error) => {
-        console.error("Failed to load dev renderer:", error);
-      });
+    void loadDevRenderer(mainWindow, trustedRendererEntry.href).catch((error) => {
+      console.error("Failed to load dev renderer:", error);
+    });
     return;
   }
 
@@ -384,13 +384,14 @@ function createWindow() {
   });
 }
 
+function isAppFrame(url) {
+  const current = new URL(url);
+  return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
+    current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
+}
+
 const releaseUserTerminals = hasSingleInstanceLock && require("./user-terminal.cjs").attachUserTerminal({
-  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net,
-  isAppFrame: url => {
-    const current = new URL(url);
-    return trustedRendererEntry && current.protocol === trustedRendererEntry.protocol &&
-      current.host === trustedRendererEntry.host && (isDev || current.pathname === trustedRendererEntry.pathname);
-  },
+  ipcMain, getMainWindow: () => mainWindow, getBackendUrl, net, isAppFrame,
   getNode: () => backendProcess?.spawnfile,
   serverDir: isDev ? path.resolve(__dirname,"../server") : path.join(process.resourcesPath,"server"),
 });
@@ -412,6 +413,9 @@ ipcMain.handle("desktop:open-external", async (_event, url) => {
 });
 
 function attachBackendProcessHandlers(child) {
+  const detachServices = cloudAccount.services.attach(child);
+  detachCloudServices = detachServices;
+  scheduleDesktop.attach(child);
   const relayBridge = attachCloudRelayTicketIpc(child, () => cloudAccount);
   const grantBridge = attachCloudHostGrantIpc(child, () => cloudAccount);
   const sessionBridge = attachCloudSessionStateIpc(child, currentCloudSessionState);
@@ -436,6 +440,8 @@ function attachBackendProcessHandlers(child) {
   child.on("close", (code) => {
     // Only clear the module-level bridge if it still belongs to this child.
     // A dev restart can attach a newer child before the old close event fires.
+    detachServices();
+    if (detachCloudServices === detachServices) detachCloudServices = null;
     relayBridge.dispose();
     grantBridge.dispose();
     sessionBridge.dispose();
@@ -463,6 +469,8 @@ async function stopDevBackendChild() {
   backendProcess = null;
   browserObservationBridge?.dispose();
   browserObservationBridge = null;
+  detachCloudServices?.();
+  detachCloudServices = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();
@@ -511,6 +519,7 @@ async function startDevBackendChildAndWait(launch) {
 async function restartOwnedDevBackend() {
   try {
     await stopDevBackendChild();
+    if (quitting) return;
     if (!devBackendLaunch) {
       throw new Error("Dev Backend launch configuration is unavailable");
     }
@@ -566,6 +575,7 @@ async function startOwnedDevBackend() {
   }
 
   await assertBackendPortAvailable(runtimeConfig.backend.host, runtimeConfig.backend.port);
+  if (quitting) return;
 
   console.log("Dev: Electron Main is starting the source Backend with its private Cloud IPC channel.");
   if (!(await startDevBackendChildAndWait(launch))) {
@@ -575,6 +585,7 @@ async function startOwnedDevBackend() {
     );
   }
 
+  if (quitting) return;
   devBackendLaunch = launch;
   const restartQueue = createRestartQueue(restartOwnedDevBackend);
   devBackendWatcher = createDevBackendWatcher({
@@ -689,7 +700,12 @@ async function startBackend() {
 
 app.whenReady().then(async () => {
   // A secondary process must never initialize a competing Backend or OAuth owner.
-  if (!hasSingleInstanceLock) return;
+  if (!hasSingleInstanceLock || quitting) return;
+  const { powerMonitor, autoUpdater, Tray, Menu, nativeImage, Notification } = require("electron");
+  scheduleDesktop = require("./schedule-desktop.cjs").createScheduleDesktop({
+    app, ipcMain, net, powerMonitor, autoUpdater, Tray, Menu, nativeImage, dialog, Notification,
+    getWindow: () => mainWindow, createWindow, isAppFrame,
+  });
 
   // P3.2: Main exclusively owns Browser WebContentsView instances, the
   // local-account persistent profiles and opaque security leases. Renderer IPC receives no
@@ -744,21 +760,29 @@ app.whenReady().then(async () => {
     // Cloud traffic continues using Chromium net.fetch, with platform-default
     // certificate verification enabled.
     fetcher: (input, init) => net.fetch(input, init),
+    confirmRelayPolicy: async (scopes) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: "question", title: "确认原有手机权限",
+        message: "云端保留的权限比这次选择的更多，仍要开启云中继吗？",
+        detail: scopes.join("、") + "。取消后保留 Mira ID 登录，手机无法连接。",
+        buttons: ["取消", "按原权限开启"], defaultId: 0, cancelId: 0, noLink: true,
+      });
+      return response === 1;
+    },
+    notifyServices: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cloud-services:changed");
+    },
     notify: (snapshot) => {
       // DSK-018: Direct availability follows the native Cloud lifecycle, not
       // Relay status. Send this before availability so the Backend's own
       // admission gate never observes an older mode.
       cloudSessionStateBridge?.notifyState(currentCloudSessionState());
-      // The official Cloud Host follows the authenticated native lifecycle,
-      // not a renderer setting or a second manual Relay activation.
-      // Non-ready states close the old account's socket before any new ticket.
-      cloudRelayTicketBridge?.notifyAvailability(
-        snapshot.status === "signed_in" &&
-        snapshot.permissionsConfigured === true &&
-        snapshot.localOwnerBound === true &&
-        typeof snapshot.hostId === "string" && snapshot.hostId.length > 0,
-      );
-      if (snapshot.status === "rejected" || snapshot.status === "signed_out") {
+      // Ticket and grant admission also require a configured Host.
+      const available = snapshot.status === "signed_in" && snapshot.permissionsConfigured &&
+        snapshot.localOwnerBound && Boolean(snapshot.hostId);
+      cloudRelayTicketBridge?.notifyAvailability(Boolean(available));
+      if (!available) {
         cloudRelayTicketBridge?.notifyRevoked(
           snapshot.status === "rejected" ? "reauth" : "signout",
         );
@@ -790,15 +814,13 @@ app.whenReady().then(async () => {
   for (const url of queuedCloudCallbacks.splice(0)) receiveCloudCallback(url);
 
   console.log("App ready, isDev:", isDev);
-  console.log("__dirname:", __dirname);
-  console.log("app.getAppPath():", app.getAppPath());
-  console.log("process.resourcesPath:", process.resourcesPath);
 
   if (!process.argv.includes("--no-backend")) {
     await startBackend();
   }
 
-  createWindow();
+  if (quitting) return;
+  scheduleDesktop.start();
   void cloudAccount.initialize().finally(() => {
     // Restore has settled (including failure paths that keep a retained
     // Session). Only now may a confirmed signed-out lifecycle open Direct.
@@ -806,11 +828,6 @@ app.whenReady().then(async () => {
     cloudSessionStateBridge?.notifyState(currentCloudSessionState());
   }); // never block local UI on Cloud availability
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
 }).catch((error) => {
   const message = error instanceof Error ? error.message : String(error);
   console.error("Electron startup failed:", error);
@@ -818,13 +835,9 @@ app.whenReady().then(async () => {
   app.quit();
 });
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
-});
-
 app.on("before-quit", () => {
+  quitting = true;
+  scheduleDesktop?.dispose();
   browserObservationBridge?.dispose();
   browserObservationBridge = null;
   desktopBrowserIpc?.dispose();
@@ -833,6 +846,8 @@ app.on("before-quit", () => {
   desktopBrowserHost = null;
   devBackendWatcher?.close();
   devBackendWatcher = null;
+  detachCloudServices?.();
+  detachCloudServices = null;
   cloudRelayTicketBridge?.dispose();
   cloudRelayTicketBridge = null;
   cloudHostGrantBridge?.dispose();

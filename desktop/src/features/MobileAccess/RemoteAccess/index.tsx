@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RelaySettings } from "./RelaySettings";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -11,6 +12,7 @@ import {
   Smartphone,
   Trash2,
 } from "lucide-react";
+import { getCloudAccount } from "@/shared/platform/cloudAccount";
 import AppNotice from "@/app/Layouts/AppNotice";
 import AppPageLayout from "@/app/Layouts/AppPageLayout";
 import {
@@ -112,7 +114,7 @@ export default function RemoteAccessSettings() {
   // authoritative backend projection instead of deriving a local switch, and
   // never leave a pairing dialog open after Cloud takes over remote access.
   useEffect(() => {
-    const subscribe = window.cloudAccount?.subscribe;
+    const subscribe = getCloudAccount()?.subscribe;
     if (typeof subscribe !== "function") return;
 
     let cancelled = false;
@@ -358,6 +360,7 @@ export default function RemoteAccessSettings() {
         contentMode="flow"
       >
         {error ? <AppNotice tone="danger">{error}</AppNotice> : null}
+        {getCloudAccount() && <RelaySettings />}
         {cloudNotice ? (
           <AppNotice tone="warning">{cloudNotice}</AppNotice>
         ) : null}

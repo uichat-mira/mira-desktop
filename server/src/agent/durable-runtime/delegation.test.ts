@@ -811,7 +811,7 @@ test("candidate chat SSE survives detach, native approval and terminal history r
     expect(agentRunStore.get(started.run.id)?.status).toBe("completed");
     expect(threadService.getThreadSummaryById(thread.id,1)?.title).toBe("编辑笔记");
     expect(titleModel).toHaveBeenCalledTimes(1);
-    expect(titleModel).toHaveBeenCalledWith(1,[{role:"user",content:expect.stringContaining("Edit the note.")}],{maxTokens:2048,signal:expect.any(AbortSignal)});
+    expect(titleModel).toHaveBeenCalledWith(1,[{role:"user",content:expect.stringContaining("Edit the note.")}],{task:"title",signal:expect.any(AbortSignal),units:expect.any(Object)});
     expect(auxiliaryModel).not.toHaveBeenCalled();
     expect(calls).toBe(4);expect(fs.readFileSync(path.join(root,"note.txt"),"utf8")).toBe("APPROVED");
     const message=threadService.getMessageById("transport-assistant",1)!;

@@ -2,7 +2,6 @@ import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   index,
   integer,
-  blob,
   primaryKey,
   real,
   sqliteTable,
@@ -726,6 +725,8 @@ export const roles = sqliteTable(
     tagsJson: text("tags_json").notNull().default("[]"),
     promptJson: text("prompt_json").notNull().default("{}"),
     llmProfileJson: text("llm_profile_json").notNull().default("{}"),
+    generation: integer("generation").notNull().default(1),
+    revisionId: text("revision_id").notNull().$defaultFn(() => crypto.randomUUID()),
     createdAt: text("created_at")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
@@ -802,6 +803,7 @@ export const threads = sqliteTable(
     }),
     agentExecutionStrength: text("agent_execution_strength", { enum: AGENT_EFFORT_LEVELS }),
     toolApprovalThreshold: text("tool_approval_threshold", { enum: ["off", "low", "medium", "high"] }),
+    temporary: integer("temporary", { mode: "boolean" }).notNull().default(false),
     imageEnabled: integer("image_enabled", { mode: "boolean" })
       .notNull()
       .default(false),

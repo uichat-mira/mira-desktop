@@ -118,7 +118,8 @@ interface IconButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
   children: React.ReactNode;
   className?: string;
-  ariaLabel?: string;
+  /** Icon-only controls carry no text, so the accessible name is required. */
+  ariaLabel: string;
   size?: LegacyButtonSize;
   tone?: IconButtonTone;
   styleType?: IconButtonStyle;

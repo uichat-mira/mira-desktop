@@ -119,7 +119,8 @@ function bind(protocol: LanguageModelProtocol, prefix = "/custom") {
 describe("Pi AI native language model transport", () => {
   it.each(["openai-completions", "openai-responses", "anthropic-messages"] as const)("runs %s using its actual native SSE parser", async protocol => {
     const binding = bind(protocol);
-    const stream = binding.stream(context, { maxTokens: 64, maxRetries: 0 });
+    const decisions: unknown[] = [];
+    const stream = binding.stream(context, { maxTokens: 64, maxRetries: 0, onDecision: d => decisions.push(d) });
     const types: string[] = [];
     for await (const item of stream) types.push(item.type);
     const result = await stream.result();
@@ -133,6 +134,8 @@ describe("Pi AI native language model transport", () => {
     expect(types).toEqual(expect.arrayContaining(["start", "thinking_delta", "text_delta", "toolcall_delta", "toolcall_end", "done"]));
     expect(result.usage.totalTokens).toBe(8);
     expect(wire.body.model).toBe(modelId);
+    expect(decisions).toEqual([expect.objectContaining({ requested: 64, wire: 64, omitted: 0 })]);
+    expect(wire.body.max_tokens ?? wire.body.max_completion_tokens ?? wire.body.max_output_tokens).toBe(64);
     expect(wire.body.stream).toBe(true);
     expect(wire.body.tools).toBeDefined();
     if (protocol === "anthropic-messages") expect(wire.headers["x-api-key"]).toBe("fixture-key");

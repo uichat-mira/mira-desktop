@@ -24,6 +24,9 @@ import { editTool } from "@/tools/native/edit.tool";
 import { initializeAuthDatabase } from "@/db/auth.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
+import { assertModelSend } from "@/language-models/request-guard";
+import { getBoundRole, readRoleGrant, setRoleEnabled } from "@/db/role-lifecycle";
+import { roleService } from "@/services/role.service";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { resetDatabaseClients, getSqlite } from "@/db";
@@ -92,15 +95,19 @@ const toolResults = (result: Awaited<ReturnType<Awaited<ReturnType<typeof openPr
 
 
 const args = {path:"note.txt", edits:[{oldText:marker,newText:"APPROVED"}]};
-async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false,overrideView?:AgentToolExposureState, skills=false) {
+async function fixture(responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],deferEdit=false,overrideView?:AgentToolExposureState, skills=false, roleId?: string) {
   const faux = fauxProvider(); const models = createModels(); models.setProvider(faux.provider);
   faux.setResponses(responses);
   const binding = {models, model:{provider:"faux",modelId:"faux-1"},
     sourceModel:{...faux.getModel(),api:"openai-completions",input:["text"]} as Model<"openai-completions">};
   const messages=[{role:"user" as const,content:"Edit note.txt."}];
-  const thread=threadService.createThread({userId:1,title:"Approval fixture"});
+  const thread=threadService.createThread({userId:1,title:"Approval fixture",roleId});
+  const role = roleId && getBoundRole(1, thread.id, roleId);
+  const roleBinding = role && roleId ? {
+    roleId, grant: readRoleGrant(1, roleId)!, revisionId: role.revisionId, name: role.name, avatarId: role.avatarId,
+  } : undefined;
   const goal=createAgentGoal(messages[0].content);
-  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root}});
+  const owner=agentRunStore.create({userId:1,threadId:thread.id,goal,runtimeInput:{messages,workspaceRoot:root,...(roleBinding && {roleBinding})}});
   agentRunStore.update(owner.id,{status:"running"});
   const lease=startAgentRunControlLease(owner.id);
   const input={runId:owner.id,runControlLeaseId:lease.leaseId,userId:1,threadId:thread.id,goal,messages,workspaceRoot:root};
@@ -117,6 +124,57 @@ async function pending(h:Opened, other?:number) {
   }
   throw new Error("Approval wait not observed");
 }
+test("a persona revoked at provider dispatch blocks the send and its retries", async () => {
+  const role = roleService.createRole({ userId: 1, status: "active", name: "Original" });
+  let sends = 0;
+  const f = await fixture([
+    (_context, options) => {
+      setRoleEnabled(1, role.id, role.generation, false);
+      assertModelSend(options);
+      sends++;
+      return fauxAssistantMessage("Unexpected provider response");
+    },
+  ], false, undefined, false, role.id);
+  const handle = await f.open("start");
+  try {
+    expect(await handle.wait()).toMatchObject({ status: "blocked", blockedReason: expect.stringContaining("人格") });
+    expect(f.faux.state.callCount).toBe(1);
+    expect(sends).toBe(0);
+  } finally {
+    await handle.close();
+    f.finish();
+  }
+}, 15000);
+
+test("a disabled and re-enabled persona cannot execute the pending edit after SQLite reopen", async () => {
+  const role = roleService.createRole({ userId: 1, status: "active", name: "Original" });
+  const fixtureRun = await fixture([
+    turn(call("edit", "edit", args)), fauxAssistantMessage("Must not send"),
+  ], false, undefined, false, role.id);
+  let handle = await fixtureRun.open("start");
+  try {
+    const first = await pending(handle);
+    const submission = handle.submissionId;
+    await handle.close();
+    agentRunStore.evictCachedRun(fixtureRun.owner.id);
+    resetDatabaseClients();
+    expect(setRoleEnabled(1, role.id, role.generation, false)).toBe(true);
+    expect(setRoleEnabled(1, role.id, role.generation + 1, true)).toBe(true);
+    handle = await fixtureRun.open("resume");
+    expect(handle.submissionId).toBe(submission);
+    expect(await handle.decide(1, first.identity, true)).not.toBe("delivered");
+    expect(await handle.wait()).toMatchObject({ status: "blocked", blockedReason: expect.stringContaining("人格") });
+    expect(fs.readFileSync(path.join(root, "note.txt"), "utf8")).toBe(marker);
+    await handle.close();
+    handle = await fixtureRun.open("resume");
+    expect(await handle.wait()).toMatchObject({ status: "blocked", blockedReason: expect.stringContaining("人格") });
+    expect(fixtureRun.faux.state.callCount).toBe(1);
+  } finally {
+    await handle.close();
+    fixtureRun.finish();
+  }
+}, 15000);
+
 test("native approvals follow the tool definition, not a domain or network side effect",async()=>{
   let calls=0;
   const definition={...readTool.definition,id:"network_contract_probe",domain:"github",title:"Network contract probe",description:"Fixture for tool-owned approval",inputSchema:{type:"object",properties:{},additionalProperties:false},outputSchema:undefined,capabilities:{sideEffect:"network" as const,requiresApproval:false}};

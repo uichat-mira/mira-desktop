@@ -1,3 +1,4 @@
+import { memoryTool, sessionSearchTool } from "../tools/native/memory.tool.js";
 import { workspaceResource } from "../tools/resources/workspace-resource.js";
 import { writeTool } from "../tools/native/write.tool.js";
 import { editTool } from "../tools/native/edit.tool.js";
@@ -12,6 +13,8 @@ import { terminalSessionCompatibilityTool, terminalTool } from "../tools/native/
 import { webSearchTool } from "../tools/native/web-search.tool.js";
 import { webFetchTool } from "../tools/native/web-fetch.tool.js";
 import { chujieLookTool } from "../tools/native/chujie-look.tool.js";
+import { forgeCliTool, forgeInspectTool } from "../tools/native/forge.tool.js";
+import { scheduleProposalTool, proposalReadiness } from "../tools/native/schedule-proposal.tool.js";
 import { chujieActTool } from "../tools/native/chujie-act.tool.js";
 import { resolveChujieReadiness } from "@/services/chujie-observation.service.js";
 import {
@@ -53,6 +56,11 @@ export const initializeHarnessRuntime = () => {
   // toolId "terminal_session" in pending approval/tool-call state.
   registerTool(terminalSessionCompatibilityTool);
   registerTool(chujieLookTool, { resolveReadiness: resolveChujieReadiness });
+  registerTool(forgeInspectTool);
+  registerTool(forgeCliTool);
+  registerTool(memoryTool);
+  registerTool(sessionSearchTool);
+  registerTool(scheduleProposalTool, { resolveReadiness: proposalReadiness });
   registerTool(chujieActTool, { resolveReadiness: resolveChujieReadiness });
   // External MCP persistence is optional at bootstrap time. Some callers
   // (notably route-level tests and early app startup before DB wiring) only

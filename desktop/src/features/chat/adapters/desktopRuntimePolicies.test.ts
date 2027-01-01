@@ -45,7 +45,7 @@ test("desktop thread selection policy keeps startup in empty-thread state", () =
 });
 
 test("desktop thread creation policy does not reuse the latest empty persisted thread", () => {
-  const policy = createDesktopThreadCreationPolicy({});
+  const policy = createDesktopThreadCreationPolicy();
 
   const reusableThreadId = policy.findReusableThread?.(
     createState({
@@ -78,7 +78,7 @@ test("desktop thread creation policy does not reuse the latest empty persisted t
 });
 
 test("desktop thread creation policy does not reuse a thread with messages", () => {
-  const policy = createDesktopThreadCreationPolicy({});
+  const policy = createDesktopThreadCreationPolicy();
 
   const reusableThreadId = policy.findReusableThread?.(
     createState({
@@ -111,7 +111,7 @@ test("desktop thread creation policy does not reuse a thread with messages", () 
 });
 
 test("desktop thread creation policy ignores older empty threads", () => {
-  const policy = createDesktopThreadCreationPolicy({});
+  const policy = createDesktopThreadCreationPolicy();
 
   const reusableThreadId = policy.findReusableThread?.(
     createState({
@@ -191,6 +191,7 @@ test("desktop composer actions omits the retired knowledge base picker", () => {
     [
       { id: "upload-image", disabled: false },
       { id: "role-picker", disabled: false },
+      { id: "context-budget", disabled: false },
       { id: "context-summary", disabled: false },
       { id: "workspace-actions", disabled: false },
     ],

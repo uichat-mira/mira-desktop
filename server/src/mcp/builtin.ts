@@ -1,3 +1,4 @@
+import { toolPageBudget } from "../tools/core/model-page.js";
 import type { DocumentSource } from "@ui-chat-mira/core/durable-events";
 import { randomUUID } from "node:crypto";
 import type { McpClient, McpTransport } from "@earendil-works/pi-mcp";
@@ -14,6 +15,7 @@ type Connector = {
   check(client: McpClient, tools: Awaited<ReturnType<McpClient["listTools"]>>, signal: AbortSignal): Promise<string | undefined>;
   failure(reply: McpReply): string | undefined;
   sources?(text: string): DocumentSource[];
+  projectText?(text: string): string;
   session(): Session | undefined;
   available?(): boolean;
   policy?(tool: ReturnType<typeof normalizeDiscoveredTools>[number]): ToolPolicyMetadata;
@@ -145,7 +147,15 @@ export class BuiltinMcp {
               throw Error("MCP self-check required");
             }
             if (!reply.isError) this.spec.deliver?.(context, reply);
-            return toolResult(this.spec.id, tool.name, reply);
+            const result = toolResult(this.spec.id, tool.name, reply);
+            const block = result.content[0];
+            // Only the model copy is paged. Tool Lab, diagnostics and the
+            // original structured MCP result retain their own contracts.
+            if (!reply.isError && this.spec.projectText && toolPageBudget.getStore() &&
+                result.content.length === 1 && block?.type === "text") {
+              result.content = [{ ...block, text: this.spec.projectText(block.text) }];
+            }
+            return result;
           },
         };
         this.registrations.add(registerBuiltinTool({

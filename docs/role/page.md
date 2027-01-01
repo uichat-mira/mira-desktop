@@ -84,9 +84,7 @@ status = active
 
 ### LLM Profile 抽屉
 
-LLM Profile Drawer 的 Save 会立即调用 `PATCH /roles/:id`，单独持久化参数。
-
-这两类“保存”语义不同。
+点击「保存」会立即调用 `PATCH /roles/:id`，独立保存模型参数。清空「最大输出」后保存，即可恢复继承当前对话模型的输出设置。试聊使用账号主模型的生成参数。详见 [[role/role-api#角色最大输出]]。
 
 ## Reset
 

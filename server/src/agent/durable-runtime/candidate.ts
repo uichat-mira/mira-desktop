@@ -1,7 +1,15 @@
+import { instructionsStillAllowed } from "@/db/repositories/general-instructions";
+import { readRoleGrant } from "@/db/role-lifecycle";
+import { readPreferenceGrant } from "@/db/repositories/role-preferences";
+import { badRequest } from "@/utils/route-errors";
+import { prepareCloudTurn } from "./cloud-turn";
+import { cloudModels } from "./cloud-models";
+import { restrictMemoryTools } from "./memory-authority";
 import type { AgentEffort, ModelEffort } from "@ui-chat-mira/core/agent-effort";
 import type { Models } from "pi-ai-durable";
-import { DEFAULT_COMPACTION_POLICY, createRegistry, type ModelRef } from "@earendil-works/pi-durable";
-import { isSharedAudience } from "@/integrations/pi-channel/bindings";
+import { scheduledModels, type CurrentModel } from "./schedule-models";
+import { createRegistry, ProviderDoc, type ModelRef } from "@earendil-works/pi-durable";
+import { isSharedAudience, privateMemoryAudience } from "@/integrations/pi-channel/bindings";
 import { discoverNativeSkills, verifySkillReads } from "./skill";
 import { hasRetiredSkillDirective } from "./retired-skill-directive";
 import { frozenNativeExecution } from "../execution-settings";
@@ -13,17 +21,24 @@ import { agentRunStore } from "../run-store";
 import { getAgentRunSignal, isAgentRunCancellationRequested } from "../run-control";
 import { prepareDurableContext } from "./capability-projection";
 import { readNativeAnswer } from "./native-answer";
-import { messageText } from "../configured-context-window";
-import { projectDurableContext } from "./configured-context";
+import { messageText, type PrefaceShares } from "../configured-context-window";
+import { trimHistoricalAttachmentsForProvider } from "@/services/chat-attachment-history";
+import type { ProjectedInputs } from "@/language-models/context-receipt";
+import { durableCompaction } from "./context-reserve";
+import { historyUnits, messageCost } from "@/services/context-budget/allocation";
+import { hasMemoryPreface, memoryModels, projectMemoryContext } from "./memory-models";
+import { isOutputBudgetFailure } from "@/language-models/output-budget";
 import { resolveDurableMainModel } from "./configured-model";
 import { openDurableCandidate, readNativeEntries } from "./session";
 import { DurableNotAdmittedError } from "./admission";
-import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints } from "./governance";
+import { createDurableGovernance, isUncertainToolResult, nativeToolScopeFingerprints, projectScheduleExposure } from "./governance";
+import { assertScheduleAuthority } from "@/schedules/authority";
 import { listDurableApprovals, resolveDurableApproval, type ApprovalCheck, type DurableApprovalIdentity } from "./approval-gate";
 import { createInvocationInputHash } from "../approval-fingerprint";
 import { createTerminalDevRuntimeFacts } from "@/tools/terminal/dev-runtime-facts";
 import type { JsonValue } from "@earendil-works/chord/json";
 
+const revokedRoleMessage = "原任务的人格、相处设置或通用指令已不可用。请先核对已执行的操作，再继续未完成的任务。";
 type Binding = ReturnType<typeof resolveDurableMainModel>;
 type CandidateOptions = {
   storageRoot: string;
@@ -33,11 +48,21 @@ type CandidateOptions = {
   child?: boolean;
   skills?: boolean;
   onPublicEvent?: DurablePublicSink;
+  onLocalAnswer?: (delta: string | null) => void;
 };
 
+function configuredBinding(input: DurableHostRequest, options: CandidateOptions) {
+  const request = options.approval ? agentRunStore.get(input.runId)?.runtimeInput : input;
+  const resolve = (guard?: Binding["outputGuard"]) =>
+    resolveDurableMainModel(input.userId, request?.scheduleSource ? false : options.child, request?.params, guard);
+  const binding = resolve();
+  // Credentials are refreshed on every scheduled dispatch. The model's
+  // provider fingerprint is rechecked before using this run's numeric plan.
+  return request?.scheduleSource ? { ...binding, resolveCurrent: () => resolve(binding.outputGuard) } : binding;
+}
+
 export async function runConfiguredDurableMain(input: DurableHostRequest, options: CandidateOptions) {
-  const binding = resolveDurableMainModel(input.userId, options.child, options.approval ? agentRunStore.get(input.runId)?.runtimeInput?.params : input.params);
-  return runPreparedDurableMain(input, options, binding, prepareDurableContext);
+  return runPreparedDurableMain(input, options, configuredBinding(input, options), prepareDurableContext);
 }
 
 /** Open the native execution owner. The injected preparation/model seams
@@ -45,7 +70,7 @@ export async function runConfiguredDurableMain(input: DurableHostRequest, option
 export async function openPreparedDurableMain(
   input: DurableHostRequest,
   options: CandidateOptions,
-  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; childModel?: ModelRef;effort?:ModelEffort;childEffort?:ModelEffort },
+  binding: { models: Models; model: ModelRef; sourceModel: Binding["sourceModel"]; outputGuard?: Binding["outputGuard"]; childModel?: ModelRef;effort?:ModelEffort;childEffort?:ModelEffort;resolveCurrent?: CurrentModel },
   prepare: (state: DurableHostContext) => Promise<Partial<DurableHostContext>>,
 ) {
   const run = agentRunStore.get(input.runId);
@@ -70,8 +95,22 @@ export async function openPreparedDurableMain(
     throw Error("Invalid native turn bound.");
   // In the approval candidate the persisted AgentRun is the canonical request
   // owner, not caller-supplied workspace or messages on resume.
+  const source = run.runtimeInput.scheduleSource;
+  if ((source && !options.approval) || (input.scheduleSource && !source))
+    throw Error("Scheduled execution requires a trusted native Run.");
   if (options.approval) input = { ...run.runtimeInput, runId: run.id, userId: run.userId, threadId: run.threadId,
     goal: run.goal, runControlLeaseId: input.runControlLeaseId };
+  // A scheduled request is owned exclusively by the persisted Run. Never
+  // inherit a conversation, attachments, channel, skill or delegation scope.
+  if (source) {
+    const message = run.runtimeInput.messages.at(-1);
+    if (message?.role !== "user" || !message.content.trim()) throw Error("Scheduled instructions are missing.");
+    options = { ...options, child: false, skills: false };
+    input = {
+      ...input, messages: [{ role: "user", content: message.content }],
+      requestContextMessages: undefined, requestedToolGroupIds: undefined, channelAccess: undefined,
+    };
+  }
   const effective=(policy:ModelEffort|undefined,requested:AgentEffort|undefined):AgentEffort=>{
     if(requested!==undefined&&policy&&requested!==policy.defaultLevel&&!policy.levels.includes(requested))
       throw Error("Original native model effort is no longer supported.");
@@ -79,30 +118,59 @@ export async function openPreparedDurableMain(
   };
   const mainEffort=effective(binding.effort,run.runtimeInput.nativeEffort?.main);
   const childEffort=effective(binding.childEffort,run.runtimeInput.nativeEffort?.child);
-  const state: DurableHostContext = createDurableHostContext(input);
+  const state: DurableHostContext = createDurableHostContext({
+    ...input, memoryScope: source ? undefined : run.runtimeInput.memoryScope,
+    persona: source ? undefined : run.runtimeInput.persona,
+  });
+  // The original grant survives a rename, update or thread switch. Never
+  // look up a replacement from the current thread when resuming a Run.
+  const role = source ? undefined : run.runtimeInput.roleBinding;
+  const { persona, memoryScope: scope } = state;
+  const hasRoleGrant = () => {
+    if (role && (!role.grant || readRoleGrant(run.userId, role.roleId) !== role.grant)) return false;
+    if (!persona) return true; // Legacy Runs and owner IM retain their original context.
+    // A personal expression is independent of memory being switched on.
+    // Check both the original audience and current ownership at dispatch.
+    if (scope?.userId !== run.userId || scope.audience !== "desktop" ||
+        scope.temporary || scope.child || scope.scheduled || scope.knowledgeBaseId ||
+        run.runtimeInput?.knowledgeBaseId || run.runtimeInput?.channelAccess ||
+        privateMemoryAudience(run.userId, run.threadId) !== "desktop") return false;
+    if (persona.instructionRevision !== undefined &&
+        !instructionsStillAllowed(run.userId, persona.instructionRevision)) return false;
+    // An unbound desktop chat may carry only the owner's general instructions.
+    if (!role) return persona.instructionRevision !== undefined &&
+      persona.preferenceRevision === undefined && persona.preferenceGrant === undefined;
+    return persona.preferenceGrant === undefined ||
+      readPreferenceGrant(role.roleId, run.userId) === persona.preferenceGrant;
+  };
+  let roleRevoked = false;
+  if (role || persona) state.roleCurrent = hasRoleGrant;
   // One run owns one Terminal environment fact source: Main and its delegated
   // Child share a single probe, and a new run probes again so installation,
   // workspace or PATH changes are visible without a separate cache service.
   const devRuntime = createTerminalDevRuntimeFacts();
   state.mainModelHint = binding.sourceModel.id;
+  if (options.approval && !source) prepareCloudTurn(state);
   const registry = createRegistry();
-  const {contextWindow, maxTokens} = binding.sourceModel;
-  // Keep Pi defaults when they fit. On small windows leave room for a retained tail
-  // and avoid a negative threshold that launches compaction on every turn.
-  const reserveTokens = Math.max(maxTokens, Math.min(DEFAULT_COMPACTION_POLICY.reserveTokens, Math.floor(contextWindow / 2)));
-  const inputRoom = contextWindow - reserveTokens;
-  const keepRecentTokens = Math.min(DEFAULT_COMPACTION_POLICY.keepRecentTokens, Math.floor(inputRoom / 2));
-  const backgroundTokens = inputRoom > keepRecentTokens + DEFAULT_COMPACTION_POLICY.backgroundTokens
-    ? DEFAULT_COMPACTION_POLICY.backgroundTokens : 0;
+  const { contextWindow } = binding.sourceModel;
+  const latest = state.messages.at(-1);
+  const { thread, account } = state.contextPreferences ?? { thread: {}, account: {} };
+  state.toolResultRoom = () => binding.outputGuard?.toolResultRoom;
+  state.consumeToolResult = binding.outputGuard?.consume;
+  const compaction = durableCompaction(binding, options.autoCompaction ?? true, {
+    recentTokens: historyUnits(trimHistoricalAttachmentsForProvider(state.messages).slice(0, -1)).find(turn =>
+      turn.items[0]?.role === "user" && turn.items.at(-1)?.role === "assistant")?.cost,
+    growthTokens: latest && messageCost(latest),
+    preferAnswer: thread.preferAnswer ?? account.preferAnswer,
+  });
   const session = await openDurableCandidate({
     storageRoot: options.storageRoot,
     owner: { userId: input.userId, runId: input.runId },
-    model: binding.model, models: binding.models, registry,
-    settings: { toolExecution: "sequential", compaction: { enabled: options.autoCompaction ?? true,
-      ...(contextWindow > 0 ? {reserveTokens, keepRecentTokens, backgroundTokens} : {}),
-    } },
+    model: binding.model, models: memoryModels(state, cloudModels(state, scheduledModels(state, binding.models, binding.resolveCurrent), options.onLocalAnswer)), registry,
+    settings: { toolExecution: "sequential", compaction },
   });
   const { conversation, context: ctx } = session;
+  let startQueued: (() => void) | undefined;
   let activeGovernance:ReturnType<typeof createDurableGovernance>|undefined;
   let submission: Awaited<ReturnType<typeof conversation.submit>>;
   const scopeKind = "mira.main.approval-scope.v2";
@@ -119,6 +187,7 @@ export async function openPreparedDurableMain(
     if (closed) return;
     closed = true;
     publicEvents?.close();
+    startQueued?.();
     signal.removeEventListener("abort", onAbort);
     try{await abortOperation;}finally{await session.close();}
   };
@@ -126,6 +195,13 @@ export async function openPreparedDurableMain(
     cancelled=true;
     abortOperation??=conversation.abort(ctx);
     void abortOperation.catch(()=>{ /* propagated by wait/close */ });
+  };
+  if (role || persona) state.roleCurrent = () => {
+    if (!roleRevoked && hasRoleGrant()) return true;
+    roleRevoked = true;
+    // Let Pi settle the original submission and preserve its tool receipts.
+    onAbort();
+    return false;
   };
   try {
     // Check the native admission before preparation (which can call a model)
@@ -138,12 +214,27 @@ export async function openPreparedDurableMain(
     if(options.approval==="resume"&&(await conversation.agent(ctx)).thinkingLevel!==mainEffort)throw Error("Native Main effort binding changed.");
     if (options.approval === "start" && signal.aborted) throw new Error("Run cancelled before admission.");
     const entries = await conversation.commit(tx => readNativeEntries(tx, conversation.id), ctx);
+    const privatePreface = hasMemoryPreface(state);
+    if (privatePreface || binding.outputGuard) {
+      // Provider identity is conversation-scoped. Pi gives every Child and
+      // fork its own identity even when Main and Child use the same model.
+      const root = await session.harness.snapshot(ProviderDoc, conversation.id, ctx);
+      if (root) {
+        if (privatePreface) state.memoryPreface = { sessionId: root.sessionId };
+        binding.outputGuard?.trackRoot(root.sessionId, thread.preferAnswer ?? account.preferAnswer);
+      }
+    }
     // A terminal native receipt needs no capability or Skill reconstruction
     // when its owned task tree is already idle. It survives app projection
     // failure or process death between native settlement and app settlement.
     const settledResume=Boolean(original&&(original.status==="done"||original.status==="unanswered")&&
       (await session.harness.inspect(ctx)).tasks.length===0);
-    const terminalResume=settledResume||recoverCancelled;
+    // A crash can occur after Pi aborts the work but before the host saves
+    // the blocked projection. Do not reclassify an already completed answer.
+    roleRevoked = !!original && !recoverCancelled &&
+      (!settledResume || (original.status === "unanswered" && original.reason === "aborted")) &&
+      !hasRoleGrant();
+    const terminalResume=settledResume||recoverCancelled||roleRevoked;
     if(terminalResume){
       // Verify the immutable owner/request and native original submission
       // before cleanup. Do not prepare capabilities or install executable
@@ -156,12 +247,19 @@ export async function openPreparedDurableMain(
       if(!handle)throw Error("Original Durable submission cannot be reopened.");
       submission=handle;
       await attachPublicEvents();
-      if(recoverCancelled&&!settledResume){onAbort();await abortOperation;}
+      if((recoverCancelled || roleRevoked) && !settledResume){onAbort();await abortOperation;}
     }else{
-      Object.assign(state, await prepare(state));
+      if (source) {
+        await assertScheduleAuthority(source, run.id, undefined, state.workspaceRoot);
+        const { toolExposure } = await prepare(state);
+        if (toolExposure) state.toolExposure = projectScheduleExposure(source, toolExposure);
+      } else {
+        Object.assign(state, await prepare(state));
+      }
       if (!state.toolExposure) {
         throw new Error("Canonical capability preparation did not produce a fresh governed scope.");
       }
+      state.toolExposure = restrictMemoryTools(state, state.toolExposure);
       if (isAgentRunCancellationRequested(input.runId, input.runControlLeaseId)) throw new Error("Run cancelled.");
       if (options.child && !binding.childModel) {
         throw new Error("Child candidate requires a configured Main model.");
@@ -175,7 +273,7 @@ export async function openPreparedDurableMain(
       let fingerprints:Record<string,string>|undefined;
       if(options.approval==="resume"){
         const manifest=entries.find(e=>e.kind===scopeKind)?.data as unknown as
-          {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string}|undefined;
+          {requestHash:string;maxTurns:number|null;eligible:string[];offered:string[];visible:string[];fingerprints:Record<string,string>;childModelHash?:string;skills?:boolean;skillHash?:string;prefaceBudget?:number;prefaceShares?:PrefaceShares;allocation?:ProjectedInputs}|undefined;
         // Bind package bytes to the original offer. Connector readiness can
         // change across restarts without changing a single installed skill.
         if (!manifest || !Array.isArray(manifest.eligible)) throw Error("Durable approval scope or request binding mismatch.");
@@ -184,6 +282,11 @@ export async function openPreparedDurableMain(
           manifest.childModelHash!==(options.child?createInvocationInputHash(binding.childModel!):undefined)||
           Boolean(manifest.skills)!==Boolean(options.skills)||manifest.skillHash!==originalCatalog?.hash||!manifest.fingerprints)
           throw Error("Durable approval scope or request binding mismatch.");
+        if (manifest.allocation) binding.outputGuard?.setPlan(manifest.allocation);
+        if (state.memoryPreface) {
+          state.memoryPreface.budget = manifest.prefaceBudget;
+          state.memoryPreface.shares = manifest.prefaceShares;
+        }
         await verifySkillReads(originalCatalog,entries);
         const view=state.toolExposure;
         const current=nativeToolScopeFingerprints(state);
@@ -210,11 +313,13 @@ export async function openPreparedDurableMain(
         parent:state,registry,model:binding.childModel,thinkingLevel:childEffort,maxTurns:options.maxTurns,durableApproval:Boolean(options.approval),catalog,
         parentAllows:id=>activeGovernance?.allowed(id)===true,
         parentVision:binding.sourceModel.input.includes("image"),
+        bindRoom: binding.outputGuard?.trackChild,
         childModel:binding.models.getModel(binding.childModel.provider,binding.childModel.modelId),
         devRuntime,
       }):undefined;
+      startQueued = delegation?.startQueued;
       const governance=createDurableGovernance(state,Boolean(options.approval),originalOffered,registry,
-        {delegation:delegation?.tool,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
+        {delegation:delegation?.tool,afterDelegation:startQueued,queueOpenCode:delegation?.queueOpenCode,teamInstructions:delegation?.teamInstructions,catalog,contextWindow,fingerprints,vision:binding.sourceModel.input.includes("image"),devRuntime});
       activeGovernance=governance;
       if(options.approval==="resume"){
         if(delegation)await delegation.restore(session.harness,conversation.id,ctx);
@@ -225,7 +330,12 @@ export async function openPreparedDurableMain(
       await attachPublicEvents();
     } else {
     if (entries.length) throw new Error("Cannot start an existing Durable submission.");
-    const projected = projectDurableContext(state, binding.sourceModel, catalog?.instructions);
+    const projected = projectMemoryContext(state, binding.sourceModel, catalog?.instructions);
+    binding.outputGuard?.setPlan(projected.allocation);
+    if (state.memoryPreface) {
+      state.memoryPreface.budget = projected.prefaceBudget;
+      state.memoryPreface.shares = projected.prefaceShares;
+    }
     await attachPublicEvents();
     await conversation.configure({
       extensions: [governance.extension],
@@ -236,7 +346,8 @@ export async function openPreparedDurableMain(
     if (options.approval) {
       const view = state.toolExposure;
       await (await conversation.submit({type:"write",entry:{kind:scopeKind,data:{
-        requestHash, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
+        requestHash, allocation: projected.allocation, maxTurns:options.maxTurns, eligible:view.eligibleTools ?? [],
+        ...(state.memoryPreface ? { prefaceBudget: projected.prefaceBudget, prefaceShares: projected.prefaceShares } : {}),
         offered:governance.initialOffered, visible:view.toolMeta.map(m => m.toolId),fingerprints:governance.fingerprints,
         ...(options.child?{childModelHash:createInvocationInputHash(binding.childModel!)}:{}),
         ...(options.skills?{skills:true,skillHash:catalog?.hash}:{}),
@@ -263,12 +374,22 @@ export async function openPreparedDurableMain(
     const accounting=await nativeRunAccounting(session.harness,ctx);
     const uncertain=entries.some(isUncertainToolResult)||accounting.effectsUncertain;
     const wasCancelled=settlement.status==="unanswered"&&(signal.aborted||cancelled||recoverCancelled||settlement.reason==="aborted");
-    const status = wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
+    const last = answerEntry?.model?.find(m => m.role === "assistant");
+    const contextReceipt = !source && !state.channelAccess && !roleRevoked
+      ? binding.outputGuard?.receipt(last?.role === "assistant" ? last.usage : undefined) : undefined;
+    const budgetBlocked = !wasCancelled && !uncertain && isOutputBudgetFailure(settlement);
+    const status = roleRevoked || budgetBlocked ? "blocked" as const : wasCancelled ? "cancelled" as const : uncertain ? "blocked" as const :
       settlement.status === "done" && !outputLimited && answer.trim() ? "answered" as const : "unanswered" as const;
     const reason = status === "unanswered" ? (outputLimited ? "output_limit" as const : settlement.status==="unanswered"&&settlement.reason==="turn_limit" ? "turn_limit" as const : undefined) : undefined;
     const outcome = {
       status,
       ...(reason ? {reason} : {}),
+      ...(roleRevoked && { blockedReason: revokedRoleMessage }),
+      ...(budgetBlocked && !roleRevoked && {
+        blockedReason: (contextReceipt?.deficit ? `还差 ${contextReceipt.deficit} 个估算 token。` : "") +
+          (contextReceipt?.reduction === "tools" ? "工具返回合计超出上限，请检查上下文分配中的工具返回上限。"
+            : "本轮可用回答空间不足或输出设置冲突。请缩短内容，或检查模型窗口和输出设置。"),
+      }),
       answer: uncertain&&!answer.trim()
         ? "Tool execution was interrupted; its external effects are uncertain. Reconcile before retrying." : answer,
       entries,
@@ -277,10 +398,12 @@ export async function openPreparedDurableMain(
       settlement,
       exposure: state.toolExposure,
     };
+    const outputLimit = binding.outputGuard?.reply?.wire;
     const truncated = answerEntry?.model?.find(m => m.role === "assistant" && m.stopReason === "length");
     publicEvents?.terminal({kind:"run_outcome",status:outcome.status,effectsUncertain:uncertain,
+      ...(contextReceipt && { contextReceipt }),
       ...(reason === "output_limit" && truncated?.role === "assistant" ? {
-        outputTokens: truncated.usage.output, ...(maxTokens ? {outputLimit:maxTokens} : {}),
+        outputTokens: truncated.usage.output, ...(outputLimit ? { outputLimit } : {}),
       } : {}),...(reason?{reason}:{}),...(outcome.status==="answered"&&answerEntry?{answerEntryId:answerEntry.id}:{})});
     return outcome;
     };
@@ -292,7 +415,7 @@ export async function openPreparedDurableMain(
       steer: (requestId: string, content: string, current: () => boolean) =>
         conversation.commit(async tx => {
           const original = await tx.submissionByRequest(conversation.id, run.id);
-          if (original?.status !== "placed" || original.id !== submission.id ||
+          if (source || original?.status !== "placed" || original.id !== submission.id ||
               closed || cancelled || signal.aborted || !current()) return false;
           await conversation.admit(tx, {
             type: "input", requestId, content, whenBusy: "steer", whenIdle: "reject",
@@ -301,13 +424,15 @@ export async function openPreparedDurableMain(
           return true;
         }, ctx),
       trajectorySource: {harness:session.harness, context:ctx},
-      pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval)),
+      pending: async () => (closed||cancelled||signal.aborted||recoverCancelled) ? [] : listDurableApprovals(session.harness, owner, conversation.id, Boolean(options.child && options.approval), state),
       decide: async (actor:number, request:DurableApprovalIdentity, allow:boolean,
         current?: ApprovalCheck) => {
         if (closed || cancelled || signal.aborted || recoverCancelled) return "not_pending" as const;
         if (actor !== owner.userId ||
             request.runId !== owner.runId || request.threadId !== owner.threadId)
           throw new Error("Approval owner identity mismatch.");
+        if (allow && state.roleCurrent?.() === false) throw badRequest(revokedRoleMessage);
+        if (source && allow && !activeGovernance?.allowed(request.toolId)) return "not_pending" as const;
         return resolveDurableApproval(session.harness, actor, request, allow, conversation.id, Boolean(options.child && options.approval),current);
       },
       cancel: async () => { onAbort();await abortOperation; },
@@ -343,5 +468,5 @@ export async function runPreparedDurableMain(
 export function openConfiguredDurableApprovalMain(input:DurableHostRequest, options:CandidateOptions & {approval:"start"|"resume"}) {
   const runtimeInput=agentRunStore.get(input.runId)?.runtimeInput;
   const native=frozenNativeExecution(runtimeInput?.nativeExecution);
-  return openPreparedDurableMain(input,{...options,maxTurns:native.maxTurns,autoCompaction:native.autoCompaction},resolveDurableMainModel(input.userId, options.child,runtimeInput?.params),prepareDurableContext);
+  return openPreparedDurableMain(input,{...options,maxTurns:native.maxTurns,autoCompaction:native.autoCompaction},configuredBinding(input, options),prepareDurableContext);
 }

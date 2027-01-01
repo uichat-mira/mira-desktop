@@ -7,10 +7,7 @@ import type {
   BrowserPageFactory,
   BrowserPageOptions,
 } from "@/features/browser/core/page";
-import {
-  browserAddressCheckpoint,
-  type BrowserTabState,
-} from "@/features/browser/core/persistence";
+import { browserAddressCheckpoint } from "@/features/browser/core/persistence";
 import type { BrowserPresentation } from "@/features/browser/core/presentation";
 import {
   parseBrowserAddress,

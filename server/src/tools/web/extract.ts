@@ -1,4 +1,5 @@
-import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+import path from "node:path";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
 import iconv from "iconv-lite";
@@ -33,6 +34,9 @@ const LOGIN_PATTERN =
   /(sign|log)\s*in\s+to\s+continue|login\s+required|please\s+(sign|log)\s*in|authentication\s+required|access\s+denied|unauthorized/i;
 const DOCUMENT_MIME_PATTERN =
   /^application\/(pdf|x-pdf|msword)$|vnd\.openxmlformats|^application\/vnd\.ms-/i;
+
+// Both the ESM dev process and the packaged CJS server start in the server directory.
+const requireFromServer = createRequire(path.join(process.cwd(), "package.json"));
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -175,6 +179,8 @@ const extractHtml = (input: {
     return { kind: "unsupported", reason: "The response body was empty." };
   }
 
+  // Load only for HTML. A missing dependency must not be classified as a parse error.
+  const { JSDOM } = requireFromServer("jsdom") as typeof import("jsdom");
   let document: Document;
   let scriptCount: number;
   let article: { title: string; content: string; textContent: string } | null;

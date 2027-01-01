@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Circle, LogOut, Settings } from "lucide-react";
+import { ArrowRight, Circle, Settings } from "lucide-react";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { useRuntimeHealth } from "../../system/hooks/useRuntimeHealth";
 import { Button } from "@/shared/ui/Button";

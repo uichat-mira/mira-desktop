@@ -7,11 +7,13 @@ import Sidebar from "../Sidebar";
  * above the visible workspaces in ChatApplicationStateBoundary.
  */
 export function WorkspaceShell({
+  sidebarHeader,
   sidebarContent,
   mainContent,
   shellClassName,
   contentClassName,
 }: {
+  sidebarHeader?: ReactNode;
   sidebarContent: ReactNode;
   mainContent: ReactNode;
   shellClassName?: string;
@@ -19,7 +21,7 @@ export function WorkspaceShell({
 }) {
   return (
     <div className="grid h-full min-h-0 w-full min-w-0 grid-cols-[var(--mira-context-sidebar-width)_minmax(0,1fr)]">
-      <Sidebar>{sidebarContent}</Sidebar>
+      <Sidebar header={sidebarHeader}>{sidebarContent}</Sidebar>
       <main
         className={`flex h-full w-full min-w-0 flex-col overflow-hidden px-0 ${
           shellClassName ?? "rounded-tl-[14px] rounded-bl-[24px] border-l border-border/70 bg-surface-primary"

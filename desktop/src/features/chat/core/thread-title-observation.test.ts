@@ -8,10 +8,10 @@ afterEach(() => vi.useRealTimers());
 const first: ChatMessage = { id: "first", threadId: "A", role: "user", parts: [{type:"text",text:"Question"}], createdAt: "", parentId:null, status:"complete" };
 const reply: ChatMessage = { ...first, id:"answer", role:"assistant", parentId:first.id, parts:[{type:"text",text:"Partial answer"}], status:"streaming" };
 
-function fixture(load: Parameters<typeof observeFirstTurnTitles>[1]) {
+function fixture(load: Parameters<typeof observeFirstTurnTitles>[1], temporary = false) {
   vi.useFakeTimers();
   const store = createChatRuntimeStore();
-  const thread: ChatThread = { id: "A", title: "新对话", createdAt:"", updatedAt:"", messages:[] };
+  const thread: ChatThread = { id: "A", title: "新对话", metadata: { temporary }, createdAt:"", updatedAt:"", messages:[] };
   store.getState().upsertThread(thread);
   const runtime = { store, getThread:(id:string)=>store.getState().threads.find(t=>t.id===id), hasLocalRun:vi.fn(()=>true) };
   const close = observeFirstTurnTitles(runtime, load);
@@ -19,6 +19,15 @@ function fixture(load: Parameters<typeof observeFirstTurnTitles>[1]) {
   store.getState().appendMessage("A",reply);
   return { runtime,store,close };
 }
+
+test("temporary chat does not start a title lookup in recent conversations", async () => {
+  const load = vi.fn(async () => []);
+  const { close } = fixture(load, true);
+  try {
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(load).not.toHaveBeenCalled();
+  } finally { close(); }
+});
 
 test("title arrives during streaming without replacing any message; polling stops once named",async()=>{
   const load = vi.fn(async()=>[{id:"A",title:"Generated title"}]);

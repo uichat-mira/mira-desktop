@@ -41,7 +41,7 @@ export const registerProxyProviderChatRoutes = async (
       prepareEventStreamReply(reply);
 
       if(!request.authUser)throw badRequest("Authenticated model owner is required");
-      return reply.send(createAssistantTextStream(()=>utilityModel.streamText(request.authUser!.id,messages,{maxTokens:4096}),{includeStartStep:true}));
+      return reply.send(createAssistantTextStream(()=>utilityModel.streamText(request.authUser!.id,messages,{ task: "task" }),{includeStartStep:true}));
     }),
   );
 

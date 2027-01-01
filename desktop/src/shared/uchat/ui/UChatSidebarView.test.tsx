@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
+import appI18n from "@/shared/i18n";
 import { UChatSidebarView } from "./UChatSidebarView";
 
 const i18n = i18next.createInstance();
@@ -23,13 +24,31 @@ void i18n.use(initReactI18next).init({
         "chat.sidebar.historyThreads": "History Threads",
         "chat.sidebar.workspaceCreate": "Create Workspace",
         "common.actions.more": "More",
-        "common.status.loading": "Loading",
       },
     },
   },
 });
 
 describe("UChatSidebarView", () => {
+  it.each([
+    ["en-US", "Loading…", "Could not load workspaces", "Refresh"],
+    ["zh-CN", "加载中…", "加载工作空间列表失败", "刷新"],
+  ])("renders loading and workspace retry with real %s resources", (lng, loading, failure, retry) => {
+    const locale = appI18n.cloneInstance({ lng, fallbackLng: false });
+    render(
+      <I18nextProvider i18n={locale}>
+        <UChatSidebarView
+          threads={[]} activeThreadId={null} threadListStatus="loading" capabilities={{}}
+          onCreateThread={vi.fn()} onCreateWorkspace={vi.fn()} onRetryWorkspaces={vi.fn()}
+          onSelectThread={vi.fn()} onArchiveThread={vi.fn()} onDeleteThread={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    expect(screen.getByText(loading)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(failure);
+    expect(screen.getByRole("button", { name: retry })).toBeInTheDocument();
+  });
+
   it("renders pluggable sidebar entries and forwards click events", async () => {
     const user = userEvent.setup();
     const onSidebarEntryClick = vi.fn();

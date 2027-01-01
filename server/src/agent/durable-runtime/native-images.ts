@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Api, Model, ImageContent, TextContent } from "pi-ai-durable";
+import { estimateTextAndImageContentTokens } from "pi-ai-durable/utils/estimate";
 import { createPiImages } from "@earendil-works/pi-durable/images/pi-images";
 import { fitImage } from "@earendil-works/pi-durable/images/fit";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
@@ -60,7 +61,7 @@ export async function fitNativeImage(block: Pick<ImageContent,"data"|"mimeType">
  * fit-images hook is installed for these already prepared results. */
 export async function projectNativeResult(
   text:string, images:readonly Pick<ImageContent,"data"|"mimeType">[],
-  vision:boolean, signal?:AbortSignal, model?:Model<Api>,
+  vision:boolean, signal?:AbortSignal, model?:Model<Api>, room?:number,
 ):Promise<{output:NativeResultContent;imageError:boolean}>{
   if(!images.length)return {output:[{type:"text",text}],imageError:false};
   if(signal?.aborted)return {output:[{type:"text",text:"Image result withheld: run cancelled."}],imageError:true};
@@ -76,6 +77,14 @@ export async function projectNativeResult(
       const {image,notes}=await prepareImage(block,bytes,model,signal);
       if(notes.length)output.push({type:"text",text:notes.join(" ")});
       output.push(image);
+    }
+    // Pi may add correction/scale notes. Charge the actual fitted group, or
+    // withhold all pixels together so their positions cannot become ambiguous.
+    if (room !== undefined && estimateTextAndImageContentTokens(output) > room) {
+      const note = images.length + " image" + (images.length === 1 ? "" : "s") +
+        " withheld: insufficient context. Pixels were not inspected. Do not repeat the operation.";
+      const receipt = text + "\n" + note;
+      return {output:[{type:"text",text:estimateTextAndImageContentTokens(receipt) <= room ? receipt : note}],imageError:true};
     }
     return {output,imageError:false};
   }catch(error){

@@ -1,5 +1,6 @@
 "use client";
 
+import { ChatWorkspacesProvider } from "@/features/chat/components/ChatWorkspacesProvider";
 import UChatThread from "@/features/chat/components/UChatThread";
 import { UChatThreadListSidebar } from "@/features/chat/components/UChatThreadListSidebar";
 import { WorkspaceShell } from "./WorkspaceShell";
@@ -16,11 +17,17 @@ export function ChatWorkspace({ visible }: { visible: boolean }) {
   }
 
   return (
+    <ChatWorkspacesProvider>
       <div className="flex min-h-0 flex-1">
         <WorkspaceShell
           sidebarContent={<UChatThreadListSidebar />}
-          mainContent={<TrajectoryNavigationProvider><WorkbenchSurfaceHost primary={<UChatThread />} /></TrajectoryNavigationProvider>}
+          mainContent={
+            <TrajectoryNavigationProvider>
+              <WorkbenchSurfaceHost primary={<UChatThread />} />
+            </TrajectoryNavigationProvider>
+          }
         />
       </div>
+    </ChatWorkspacesProvider>
   );
 }

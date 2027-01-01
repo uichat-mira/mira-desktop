@@ -17,7 +17,7 @@ async function fixture(t){
   await fs.writeFile(file,bytes);
   const target={source:{threadId:"thread",reference:{messageId:"message",href:"#mira-workspace/file.svg"}},scopeKey:"a".repeat(64),relativePath:"鹈鹕 图.svg"};
   const descriptor=async()=>{
-    const stat=await fs.stat(file);
+    const stat=await fs.stat(file, { bigint: true });
     return {root:await fs.realpath(sourceRoot),absolutePath:await fs.realpath(file),kind:"file",scopeKey:target.scopeKey,dev:String(stat.dev),ino:String(stat.ino)};
   };
   const sender={mainFrame:{}};
@@ -82,7 +82,9 @@ test("replacement needs explicit confirmation, rejects source and symlink destin
 test("native target refuses paths escaping the authorized root or changed inode",async t=>{
   const f=await fixture(t);
   const valid=await f.descriptor();
-  await verifyNativeTarget(valid,f.target);
+  const verified = await verifyNativeTarget(valid,f.target);
+  assert.equal(verified.stat.ino,BigInt(valid.ino));
+  assert.equal(verified.stat.dev,BigInt(valid.dev));
   await assert.rejects(verifyNativeTarget({...valid,absolutePath:path.join(f.destRoot,"anything")},f.target),/Invalid authorized/);
   await assert.rejects(verifyNativeTarget({...valid,ino:"0"},f.target),/changed/);
 });

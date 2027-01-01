@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import iconv from "iconv-lite";
 import { describe, expect, it } from "vitest";
 import { extractWebContent } from "./extract.js";
@@ -19,6 +21,33 @@ const LONG_PARAGRAPH =
   "Mira now retrieves a known public URL through a guarded transport and converts the readable main content into bounded markdown for the model. ";
 
 describe("web content extraction", () => {
+  it("loads jsdom only on the first nonempty HTML document, including sniffed HTML", () => {
+    // A shared Vitest worker may already have loaded jsdom for other suites.
+    execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { createRequire } from "node:module";
+      import { extractWebContent } from "./src/tools/web/extract.ts";
+      const require = createRequire(import.meta.url);
+      const id = require.resolve("jsdom");
+      const parse = (contentType, text) => extractWebContent({
+        finalUrl: "https://example.invalid/",
+        contentType,
+        body: Buffer.from(text),
+      });
+      assert.equal(parse("text/plain", "plain").content, "plain");
+      assert.equal(parse("text/html", " ").kind, "unsupported");
+      assert.equal(parse("application/octet-stream", "\\0binary").kind, "unsupported");
+      assert.equal(Boolean(require.cache[id]), false, "jsdom was loaded before any HTML document");
+      const html = "<!doctype html><article><p>" + "Local article with readable text. ".repeat(8) + "</p></article>";
+      const first = parse("", html);
+      assert.equal(first.kind, "html");
+      const loaded = require.cache[id];
+      assert.ok(loaded);
+      assert.deepEqual(parse("text/html", html), first);
+      assert.ok(require.cache[id] === loaded);
+    `], { cwd: fileURLToPath(new URL("../../../", import.meta.url)) });
+  }, 15_000);
+
   it("extracts readable HTML main content as markdown", () => {
     const html = articlePage({
       title: "Mira Release Notes",

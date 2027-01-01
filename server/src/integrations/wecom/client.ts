@@ -20,12 +20,6 @@ type WecomDepartment = {
   name?: string;
 };
 
-type WecomUserSimple = {
-  userid?: string;
-  name?: string;
-  department?: number[];
-};
-
 type WecomUserResponse = {
   errcode?: number;
   errmsg?: string;

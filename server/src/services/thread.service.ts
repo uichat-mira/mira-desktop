@@ -9,6 +9,8 @@ import {
   type ThreadWithMessageCount,
 } from "@/db/repositories";
 import { getSqlite } from "@/db/index.js";
+import { syncRoleAvatar } from "@/db/role-avatars";
+import { assertCanBindRole } from "@/db/role-lifecycle";
 import type { Message, MessageRole, Thread, ThreadStatus } from "@/db/schema";
 import { threadContextSummaryNode } from "@/services/shared-nodes/thread-context-summary.node.js";
 import { isValidWorkspaceRootPath } from "@/services/workspace-path-validation.js";
@@ -34,6 +36,7 @@ export interface ThreadResponse {
   roleId: string | null;
   agentExecutionStrength: AgentExecutionStrength | null;
   toolApprovalThreshold: ToolApprovalThreshold | null;
+  temporary?: boolean;
   imageEnabled: boolean;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
@@ -92,6 +95,7 @@ export interface CreateThreadInput {
   roleId?: string | null;
   agentExecutionStrength?: AgentExecutionStrength | null;
   toolApprovalThreshold?: ToolApprovalThreshold | null;
+  temporary?: boolean;
   imageEnabled?: boolean | null;
   contextSummary?: string | null;
 }
@@ -240,15 +244,14 @@ const isLegacyAssistantUiTextSuppressed = (
   !Array.isArray(metadata.assistantUi) &&
   (metadata.assistantUi as { textWasEmpty?: unknown }).textWasEmpty === true;
 
-const toThreadResponse = (
+const buildThreadResponse = (
   thread: Thread,
-  messages?: Message[],
+  messageCount: number,
+  lastContent?: string | null,
 ): ThreadResponse => {
-  const messageCount = messages?.length ?? 0;
-  const lastMessage = messages?.length
-    ? messages[messages.length - 1].content.substring(0, 50) +
-      (messages[messages.length - 1].content.length > 50 ? "..." : "")
-    : undefined;
+  const lastMessage = lastContent == null
+    ? undefined
+    : lastContent.substring(0, 50) + (lastContent.length > 50 ? "..." : "");
 
   return {
     id: thread.id,
@@ -259,6 +262,7 @@ const toThreadResponse = (
     roleId: thread.roleId ?? null,
     agentExecutionStrength: thread.agentExecutionStrength ?? null,
     toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
+    ...(thread.temporary && {temporary:true}),
     imageEnabled: thread.imageEnabled ?? false,
     contextSummary: thread.contextSummary ?? null,
     contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
@@ -270,34 +274,11 @@ const toThreadResponse = (
   };
 };
 
-// 优化版本：从预计算的统计数据转换
-const toThreadResponseFromStats = (
-  thread: ThreadWithMessageCount,
-): ThreadResponse => {
-  const lastMessage = thread.lastMessageContent
-    ? thread.lastMessageContent.substring(0, 50) +
-      (thread.lastMessageContent.length > 50 ? "..." : "")
-    : undefined;
+const toThreadResponse = (thread: Thread, messages?: Message[]) =>
+  buildThreadResponse(thread, messages?.length ?? 0, messages?.at(-1)?.content);
 
-  return {
-    id: thread.id,
-    title: thread.title || "新对话",
-    modelName: thread.modelName ?? null,
-    workspaceId: thread.workspaceId ?? null,
-    knowledgeBaseId: thread.knowledgeBaseId,
-    roleId: thread.roleId ?? null,
-    agentExecutionStrength: thread.agentExecutionStrength ?? null,
-    toolApprovalThreshold: thread.toolApprovalThreshold ?? null,
-    imageEnabled: thread.imageEnabled ?? false,
-    contextSummary: thread.contextSummary ?? null,
-    contextSummaryUpdatedAt: thread.contextSummaryUpdatedAt ?? null,
-    status: thread.status,
-    createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
-    messageCount: thread.messageCount,
-    lastMessage,
-  };
-};
+const toThreadResponseFromStats = (thread: ThreadWithMessageCount) =>
+  buildThreadResponse(thread, thread.messageCount, thread.lastMessageContent || undefined);
 
 const toChatWorkspaceResponse = (
   workspace: {
@@ -404,6 +385,23 @@ export const threadService = {
     };
   },
 
+  getThreadHistoryPage(
+    id: string,
+    userId: number,
+    limit: number,
+    beforeMessageId?: string,
+  ) {
+    const result = threadRepository.findHistoryPage(id, userId, limit, beforeMessageId);
+    if (!result) return null;
+
+    const { thread, messages, previousMessageId } = result;
+    return {
+      ...buildThreadResponse(thread, thread.messageCount, thread.lastMessageContent),
+      messages: messages.map(toMessageResponse),
+      historyPage: { previousMessageId },
+    };
+  },
+
   getThreadSummaryById(id: string, userId?: number): ThreadResponse | null {
     const thread = threadRepository.findById(id, userId);
     if (!thread) {
@@ -423,24 +421,40 @@ export const threadService = {
       return null;
     }
 
+    if (thread.temporary) return null;
     const snapshot = messageRepository.listByThread(id);
-    const generated = await threadContextSummaryNode.generate(userId, snapshot.map(toMessageResponse));
+    const current = () =>
+      (!canCommit || canCommit()) &&
+      JSON.stringify(threadRepository.findById(id, userId)) === JSON.stringify(thread) &&
+      JSON.stringify(messageRepository.listByThread(id)) === JSON.stringify(snapshot);
+    const conflict = () => {
+      // Channel actions use null to distinguish a conflict from a provider failure.
+      if (canCommit) return null;
+      throw createAppError({
+        statusCode: 409,
+        code: "THREAD_SUMMARY_CONFLICT",
+        message: "无法确认摘要与当前对话和记忆一致，已保留原聊天。请重试。",
+      });
+    };
+    const generated = await threadContextSummaryNode.generate(
+      userId,
+      snapshot.map(toMessageResponse),
+      { threadId: id, knowledgeBaseId: thread.knowledgeBaseId, current },
+    );
+    if (!generated || (canCommit && !generated.contextSummary)) return conflict();
     const updated = getSqlite().transaction(() => {
-      // A channel may have lost its binding or raced a Desktop edit during generation.
-      if (canCommit && (!canCommit() || !generated.contextSummary ||
-          JSON.stringify(threadRepository.findById(id, userId)) !== JSON.stringify(thread) ||
-          JSON.stringify(messageRepository.listByThread(id)) !== JSON.stringify(snapshot))) return;
+      // Both Desktop and channel summaries can race a forgotten fact, an edit or a rebind.
+      if (!generated.canPublish()) return;
       return threadRepository.updateById(id, {
         contextSummary: generated.contextSummary || null,
         contextSummaryUpdatedAt: generated.contextSummaryUpdatedAt,
       });
     }).immediate();
-    if (canCommit && !updated) return null;
+    if (!updated) return conflict();
 
     return {
-      contextSummary: updated?.contextSummary ?? generated.contextSummary ?? null,
-      contextSummaryUpdatedAt:
-        updated?.contextSummaryUpdatedAt ?? generated.contextSummaryUpdatedAt ?? null,
+      contextSummary: updated.contextSummary,
+      contextSummaryUpdatedAt: updated.contextSummaryUpdatedAt,
     };
   },
 
@@ -611,9 +625,12 @@ export const threadService = {
   },
 
   createThread(input: CreateThreadInput): ThreadResponse {
+    if (input.temporary && (input.workspaceId || input.roleId || input.contextSummary || input.toolApprovalThreshold))
+      throw new Error("Temporary chats require a fresh private workspace");
     const workspaceId = input.workspaceId?.trim();
     const knowledgeBaseId = input.knowledgeBaseId?.trim();
     const roleId = input.roleId?.trim();
+    if (roleId) assertCanBindRole(input.userId, roleId);
     const imageEnabled = input.imageEnabled;
     const contextSummary = input.contextSummary?.trim();
 
@@ -626,6 +643,7 @@ export const threadService = {
     }
 
     const created = threadRepository.create({
+      temporary: input.temporary === true,
       userId: input.userId,
       title: input.title?.trim() || "",
       modelName: input.modelName?.trim() || undefined,
@@ -655,7 +673,7 @@ export const threadService = {
   updateThread(
     id: string,
     userId: number,
-    input: Partial<Omit<CreateThreadInput, "userId">>,
+    input: Partial<Omit<CreateThreadInput, "userId" | "temporary">>,
   ): ThreadResponse | null {
     const existing = threadRepository.findById(id, userId);
     if (!existing) {
@@ -681,6 +699,8 @@ export const threadService = {
     }
 
     const updateData: Record<string, unknown> = {};
+    if (existing.temporary && (input.workspaceId || input.roleId || input.contextSummary || input.toolApprovalThreshold))
+      throw new Error("Cannot import context into a temporary chat");
     if (typeof input.title === "string") {
       updateData.title = input.title.trim();
     }
@@ -710,6 +730,7 @@ export const threadService = {
     }
     if (typeof input.roleId === "string") {
       const normalizedRoleId = input.roleId.trim();
+      if (normalizedRoleId && normalizedRoleId !== existing.roleId) assertCanBindRole(userId, normalizedRoleId);
       updateData.roleId = normalizedRoleId || null;
     }
     if (input.roleId === null) {
@@ -791,48 +812,6 @@ export const threadService = {
       removeFileAttachmentsFromParts(parsePartsJson(message.partsJson));
     }
     return threadRepository.deleteById(id);
-  },
-
-  cleanupThreads(userId: number): {
-    deletedThreads: number;
-    deletedMessages: number;
-    failedThreads: number;
-    failedAgentWorkspaces: number;
-  } {
-    const threadsToDelete = [
-      ...threadRepository.list({ userId, status: "active", sortBy: "updatedAt", sortOrder: "asc" }),
-      ...threadRepository.list({ userId, status: "archived", sortBy: "updatedAt", sortOrder: "asc" }),
-    ];
-    let deletedThreads = 0;
-    let deletedMessages = 0;
-    let failedThreads = 0;
-    let failedAgentWorkspaces = 0;
-
-    for (const thread of threadsToDelete) {
-      try {
-        const messages = messageRepository.listByThread(thread.id);
-        try {
-          privateAgentWorkspaceService.cleanup({ threadId: thread.id, userId });
-        } catch {
-          failedAgentWorkspaces += 1;
-          continue;
-        }
-        const mediaCleanup = chatMediaService.removeForMessages(messages.map((message) => message.id));
-        if (mediaCleanup.failed > 0) {
-          throw new Error(`Failed to remove ${mediaCleanup.failed} media record(s)`);
-        }
-        if (!threadRepository.deleteById(thread.id)) {
-          failedThreads += 1;
-          continue;
-        }
-        deletedThreads += 1;
-        deletedMessages += messages.length;
-      } catch {
-        failedThreads += 1;
-      }
-    }
-
-    return { deletedThreads, deletedMessages, failedThreads, failedAgentWorkspaces };
   },
 
   /**
@@ -1012,6 +991,7 @@ export const threadService = {
 
           threadRepository.updateById(threadId, {});
           const next = toMessageResponse(updated);
+          syncRoleAvatar(userId, next, previous);
           hostNotificationRepository.enqueueEligibleTransition({
             previous: toNotificationCanonicalMessage(previous),
             next: toNotificationCanonicalMessage(next),
@@ -1095,6 +1075,7 @@ export const threadService = {
 
       threadRepository.updateById(threadId, {});
       const next = toMessageResponse(created);
+      syncRoleAvatar(userId, next);
       hostNotificationRepository.enqueueEligibleTransition({
         previous: null,
         next: toNotificationCanonicalMessage(next),

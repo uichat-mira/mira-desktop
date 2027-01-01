@@ -16,6 +16,7 @@ export const createDesktopThreadCreationPolicy =
         | {
           workspaceId?: string | null;
           roleId?: string | null;
+          roleRevisionId?: string;
           agentExecutionStrength?: AgentExecutionStrength | null;
           toolApprovalThreshold?: ToolApprovalThreshold | null;
           imageEnabled?: boolean | null;
@@ -36,9 +37,12 @@ export const createDesktopThreadCreationPolicy =
 
       if (
         createInput &&
-        (typeof createInput.roleId === "string" || createInput.roleId === null)
+        Object.prototype.hasOwnProperty.call(createInput, "roleId")
       ) {
         metadata.roleId = createInput.roleId;
+        if (createInput.roleId && createInput.roleRevisionId) {
+          metadata.roleRevisionId = createInput.roleRevisionId;
+        }
       }
 
       if (createInput?.agentExecutionStrength !== undefined) metadata.agentExecutionStrength = createInput.agentExecutionStrength;
@@ -93,6 +97,12 @@ export const createDesktopComposerActions = (): ChatComposerAction[] => [
     kind: "command",
     label: "Role",
     title: "Open role picker",
+  },
+  {
+    id: "context-budget",
+    kind: "command",
+    label: "Context allocation",
+    title: "Adjust conversation context",
   },
   {
     id: "context-summary",

@@ -32,14 +32,14 @@ async function verifyNativeTarget(value, target) {
   const real = await fs.realpath(value.absolutePath);
   if (path.relative(value.absolutePath, real) !== "" || !inside(root, real))
     throw new Error("Workspace file changed");
-  const stat = await fs.lstat(real);
+  const stat = await fs.lstat(real, { bigint: true });
   if (stat.isSymbolicLink() || (value.kind === "file" ? !stat.isFile() : !stat.isDirectory()) ||
       String(stat.dev) !== value.dev || String(stat.ino) !== value.ino) throw new Error("Workspace file changed");
   return { ...value, absolutePath: real, stat };
 }
 
 async function destinationStat(destination) {
-  try { return await fs.lstat(destination); }
+  try { return await fs.lstat(destination, { bigint: true }); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 const sameFile = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino;
@@ -55,7 +55,7 @@ async function copyWorkspaceFile(resource, destination, confirmOverwrite) {
   const handle = await fs.open(resource.absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   let staging;
   try {
-    const actual = await handle.stat();
+    const actual = await handle.stat({ bigint: true });
     if (!actual.isFile() || !sameFile(actual, resource.stat)) throw new Error("Workspace file changed");
     staging = await fs.mkdtemp(path.join(path.dirname(destination), ".mira-save-"));
     const temporary = path.join(staging, "file");

@@ -61,10 +61,17 @@ export function observeFirstTurnTitles(
   const unsubscribe = runtime.store.subscribe((state, previous) => {
     if (state.threads === previous.threads) return;
     prune();
-    const previousById = new Map(previous.threads.map(thread => [thread.id, thread]));
-    for (const thread of state.threads) {
-      if (!isUntitled(thread.title) || pending.has(thread.id)) continue;
-      const prior = previousById.get(thread.id);
+    // A stream delta replaces a thread in place. Only look up another index
+    // when the sidebar was reordered, and never admit a loaded history page.
+    let previousById: Map<string, (typeof state.threads)[number]> | undefined;
+    for (let index = 0; index < state.threads.length; index++) {
+      const thread = state.threads[index];
+      const atIndex = previous.threads[index];
+      if (atIndex === thread || thread.metadata?.temporary || thread.history?.olderCount || !isUntitled(thread.title) || pending.has(thread.id)) continue;
+      if (atIndex?.id !== thread.id && !previousById) {
+        previousById = new Map(previous.threads.map(item => [item.id, item]));
+      }
+      const prior = previousById ? previousById.get(thread.id) : atIndex;
       // Streaming updates replace assistant parts, not the first-turn
       // admission. Do not rescan history on every delta.
       if (prior === thread || prior?.messages.length === thread.messages.length) continue;
