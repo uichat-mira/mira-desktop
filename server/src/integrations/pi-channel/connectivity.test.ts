@@ -1,3 +1,7 @@
+// Vitest 3 recycles the single fork between environment option groups. Explicit
+// Node options isolate the process-wide CPU, heap and timer probes from other suites.
+// @vitest-environment-options {}
+
 import { afterEach, describe, expect, it } from "vitest";
 import { availableTargets } from "@/integrations/pi-channel/delivery";
 import { feishuFixture, qqFixture, wecomFixture, weixinFixture } from "@/test-support/channel-fixtures.js";
