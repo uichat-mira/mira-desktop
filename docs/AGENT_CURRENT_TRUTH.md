@@ -21,7 +21,7 @@ related:
 
 ## 1. 先说结论
 
-正式 Agent 新任务与恢复只由 Pi Durable 执行。AGT-088 退役分支已删除旧 JSON Planner、LangGraph、Pi Loop、迁移期 Native Loop、旧工具节点及 Skill Agent 执行源码，卸载五项 LangChain/LangGraph 依赖及 Pi Agent Core/Pi AI 1.0.2。当前实际 Pi 生态统一为 1.8.0；保留历史只读数据合同与现行工具。旧执行器退役已通过 #625 合并 dev；本次残留卫生另行验证，真实模型产品验收仍未完成。
+正式 Agent 新任务与恢复只由 Pi Durable 执行。AGT-088 退役分支已删除旧 JSON Planner、LangGraph、Pi Loop、迁移期 Native Loop、旧工具节点及 Skill Agent 执行源码，卸载五项 LangChain/LangGraph 依赖及 Pi Agent Core/Pi AI 1.0.2。当前实际 Pi 生态统一为 1.8.0；保留历史只读数据合同与现行工具。旧执行器退役已通过 #625 合并 dev；工作项的验收范围分别见原始记录。团队功能的真实模型及桌面复验见 [#844](https://github.com/uichat-mira/mira-desktop/pull/844)。
 
 ## 2. 产品运行真相是 AgentRun 与 Pi 原生执行记录
 
@@ -34,7 +34,7 @@ related:
 | 未设置 MIRA_AGENT_RUNTIME 或显式 durable | Pi Durable |
 | pi_loop、langgraph 或其他非法值（含空字符串） | 配置错误，消息持久化和模型请求前拒绝 |
 
-普通聊天不读取该设置，保持直答路径。历史 Run 的 GET 只读，旧未结算 Run 的 approve/reject/cancel 不再改变记录，recover/events 不启动旧执行器；已终态的旧操作保持幂等读回。旧等待记录不再取得 Agent Run 准入所有权，现行 Durable Run 的占用与 canonical append 防重放合同继续生效。旧历史仅有未配对用户消息的情况仍受原 tail 保护，历史数据处理方案需另行批准，不批量修改用户数据库。旧 facade 与执行器专属测试已退役。未完成的 Agent 标题生成等产品联合验收仍归 AGT-094；不宣称旧引擎退役整体完成。
+主对话经 [Host 聊天入口](../server/src/routes/proxy-provider/chat.routes.ts) 提交，辅助请求单独使用 `utility`。历史 Run 的 GET 只读，旧未结算 Run 的 approve/reject/cancel 不再改变记录，recover/events 不启动旧执行器；已终态的旧操作保持幂等读回。旧等待记录不再取得 Agent Run 准入所有权，现行 Durable Run 的占用与 canonical append 防重放合同继续生效。旧历史仅有未配对用户消息的情况仍受原 tail 保护，历史数据处理方案需另行批准，不批量修改用户数据库。旧 facade 与执行器专属测试已退役。未完成的 Agent 标题生成等产品联合验收仍归 AGT-094；不宣称旧引擎退役整体完成。
 
 ### AGT-088 第二轮：原生宿主上下文与模型绑定解耦
 
@@ -62,22 +62,34 @@ Pi Submission 的 `done` 表示生成已结算，不代表回答完整。Main �
 
 ### Durable 原生执行设置（AGT-083 A/B/C 候选）
 
-维护者于 2026-12-15 决定退役 G09 自研请求次数额度。当前隔离候选通过现有账号设置保存 autoCompaction（默认 true）和 maxTurns；新 Run 准入冻结 nativeExecution，Main 与其 Child 按同一原生配置执行，恢复读取原快照。没有线程级压缩或轮次配置。maxTurns 是每 Conversation 的工具轮次，不是模型请求、时间、token、金额或全树共享上限；最后一轮工具正常执行，原生 turn_limit 投影为任务未完成，保留已有公开文本和证据。候选 256 仅供实验，默认值待维护者确认，不作为已验收产品值。Pi 负责原生压缩、重试、取消及 usage；原始历史用于 scope、receipt 和答案恢复，模型可见压缩窗口不承担此职责。删除私有预算 Doc、许可代理、临界报告及撤工具逻辑。旧已终结消息的预算状态仅作为历史读合同；无 nativeExecution 的旧 Run 不恢复或取得新任务准入所有权，不改写历史。账号/线程审批和普通直答保持原合同；C 候选从 Pi 原生模型目录映射 Effort 档位；精确端点匹配使用原生协议配置，通用 OpenAI 网关仅采用已声明协议与精确模型 ID 的共同档位。账号默认未设置时使用模型默认；线程偏好、账号偏好须属于当前角色模型支持的档位方可生效。新 Run 冻结 Main/Child nativeEffort，恢复不重读当前偏好。无可调档位时隐藏 Effort，不影响审批和运行设置。已有偏好原值保留，不再关联旧额度。真实 Pi 与本地 HTTP 模型协议联调通过；真实网关支持情况仍待验证，候选不发布。现行决策见 [AGT-083](https://github.com/uichat-mira/mira-desktop/issues/568)。
+维护者于 2026-12-15 决定退役 G09 自研请求次数额度。当时的隔离候选通过现有账号设置保存 autoCompaction（默认 true）和 maxTurns；新 Run 准入冻结 nativeExecution，Main 与其 Child 按同一原生配置执行，恢复读取原快照。没有线程级压缩或轮次配置。maxTurns 是每 Conversation 的工具轮次，不是模型请求、时间、token、金额或全树共享上限；最后一轮工具正常执行，原生 turn_limit 投影为任务未完成，保留已有公开文本和证据。候选 256 仅供实验，默认值待维护者确认，不作为已验收产品值。Pi 负责原生压缩、重试、取消及 usage；原始历史用于 scope、receipt 和答案恢复，模型可见压缩窗口不承担此职责。删除私有预算 Doc、许可代理、临界报告及撤工具逻辑。旧已终结消息的预算状态仅作为历史读合同；无 nativeExecution 的旧 Run 不恢复或取得新任务准入所有权，不改写历史。账号/线程审批和普通直答保持原合同；C 候选从 Pi 原生模型目录映射 Effort 档位；精确端点匹配使用原生协议配置，通用 OpenAI 网关仅采用已声明协议与精确模型 ID 的共同档位。账号默认未设置时使用模型默认；线程偏好、账号偏好须属于当前角色模型支持的档位方可生效。新 Run 冻结 Main/Child nativeEffort，恢复不重读当前偏好。无可调档位时隐藏 Effort，不影响审批和运行设置。已有偏好原值保留，不再关联旧额度。真实 Pi 与本地 HTTP 模型协议联调通过；真实网关支持情况仍待验证，候选不发布。现行决策见 [AGT-083](https://github.com/uichat-mira/mira-desktop/issues/568)。
 
 ## 4. 现行执行合同
 
+前台委派在本轮取回结果，后台团队在受理后允许主对话继续。两条路径复用 Pi，成员均只能工作一层。桌面操作见 [UChat 团队面板](uchat.md#智能体团队)，取材范围见 [上下文交接](forge/FORGE_CURRENT_CONTRACT.md#交接方式)。
+
+### 派工与回报
+
 - `durable-runtime/candidate.ts` 以 Pi 原生任务和 Entries 持有 Main 执行；`delegation.ts` 以 native Child owner、submission 与 scope 持有单层委派。`delegate_task` 是运行时协议，非普通 Harness invocation。保持既有参数合同：goal、1–8 条 acceptanceCriteria、可选 includeImageEvidence；Child 不再委派 Child。
 - 本机持久 Agent 对话可用 `delegate_task(background=true)` 交接独立文本分析或已开放的网页读取。Mira 在主会话的 Pi Section 中判断是否需要分工。用户要求亲自处理、简单直答、需要立即使用结果的任务继续走原路径。临时、远程、渠道和定时运行不提供后台入口。
-- `durable-runtime/team/` 在工具受理时固定原请求、模型和交接正文。主任务和 `parallel` 中的附加任务共用交接资料，整组校验后一次受理。同一轮最多三项，Pi 的 `afterTools` 收齐后启动。每个账号按批次排队，批内最多两名成员并行。成员与汇总使用独立于前台的 Pi 存储、原生 Conversation、Submission、请求 ID 和终态回执。成员不能派工或执行写操作，汇总不加载工具，不读之后的聊天。后台任务自受理起最长 15 分钟。
+- `durable-runtime/team/` 在工具受理时固定原请求、模型和交接正文。主任务和 `parallel` 中的附加任务共用交接资料，整组校验后一次受理。同一轮最多三项，Pi 的 `afterTools` 收齐后启动。每个账号按批次排队，批内最多两名成员并行。成员与汇总使用独立于前台的 Pi 存储、原生 Conversation、Submission、请求 ID 和终态回执。成员不能派工或执行写操作，汇总不加载工具，不读之后的聊天。[执行时限](../server/src/agent/durable-runtime/team/host.ts)为 15 分钟，首次按批次创建时间计算，续办按恢复时间计算。
 - `chat_team_reports` 保存待执行输入与展示结果。登录或重新打开对话时核对未完批次，再用 Pi 已提交的记录恢复。回报通过本机 SSE 通知 UChat 刷新，在前台回复、审批和草稿结束后定位到原对话的助手消息，仅展示一次。后续本机请求将已交付文字作为助手历史纳入原上下文预算。团队侧栏显示每位成员的任务、交接方式、状态和正文。关闭侧栏不影响回报。
-- 后台原生成员通过 `ask_parent` 交回问题。用户可在报告或团队侧栏补充，内容进入原成员的 Pi Conversation，保留已展示的问答与其他成员的结果。整组停止先写入新版本，再中断本轮执行。恢复只处理未完成项，整理失败可单独重试汇总。旧版本的执行回执和展示确认不会覆盖后续操作。
+- 仅交任务或交完整对话时，后台原生成员可通过 `ask_parent` 交回问题。指定资料和独立盲读只做文本分析，不提供反问和网页读取。用户可在报告或团队侧栏补充，内容进入原成员的 Pi Conversation，保留已展示的问答与其他成员的结果。整组停止先写入新版本，再中断本轮执行。恢复只处理未完成项，整理失败可单独重试汇总。旧版本的执行回执和展示确认不会覆盖后续操作。
 - 默认派给原生成员。用户在本轮点名 OpenCode 时，Mira 可通过原有 `forge_cli` 审批入口发起 `adapter=opencode, background=true`，用 `parallel` 同时交给原生成员。基础 CLI 直聊保留。混合团队使用同一份冻结材料和同一个报告，不依赖 Forge 项目。外派使用本机只读 CLI，禁止再派工。只有同一外部会话的有效终态、可见正文和正常退出才能作为回执。已经启动但失去回执的任务标为结果未确认，恢复时不自动重发。
 - 本机普通 Agent 对话的原生 Child 可以用 `notify_parent` 回报重要发现并继续工作，或单独用 `ask_parent` 结束本次委托并交回问题。问题回执为 `needs_input`，通信不算业务动作证据。主会话在原委托结算时读取，结合已有信息决定是否询问用户。指定资料、盲读、临时及渠道会话不开放这两个工具。
 - 前台委派的公共活动流只提供通信动作和状态。UChat 在当前成员的回复页按原运行及子会话身份读取本地轨迹结果；补充内容由用户确认后追加到主会话草稿。不会自动发送、恢复已结束的 Child 或启动另一个后台驱动。
+
+### 复核入口
+
+- [后台准入与材料截点](../server/src/agent/durable-runtime/team/admission.ts)、[成员执行与汇总](../server/src/agent/durable-runtime/team/execution.ts)、[停止与续办](../server/src/agent/durable-runtime/team/control.ts)。
+- [后台团队回归](../server/src/agent/durable-runtime/team/team.test.ts)、[OpenCode 回执测试](../server/src/agent/durable-runtime/team/opencode.test.ts)、[前台空闲与报告展示](../desktop/src/features/chat/team/BackgroundTeams.test.tsx)。外部 CLI 的真实安装、登录和模型可用性需另行核验。
+
+### 工具、审批与结果
+
 - `durable-runtime/skill.ts` 发现已安装标准 Skill，以原生 Section 呈现目录并按真实授权读取 `skill://`；Skill 不自动授予工具。旧 forked Skill Agent 与私有 runtime adapter 已删除，实际 Office 能力使用已注册的 Harness 工具。历史 Skill Flow 和报告资料仍保留读取，不激活旧 controller。
 - `invocation.ts` 从实际 Pi ToolTask 参数归一化、schema 校验、冻结及调用现有权限函数，再进入真实 Harness。`approval-gate.ts` 通过原生 memo/signal 维持 exact-input 授权、账号/线程/调用身份与原生恢复；旧 planner discriminator 仅用于既有原生 memo 身份读取。
 - Harness 调用生命周期与工具实际 isError 是不同事实，原生 ToolResult、Child 交接、公开 Activity 和证据保持错误状态；结构化工具错误的 code、retryable、suggestedAction 从现有回执保留，不增加失败推理器。普通错误由原生模型循环处理。真实授权、撤销、取消与不确定副作用保护不因退役而改变。
-- `public-events.ts` 将原生 Entries 投影成公开活动；应用 AgentRun、线程消息与客户端归并器持有业务绑定与表达。不得把旧 Planner 决策、Graph 终态或原始内部推理当现行事实。普通问答不进入 Agent 循环。
+- `public-events.ts` 将原生 Entries 投影成公开活动；应用 AgentRun、线程消息与客户端归并器持有业务绑定与表达。不得把旧 Planner 决策、Graph 终态或原始内部推理当现行事实。主模型可以在本轮直接答复，无需派工。
 
 ## 5. 物理退役与验收边界
 

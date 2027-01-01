@@ -18,7 +18,16 @@ related:
 
 ## 文档范围
 
-Role API 管理当前用户自己的 Role 数据。它不管理 Thread 绑定、请求上下文顺序、Provider Connection 或媒体任务。
+下文列出本机账号的人格基础接口。工作室另有下列专用接口，按操作选择入口。
+
+| 操作 | 接口合同 | 路由实现 |
+| --- | --- | --- |
+| 保存草稿、发布、回退、复制 | [版本与写入代次](../architecture/role-versions.md) | [角色读写](../../server/src/routes/role/roles.routes.ts) |
+| 预览、安装、更新与导出 | [人格包](../architecture/role-installation.md) | [安装](../../server/src/routes/role/installation.routes.ts) · [导出](../../server/src/routes/role/transfer.routes.ts) |
+| 停用、卸载、保留或恢复偏好 | [启用与撤权](../architecture/role-installation.md#停用卸载与恢复) | [生命周期](../../server/src/routes/role/lifecycle.routes.ts) |
+| 新对话默认项、当前线程选版 | [选择代次](../architecture/role-selection.md) | [选择](../../server/src/routes/role/selection.routes.ts) |
+| 相处设置与人格预算 | [偏好修订](../architecture/role-preferences.md) | [偏好](../../server/src/routes/role/preferences.routes.ts) |
+| 试聊与同题对照 | [试聊](../architecture/role-preview.md) | [试聊](../../server/src/routes/role/preview.routes.ts) |
 
 ## 数据结构
 
@@ -46,6 +55,8 @@ type RoleLlmProfile = {
 
 type Role = {
   id: string;
+  revisionId: string;
+  generation: number;
   name: string;
   summary: string;
   avatarId: string | null;
@@ -145,80 +156,18 @@ Service 默认：
 - 创建时缺失字段补空；
 - 更新时 merge；
 - 所有字段 trim；
-- 没有长度上限。
+- 具体限制见[路由校验](../../server/src/routes/role/schemas.ts)。
 
 ### LLM Profile
 
 创建时可省略 `maxTokens`。创建或更新时，非空上限必须是 1 至 `Number.MAX_SAFE_INTEGER` 之间的 JSON 整数。字符串、布尔值、数组、小数、零和负数均返回 400，整次修改不写入。只有更新时可用 `null` 清空上限。其余采样参数仍按原有数值约定保存。
 
-## 权限
+## 归属与卸载
 
-Role 查询按 userId 隔离。
+读写按本机认证用户校验。修改底稿前重新核对写入代次，偏好修订和对话选择代次不能替代它。参见[服务端实现](../../server/src/services/role.service.ts)。
 
-更新和删除流程：
+工作室使用 `POST /roles/:id/uninstall`，需要确认并提交当前代次、偏好修订与保留选择。旧 `DELETE /roles/:id` 遇到安装过包或有非空偏好的实例会拒绝。卸载保留消息和共同记忆，相关默认项和线程绑定解除。
 
-```text
-findById(id, currentUserId)
-→ not found 则拒绝
-→ 再执行 update / delete
-```
+## 复验
 
-虽然 Repository update/delete 只按 id，但 Service 已先做用户归属校验。
-
-## 删除语义
-
-删除 Role row 后，Thread 外键使用 `ON DELETE SET NULL`：
-
-```text
-Delete Role
-→ bound Thread.roleId = null
-→ Thread / Messages remain
-```
-
-API 当前只返回：
-
-```ts
-{ deleted: true }
-```
-
-不会返回受影响 Thread 数量。
-
-## Starter seed
-
-Role 数据库初始化时：
-
-1. 创建 roles 表；
-2. 确保 `llm_profile_json` 列；
-3. 检查整张表 COUNT；
-4. 只有全表为空时，给当时所有 active users 写三个英文 starter roles。
-
-它不是每用户首次登录初始化。
-
-## 当前没有的 API
-
-- Copy；
-- Import / Export；
-- Bulk update；
-- Publish / Unpublish；
-- Version / Snapshot；
-- Compile / Preview request；
-- Validate against Provider；
-- 查询绑定 Thread；
-- 删除前影响预览。
-
-## 测试覆盖
-
-现有 Role route test 覆盖：
-
-- create；
-- list；
-- incremental update；
-- `llmProfile` 局部更新、最大输出清空、非法输入拒绝与重新打开数据库后的回读；
-- delete。
-
-当前没有专项覆盖：
-
-- 删除后 Thread 保留；
-- active / draft 与 Runtime 一致性；
-- 其余采样参数的范围；
-- 新用户 starter seed。
+在仓库根运行 `pnpm --dir server exec vitest run src/routes/role/`。重点核对版本冲突、旧线程固定、跨账号访问、撤权、预览与试聊。实际桌面布局、模型表现和跨窗口联验另需产品证据。

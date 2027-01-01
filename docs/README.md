@@ -83,6 +83,19 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 
 待核验不是“默认当前”，而是明确不确定区。
 
+## 从桌面对话查实现
+
+| 要核对的行为 | 先看哪里 | 继续追查 |
+| --- | --- | --- |
+| 同时聊几个话题，切走后继续接收 | [UChat 的线程与草稿](uchat.md#7-composer) | [聊天状态和历史](CHAT_CURRENT_TRUTH.md) |
+| Mira 在后台分工，前台继续聊天 | [团队面板与回报](uchat.md#智能体团队) | [Pi Durable 单层派工](AGENT_CURRENT_TRUTH.md#4-现行执行合同) · [本机 CLI 和三种交接](forge/FORGE_CURRENT_CONTRACT.md#uchat-主会话调用本机-cli) |
+| 编辑、试聊、发布人格，固定到对话 | [人格工作室](role/page.md) | [人格的版本与作用范围](ROLE_CURRENT_TRUTH.md) |
+| 找回或撤销一条私人记忆 | [版本、原话与撤销](architecture/versioned-memory.md) | [表达偏好](architecture/persona-expression.md) · [知屿](ATLAS_CURRENT_TRUTH.md) |
+| 确认模型实际读到了什么 | [每轮上下文分配](architecture/context-budget-runtime.md) | [上下文设置](architecture/context-preferences.md) |
+| 按时间执行计划或监测文件 | [桌面定时计划](architecture/desktop-schedules.md) | [计划执行记录与追问](architecture/desktop-schedules.md#逐期历史与追问) |
+
+[工作项](https://github.com/uichat-mira/mira-desktop/issues)记录目标与验收结论。[合并记录](https://github.com/uichat-mira/mira-desktop/pulls?q=is%3Apr+is%3Amerged+base%3Adev)用于核对代码进入 `dev` 的时间和验证证据。历史施工台账仅用于追溯。
+
 ## 当前模块入口
 
 - [[LANGUAGE_MODELS_CURRENT_TRUTH]]：语言模型、模型目录与 main/utility 绑定总真相；
@@ -92,12 +105,11 @@ Historical、Archived、Superseded、Deprecated、Completed，以及 `archive/` 
 - [[atlas/README]]：Atlas 模块阅读入口；
 - [[AGENT_CURRENT_TRUTH]]：Agent 总真相；
 - [[TOOL_CURRENT_TRUTH]]：Tool / Harness 总真相；
-- [[harness/agentgraph-harness-protocol]]：AgentGraph、Harness、Evidence 与委派技术协议；
+- [工具接入与执行](tooling-runtime/tools-protocol.md) 涵盖 Harness 和工具协议，旧 AgentGraph 资料只用于追溯。
 - [[harness/README]]：Harness 控制平面；
 - [[tooling-runtime/README]]：Tool 模块阅读入口；
-- [[tooling-runtime/tools-protocol]]：Tool 技术协议；
 - [[skill/README]]：Skill 当前定义与 SubAgent 执行边界；
-- [[skill/pi-skill-agent-execution]]：SubAgent 详细参考；
+- [原生成员协作实验](agent/native-team-pi-research-2026-12-31.md) 记录早期方案取舍，现行派工见 [Agent 执行合同](AGENT_CURRENT_TRUTH.md#4-现行执行合同)。
 - [[development/agent-observability]] 保留旧版 Phoenix 观测约定，当前运行时见 [[AGENT_CURRENT_TRUTH]]。
 - [[development/agent-core-benchmark-v0.1]]：Mira Agent Core Benchmark v0.1 设计合同、评分与记录语义；
 - [[development/agent-core-benchmark-v0.1-calibration]]：#220 Core v0.1 交叉校准、alternate-path / replay / Judge handoff 与 Timing gate；
@@ -211,8 +223,8 @@ Evaluation 已于 2026-12-09 随旧 RAG 与冗余工具工作台退役（提交 
 ```text
 current code + repeatable tests
   -> AGENT_CURRENT_TRUTH
-  -> agentgraph-harness current contract
-  -> Skill / observability current reference
+  -> UChat team and CLI handoff contracts
+  -> Skill / tool implementation references
   -> workboard / checklist / review
   -> design / plan / historical
 ```

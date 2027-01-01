@@ -66,6 +66,8 @@ ChatWorkspace
 
 ## 发送链路
 
+[跨线程并行](../uchat.md#7-composer)和[同一对话中的团队协作](../uchat.md#智能体团队)分别维护。前者按线程保存发送与恢复状态，后者在原线程可见且空闲后展示成员结果。
+
 桌面和远端使用 `POST /proxy/chat/default`。Host 预检后将用户消息与 AgentRun 一并提交。桌面端只消费绑定到当前会话的 Durable 事件。旧知识库会话只读。
 
 ## Thread 当前保存什么

@@ -92,21 +92,21 @@ data
 
 `data` part 当前用于 execution node 等运行时展示信息。
 
-### Durable 候选事件合同（AGT-085）
+### Durable 事件合同（AGT-085）
 
-候选事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE 候选 envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。AGT-083 A/B/C 候选以账号级原生自动压缩、最大执行轮次替代自研请求预算；新 Run 冻结 nativeExecution，恢复不重新读取当前配置。旧未完成 Run 不恢复，历史记录保留。Effort 选项由当前模型支持的原生档位生成，线程和账号偏好只在受支持时生效；Main/Child 按角色模型独立冻结 nativeEffort，不再影响执行预算。不可调模型隐藏 Effort，不隐藏审批。真实网关仍待验证，候选尚未发布。
+事件的共享合同位于 `@ui-chat-mira/core/durable-events`。Server 原生投影与 Desktop adapter 使用同一类型和归并器；SSE envelope 为 `data-durable-public`。AGT-088 使 Pi Durable 成为唯一正式 Host Agent 入口，退役分支已物理移除旧引擎及依赖，未设置 MIRA_AGENT_RUNTIME 或显式 durable 均走原生运行时，旧值 pi_loop/langgraph 与其他非法值在 Agent 准入前拒绝。旧历史 Run 保持只读，不再恢复执行；旧未结算记录不取得新 Run 的准入所有权。Desktop 不再选择执行器，通过 x-mira-agent-runtime 响应头识别 native SSE。配对设备与 Cloud Remote 共用入口，沿用 canonical append、已有 scope 及线程所有权；本地触界授权独立。普通问答保持直达模型。支持当前原生文本与图像边界，不兼容旧知识库；知语 ATLAS 宿主管理和独立 MCP 已有实现；实际 Agent 可达的授权绑定与联合检索仍需验证。AGT-083 A/B/C 候选以账号级原生自动压缩、最大执行轮次替代自研请求预算；新 Run 冻结 nativeExecution，恢复不重新读取当前配置。旧未完成 Run 不恢复，历史记录保留。Effort 选项由当前模型支持的原生档位生成，线程和账号偏好只在受支持时生效；Main/Child 按角色模型独立冻结 nativeEffort，不再影响执行预算。不可调模型隐藏 Effort，不隐藏审批。真实网关仍待验证，候选尚未发布。
 
 093.2 正式入口以 Desktop 的 clientRequestId 区分一次发送与主动重新生成，Remote 使用原有 canonical append 的 messageId / expectedTailMessageId。原生 binding 与 public frames 是实际运行的权威；同时投影已提交文本和真实终态 finish 供现有 Remote Host V1 客户端消费，不合成旧 Planner 活动。Mobile PR #476 已合入 dev（ea33a9e）：复用既有 Remote Host adapter 与 canonical history/state polling，approve/reject 提交界面实际展示的 approvalId，显式 recover 校验原 Run binding，恢复确认超时仅断开接收而不取消 Host，禁止重发已接收的 user message。Mobile 直接呈现 durable-activity 持久部件，不复制 Pi 状态机。真实 Android/iOS、Direct/Relay 联调仍由 AGT-094 验证，不能把 Host 路由和客户端测试视为实机通过。
 
 归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
 
-候选 SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
+SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
 
 当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。该段为迁移期测试证据，现行正式入口已唯一使用 Durable。
 
-### Durable 正式切换准备（AGT-087）
+### Durable 切换记录（AGT-087 至 AGT-089）
 
-维护者裁决：按新项目切换，不迁移旧 Planner 执行现场、待审批任务及 checkpoint，不建双引擎兼容层；保留历史消息读合同与 Git 回滚锚点。旧执行器删除属于 088。新 Agent Run 的正式默认所有权待必要能力验收完成后切换。
+维护者裁决：按新项目切换，不迁移旧 Planner 执行现场、待审批任务及 checkpoint，不建双引擎兼容层；保留历史消息读合同与 Git 回滚锚点。后续 AGT-088 已移除旧执行器，正式运行时见 [Agent 当前合同](AGENT_CURRENT_TRUTH.md)。
 
 Durable 聊天的持久 AgentRun 所有权阻止同线程未结算任务被新请求覆盖。GET `/agent/runs/:runId/events` 仍是只读订阅；本地已认证用户在订阅不可用时可以 POST `/agent/runs/:runId/recover`，重新打开原有原生 Submission。校验原 Run、Thread、账号、assistant message 与 user parent 的身份；原生层复核原请求、模型、原生执行配置、能力范围及 driver lock。重新挂接失败不创建新任务、不删除或重写原历史、不伪造终态。候选开发态已接入该恢复入口；尚未切换默认入口。新消息显式保存 lineage。无需为此前无真实用户的旧候选记录增加兼容迁移。
 
@@ -116,13 +116,13 @@ Durable 准备阶段使用现有确定性能力匹配预算（maxSemanticCalls=0
 
 验收证据分层：同进程 transport 与数据库故障注入回归、真实 Native Main/Child 跨进程批准/取消与预算/用量、独立 Server 进程实际 HTTP/SSE 恢复（loopback model fixture）。后者经原账号恢复原审批、异账号拒绝、只读订阅拒绝未附着任务、批准一次/取消零副作用并读取原消息终态。完整真实模型 + Electron 联合纵切仍属于 094/087；候选不切默认。多模态、知识库、Mobile/远程合同、触界本地授权及配置模型兼容仍须完成验证.
 
-AGT-090 模型绑定切片：Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段。
+AGT-090 历史模型绑定（已由下文的 main 与 utility 取代）。Main 使用当前 llm 配置和原 Run 持久化的线程角色 LLM 参数，Child 独立使用 agentTask 配置，不回退 task。Pi AI 1.8.0 的 Model.samplingParams 传递现有 OpenAI-compatible 聊天适配器已支持的采样参数，maxTokens 由原生传输映射至协议字段。身份指纹包含实际采样参数，拒绝用不同绑定恢复；不改普通问答、旧执行器和准入策略。topK 不是现有 OpenAI-compatible 参数合同中的字段。
 
 AGT-090 第二段：Durable 复用现有九类 Provider 连接与端点规范化（含 Ark coding/plan、Google、Cloudflare）。Pi AI 原生 OpenAI-compatible 传输保持既有 API 形态；Ollama 使用其文档化的 /v1/chat/completions，max_tokens、reasoning_effort 及 usage 由 Pi 传输，原生 topK 与无法等价映射的 think 值明确拒绝，不回退 /api/chat。Ollama 文档：https://docs.ollama.com/api/openai-compatibility；实际本地 Ollama 服务尚未验证。
 
 图像能力以连接同步的输入模态声明优先，缺失时仅采用 Pi 1.8.0 精确 ID 一致的模型目录证据；未知/冲突模型不声明视觉，不按模型名称模糊猜测。候选仅限既有本地认证准入：当前用户图片支持上传得到的 UUID 相对地址或有效 inline data URL，沿用上传大小上限、校验 MIME/编码，拒绝任意网络 URL、路径穿越、文件和符号链接；不扩大原附件存储权限。既有上传存储没有账号级附件所有权台账，本次不新增 ACL，不能据此宣称账号级附件隔离。原用户消息保留引用，Run 固化当前图片字节，Pi 原生 input/Session 持有实际图文，不从历史图片或恢复路径重新读取本地文件。历史附件按现有 Provider 剪裁规则移除，保留文本；无视觉 Main 在写入会话前明确拒绝。KB、非图像文档、远程入口及默认运行时保持原边界。
 
-当前 Main/Child 共用账户显式 main 绑定；普通聊天走 Pi 原生语言模型，Task 与辅助调用走 utility。Durable 不引入额外语义模型调用，旧 agentTask→task 回退及聊天适配器已退役。
+当前 Main/Child 共用账号的 `main` 绑定。正式聊天经 Host 进入 Pi Durable，辅助调用走 `utility`。Durable 不引入额外语义模型调用，旧 agentTask→task 回退及聊天适配器已退役。
 
 OpenAI-compatible 原生 Provider 通过 Pi AI 1.8.0 ProviderRequestOptions.fetch 注入现有 createProxyAwareFetch 网络设置。候选使用严格配置读取与流式 Node→Web Response，不在 SOCKS5 代理失败后直连，不等待完整 SSE 结束才交付增量；普通路径保留既有行为。Ollama 继续保持原本的本地直连语义。当前真实 Provider 验证使用已授权自定义连接 deepseek-v4.1-flash，九类配置及代理是独立协议/运行合同验证，不等于全部真实 Provider 可用。真实模型与 Electron/远程入口联合验收留给 AGT-094 等既定任务。
 
@@ -285,11 +285,11 @@ attachments[]
 - 目标 Thread 恢复自己的 Draft；
 - Welcome Draft 使用独立 key。
 
-历史缺陷（2026-06-23 UChat 重构引入、2026-08-01 文档整理记录）：全局发送控制器和运行状态导致同一 Runtime 只能有一个发送任务。2026-12-11 维护者明确否认批准此限制；它不是产品约束。[DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637) 的候选实现移除全局发送锁。
+[DSK-040](https://github.com/uichat-mira/mira-desktop/issues/637) 的跨线程并行实现随 [#639](https://github.com/uichat-mira/mira-desktop/pull/639) 合入 `dev`。应用共享同一个聊天运行时，各线程分别持有操作控制器，状态按线程写入 `runStatuses`。切换视图保留其他线程的执行；停止只针对目标操作。同一线程中互相冲突的前台操作仍互斥。
 
-目标及候选合同：每个 Thread 独立运行；其他线程的执行不得阻断当前线程发送或设置，切换视图不得影响后台线程执行。同线程冲突操作仍互斥。运行时仍为应用级单例；本地 operation 按 Thread 持有控制器与生命周期，store 按 Thread 投影 runStatuses，不另建执行引擎。Welcome 首次发送使用独立的待准入身份，捕获输入及创建配置，准入后转移至新 Thread；不因其他线程切换而重置待准入草稿或抢占当前视图。历史恢复按 Thread 重新订阅已有 Durable Run；迟到回调及对账必须遵守原 operation 身份。应用会话真正卸载时取消本地持有的全部操作，StrictMode 的 effect 重放不销毁活跃 Runtime。
+Welcome 在准入前独立保存首次输入和创建配置，准入后移交新线程。历史恢复按线程订阅原有 Durable Run，迟到回调必须匹配原操作。不同线程仍可能竞争相同的文件、终端或浏览器资源。
 
-2026-12-11 候选验证：Mac Node 26.13.1 / Electron 45.1.0，聊天相关 40 文件 276 测试通过；实际 Electron + Host + Pi Durable 使用隔离 loopback 模型协议夹具，两个 Durable 线程和一个普通问答线程的三次模型请求同时在途，刷新后逐线程重新订阅两个 Durable Run，取消其中一个不影响另一个完成，三次 POST 无重复提交、每线程一条 user/assistant、内容不串线。复现命令：`pnpm smoke:electron:chat:mac --durable-fixture --thread-concurrency`（仅测试进程 NO_PROXY 包含 localhost/127.0.0.1）。这是候选证据，不代表已合入 dev 或通过整个 DSK-040 验收；真实模型、跨平台及并行审批/共享工具竞争仍待验证。
+2026-12-11 候选验证：Mac Node 26.13.1 / Electron 45.1.0，聊天相关 40 文件 276 测试通过；实际 Electron + Host + Pi Durable 使用隔离 loopback 模型协议夹具，两个 Durable 线程和一个普通问答线程的三次模型请求同时在途，刷新后逐线程重新订阅两个 Durable Run，取消其中一个不影响另一个完成，三次 POST 无重复提交、每线程一条 user/assistant、内容不串线。复现命令：`pnpm smoke:electron:chat:mac --durable-fixture --thread-concurrency`（仅测试进程 NO_PROXY 包含 localhost/127.0.0.1）。该次夹具仅验证以上路径，未覆盖真实供应商、跨平台、并行审批或共享工具竞争。
 
 ### Mira ID 云连接器（AGT-203）
 
@@ -446,7 +446,24 @@ UChat core 不直接调用 TTS、Image 或 Memory API。
 
 ### Agent UI
 
-Agent mode control、approval 和 Agent message status 由 UChat 提供稳定 UI 合同，但 AgentRun、Planner 与 checkpoint 仍属于 backend Agent Runtime。
+UChat 提供统一发送入口、审批和状态展示。服务端持有运行绑定，Pi Durable 负责执行和恢复。详见 [Agent 执行合同](AGENT_CURRENT_TRUTH.md#4-现行执行合同)。
+
+### 智能体团队
+
+当前对话的团队侧栏按实际任务展示成员、交接资料范围、进度和结果。关闭侧栏不会停止工作。
+
+| 操作 | 发生什么 |
+| --- | --- |
+| 手动邀请原生成员 | 邀请内容追加到当前草稿，保留已有输入。发送后由 Mira 委派 |
+| 手动邀请本机 CLI | 选适配器后直接发给独立的 CLI 会话。追问沿用原会话 |
+| 请 Mira 自行分工 | 可在前台等结果，也可提交后台批次。以工具受理回执判断是否已启动 |
+| 成员需要补充 | 后台报告或侧栏可补充给原成员。前台已结束的委派只把用户确认的补充写回主聊天草稿 |
+
+邀请面板默认选择独立盲读。完整对话、指定资料、独立盲读的取材规则见[交接方式](forge/FORGE_CURRENT_CONTRACT.md#交接方式)。后台成员只获得受理时确定的材料，之后的插话不会自动送给成员。
+
+**为什么完成了还没在聊天中看到报告？** 团队通过 SSE 通知客户端。原对话需要可见且加载完毕，输入框没有文字或附件，前台没有执行或审批，末条助手消息已结束。满足条件后，报告才会挂到该消息之后。切走时不会把结果投到另一段对话，也不会抢占用户草稿。重新打开时从服务端读取报告及展示位置，避免重复展示。
+
+实现入口见 [邀请](../desktop/src/features/chat/team/Invite.tsx)、[回报展示](../desktop/src/features/chat/team/BackgroundTeams.tsx)和[团队控制接口](../server/src/agent/durable-runtime/team/routes.ts)。
 
 ## 14. 当前能力与非目标
 
@@ -461,7 +478,7 @@ UChat 当前已经成立：
 - edit / regenerate；
 - rename / archive / delete；
 - execution trace；
-- Agent UI control；
+- Agent UI control、团队成员与后台报告；
 - application media extensions。
 
 UChat 当前能力缺口与非目标（区分已确认待修复缺陷和明确的非目标）：

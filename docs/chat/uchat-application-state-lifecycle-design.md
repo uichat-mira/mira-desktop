@@ -20,6 +20,8 @@ Related:
 >
 > 2026-12-11 纠正：全局单任务是历史实现缺陷，不是维护者批准的产品约束；独立 Thread 并行是 [DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637) 的目标，现行合同见 [UChat](../uchat.md)。
 
+> 后续进展　[#639](https://github.com/uichat-mira/mira-desktop/pull/639) 已合入线程隔离实现。本文保留当时的设计与缺陷记录，现行行为见 [UChat 线程并行](../uchat.md#7-composer)。
+
 ## 1. 背景与实施前现状
 
 当前 `ChatWorkspace` 声明要在设置工作区显示时保持 UChat runtime 挂载，但实现会在 `visible === false` 时直接返回 `null`。`ChatKnowledgeBaseStateProvider` 和 `ChatRuntimeProvider` 都位于这个条件分支之后，因此切换到设置页会卸载它们。

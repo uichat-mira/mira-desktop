@@ -290,6 +290,12 @@ delegate_task 与 forge_cli 共用服务端正文提取。sourceIds 由当前对
 
 指定资料与盲读的原生子任务使用独立的 Pi Conversation，不提供工作区和业务工具。明确交接文本时，未调用工具且有完整终态答案的原生回复可标记为 opinion，不作为执行外部操作的证据。CLI 使用独立会话目录，保留适配器原有的只读约束。这里限定的是交接给成员的内容，不提供系统级沙箱。CLI 可能访问外部模型。
 
+### 聊天直调与后台批次
+
+面板新建 CLI 会话或追问时，消息直接进入下列接口。Mira 受理的混合批次另走 [后台派工](../AGENT_CURRENT_TRUTH.md#派工与回报)，通过 `forge_cli` 指定 OpenCode 和 `background=true`，并在 `parallel` 传入原生成员任务。可直调的适配器范围不能用来推断后台可派出的成员类型。
+
+[服务端取材](../../server/src/agent/team-context.ts)按已保存消息提取文字。面板默认盲读，工具省略交接参数时只传任务。后台批次截取到发起委派的原用户消息，后续插话不自动扩充材料。后台进度和结果见[团队报告接口](../../server/src/agent/durable-runtime/team/routes.ts)，不能只用 CLI 会话列表判断整组状态。
+
 ### 面板接口
 
 - GET /forge/chat/:threadId/threads 只列当前账号当前对话的会话。

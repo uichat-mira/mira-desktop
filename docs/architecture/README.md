@@ -4,7 +4,7 @@ Status: Current
 Owner: runtime
 Last verified: 2026-12-03
 Layer: raw-source
-Module: Develoments
+Module: Developments
 Feature: RuntimeArchitecture
 Doc Type: overview
 Canonical: true
@@ -16,7 +16,7 @@ Related:
   - context-budget-runtime.md
   - chat-agent-fast-review-2026-06-27.md
   - external-mcp-marketplace.md
-  - multi-agent-execution-truth.md
+  - ../AGENT_CURRENT_TRUTH.md
   - mira-desktop-workbench-browser-poc.md
 
 ## 单点真相范围
@@ -214,7 +214,11 @@ UNC 路径，POSIX 宿主接受以 `/` 开头的绝对路径。renderer 使用�
 - 改 preload 暴露面
 - 改 Electron 打包边界
 
-涉及 Main Agent / Skill Agent 的任务局部执行所有权、私有 Runtime、approval checkpoint resume 或多 Agent 产品表述时，先读 `multi-agent-execution-truth.md`。
+判断并行行为时，先确定执行对象。
+
+- 不同聊天线程各自发送、停止与重订阅，见 [UChat](../uchat.md#7-composer)。
+- 同一线程的前台委派、后台团队和失败恢复，见 [Agent 执行合同](../AGENT_CURRENT_TRUTH.md#4-现行执行合同)。[团队面板](../uchat.md#智能体团队)负责展示、补充和控制。
+- 独立到期的计划走[定时任务](desktop-schedules.md)，运行依据是已确认的计划。
 
 ## 相关文档
 
@@ -224,4 +228,4 @@ UNC 路径，POSIX 宿主接受以 `/` 开头的绝对路径。renderer 使用�
 - `context-budget-runtime.md`
 - `chat-agent-fast-review-2026-06-27.md`
 - `external-mcp-marketplace.md`
-- `multi-agent-execution-truth.md`
+- [历史多智能体方案](multi-agent-execution-truth.md)（已归档）
