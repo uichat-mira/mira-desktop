@@ -1,21 +1,18 @@
+import { requireAuth } from "@/db/auth.db.js";
+import path from "node:path";
+import { exportPackage } from "@/skills/skill-package.js";
+import { publish, readUpload } from "./packages.js";
 import type { FastifyPluginAsync } from "fastify";
-import {
-  getWenshuCapabilityPackStatus,
-  installWenshuCapabilityPack,
-  isWenshuCapabilityPackProvisioned,
-} from "@/microapps/office-suite/capability-pack.js";
 import {
   getSkillCatalogDetail,
   getSkillCatalogFileContent,
   listSkillCatalogSummaries,
   type SkillCatalogSummary,
 } from "@/skills/catalog.js";
-import { getDefaultSkillContextProvider } from "@/skills/context/provider.js";
-import { getDefaultSkillRegistry } from "@/skills/context/scanner.js";
+import { getDefaultSkillRegistry, resolveUserSkillsRoot } from "@/skills/context/scanner.js";
 import { migrateLegacyUserSkillPackages } from "@/skills/user-skill-migration.js";
 import {
   deleteUserSkill,
-  importMarkdownSkill,
   setUserSkillEnabled,
   updateUserSkill,
   type UpdateUserSkillInput,
@@ -23,96 +20,18 @@ import {
 import { success } from "@/utils/index.js";
 import { badRequest, notFound, routeHandler } from "@/utils/route-errors.js";
 
-const MAX_SKILL_MARKDOWN_BYTES = 512 * 1024;
-const WENSHU_RUNTIME_PREFIX = "wenshu-office@";
-
-export type SkillRuntimeDisplayStatus =
-  | "not-required"
-  | "not-installed"
-  | "available"
-  | "broken"
-  | "unknown";
-
-type RuntimeSnapshot = {
-  status: Exclude<SkillRuntimeDisplayStatus, "not-required" | "unknown">;
-  missing: string[];
-  error?: string;
-};
 
 type SetSkillEnabledBody = {
   enabled: boolean;
 };
 
-const loadWenshuRuntimeSnapshot = async (): Promise<RuntimeSnapshot> => {
-  try {
-    const status = await getWenshuCapabilityPackStatus();
-    if (status.installed && status.missing.length === 0 && !status.error) {
-      return { status: "available", missing: [] };
-    }
-    const provisioned = isWenshuCapabilityPackProvisioned();
-    if (provisioned || status.error) {
-      return {
-        status: "broken",
-        missing: [...status.missing],
-        ...(status.error ? { error: status.error } : {}),
-      };
-    }
-    return { status: "not-installed", missing: [...status.missing] };
-  } catch (error) {
-    return {
-      status: "broken",
-      missing: [],
-      error: error instanceof Error ? error.message : "Runtime status probe failed",
-    };
-  }
-};
-
-const runtimeRequirementKind = (requirements: string[]) => {
-  if (requirements.length === 0) return "none" as const;
-  if (requirements.some((requirement) => requirement.startsWith(WENSHU_RUNTIME_PREFIX))) {
-    return "wenshu-office" as const;
-  }
-  return "unknown" as const;
-};
-
-const withRuntimeStatus = (
-  skill: SkillCatalogSummary,
-  snapshot?: RuntimeSnapshot,
-) => {
-  const kind = runtimeRequirementKind(skill.runtimeRequirements);
-  if (kind === "none") {
-    return {
-      ...skill,
-      runtime: {
-        requirements: [] as string[],
-        status: "not-required" as const,
-      },
-    };
-  }
-  if (kind === "unknown" || !snapshot) {
-    return {
-      ...skill,
-      runtime: {
-        requirements: [...skill.runtimeRequirements],
-        status: "unknown" as const,
-      },
-    };
-  }
-  return {
-    ...skill,
-    runtime: {
-      requirements: [...skill.runtimeRequirements],
-      status: snapshot.status,
-      ...(snapshot.missing.length ? { missing: [...snapshot.missing] } : {}),
-      ...(snapshot.error ? { error: snapshot.error } : {}),
-    },
-  };
-};
-
-const resolveRuntimeSnapshot = async (skills: SkillCatalogSummary[]) =>
-  skills.some((skill) => runtimeRequirementKind(skill.runtimeRequirements) === "wenshu-office")
-    ? await loadWenshuRuntimeSnapshot()
-    : undefined;
+const withRuntimeStatus = <T extends SkillCatalogSummary>(skill: T) => ({
+  ...skill,
+  runtime: {
+    requirements: [...skill.runtimeRequirements],
+    status: skill.runtimeRequirements.length ? "unknown" as const : "not-required" as const,
+  },
+});
 
 const getProtectedSkillIds = async () =>
   new Set(
@@ -123,58 +42,51 @@ const getProtectedSkillIds = async () =>
 
 const invalidateSkillDiscovery = () => {
   getDefaultSkillRegistry().invalidate();
-  getDefaultSkillContextProvider().invalidate();
 };
 
 const skillsRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook("preHandler", requireAuth);
   const migration = await migrateLegacyUserSkillPackages();
   if (migration.migrated.length > 0) invalidateSkillDiscovery();
 
   app.get(
     "/skills/catalog",
     routeHandler("Failed to list Skill catalog", async () => {
-      const skills = await listSkillCatalogSummaries();
-      const runtimeSnapshot = await resolveRuntimeSnapshot(skills);
+      const disabledIds = new Set<string>();
+      const skills = await listSkillCatalogSummaries(disabledIds);
       return success(
-        { skills: skills.map((skill) => withRuntimeStatus(skill, runtimeSnapshot)) },
+        { skills: skills.map(withRuntimeStatus), disabledIds: [...disabledIds] },
         "Skill catalog",
       );
     }),
   );
 
-  app.post(
+  type ImportQuery = {Querystring: {preview?: string; file?: string; replace?: string}};
+  app.post<ImportQuery>(
     "/skills/import",
-    routeHandler("Failed to import Markdown Skill", async (request) => {
-      const upload = await request.file({
-        limits: {
-          files: 1,
-          fileSize: MAX_SKILL_MARKDOWN_BYTES,
-        },
-      });
-      if (!upload) throw badRequest("请选择一个 Markdown 文件");
-      if (!upload.filename.toLowerCase().endsWith(".md")) {
-        throw badRequest("当前只支持导入 .md / SKILL.md 文件");
-      }
-      const buffer = await upload.toBuffer();
-      if (buffer.byteLength === 0) throw badRequest("Markdown 文件内容为空");
-      const protectedSkillIds = await getProtectedSkillIds();
+    routeHandler<ImportQuery>("Failed to import Skill", async (request) => {
       try {
-        const imported = await importMarkdownSkill({
-          fileName: upload.filename,
-          content: buffer.toString("utf8"),
-        });
-        if (protectedSkillIds.has(imported.id)) {
-          await deleteUserSkill(imported.entry);
-          throw new Error(
-            `Skill id ${imported.id} is reserved by a system-installed Skill`,
-          );
-        }
-        invalidateSkillDiscovery();
-        const detail = await getSkillCatalogDetail(imported.id);
-        if (!detail) throw new Error("Imported Skill could not be rediscovered");
-        return success(withRuntimeStatus(detail), `Skill「${imported.name}」已导入`);
+        const result = await publish(await readUpload(request, request.query.preview === "1" || !!request.query.file), request.query);
+        if ("choices" in result) return success(result, "请选择技能");
+        if (!result.detail) throw new Error("技能导入失败");
+        return success(withRuntimeStatus(result.detail), "技能已导入");
       } catch (error) {
-        throw badRequest(error instanceof Error ? error.message : "Markdown Skill 导入失败");
+        throw badRequest(error instanceof Error ? error.message : "技能导入失败");
+      }
+    }),
+  );
+
+  app.get<{Params: {id: string}}>(
+    "/skills/:id/export",
+    routeHandler<{Params: {id: string}}>("Failed to export Skill", async (request, reply) => {
+      const detail = await getSkillCatalogDetail(request.params.id);
+      const manifest = getDefaultSkillRegistry().get(request.params.id);
+      if (!manifest || detail?.origin !== "user") throw badRequest("只能导出用户技能");
+      try {
+        const zip = await exportPackage(resolveUserSkillsRoot(), path.dirname(manifest.entry));
+        return reply.type("application/zip").send(zip);
+      } catch (error) {
+        throw badRequest(error instanceof Error ? error.message : "技能导出失败");
       }
     }),
   );
@@ -184,8 +96,7 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
     routeHandler<{ Params: { id: string } }>("Failed to load Skill detail", async (request) => {
       const detail = await getSkillCatalogDetail(request.params.id);
       if (!detail) throw notFound(`Skill not found: ${request.params.id}`);
-      const runtimeSnapshot = await resolveRuntimeSnapshot([detail]);
-      return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill detail");
+      return success(withRuntimeStatus(detail), "Skill detail");
     }),
   );
 
@@ -221,8 +132,7 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
         invalidateSkillDiscovery();
         const detail = await getSkillCatalogDetail(request.params.id);
         if (!detail) throw new Error("Updated Skill could not be rediscovered");
-        const runtimeSnapshot = await resolveRuntimeSnapshot([detail]);
-        return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill updated");
+        return success(withRuntimeStatus(detail), "Skill updated");
       },
     ),
   );
@@ -290,27 +200,6 @@ const skillsRoutes: FastifyPluginAsync = async (app) => {
       invalidateSkillDiscovery();
       return success({ id: request.params.id }, "Skill deleted");
     }),
-  );
-
-  app.post<{ Params: { id: string } }>(
-    "/skills/:id/runtime/install",
-    routeHandler<{ Params: { id: string } }>(
-      "Failed to install Skill runtime",
-      async (request) => {
-        const detail = await getSkillCatalogDetail(request.params.id);
-        if (!detail) throw notFound(`Skill not found: ${request.params.id}`);
-        const kind = runtimeRequirementKind(detail.runtimeRequirements);
-        if (kind === "none") {
-          return success(withRuntimeStatus(detail), "Skill does not require a runtime pack");
-        }
-        if (kind !== "wenshu-office") {
-          throw badRequest(`Unsupported Skill runtime requirement: ${detail.runtimeRequirements.join(", ")}`);
-        }
-        await installWenshuCapabilityPack();
-        const runtimeSnapshot = await loadWenshuRuntimeSnapshot();
-        return success(withRuntimeStatus(detail, runtimeSnapshot), "Skill runtime installed");
-      },
-    ),
   );
 };
 

@@ -11,8 +11,7 @@ related:
   - ../CHAT_CURRENT_TRUTH.md
   - README.md
   - ../uchat.md
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - ../MICROAPP_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
 ---
 
 # Chat 持久化、附件与媒体
@@ -52,7 +51,7 @@ threads
 └─ updated_at
 ```
 
-`tts_enabled`、`image_enabled` 等字段由后续 migration 补入，Thread service 已作为当前字段读取和更新。
+`image_enabled` 等字段由后续 migration 补入，Thread service 已作为当前字段读取和更新。
 
 ### Message
 
@@ -79,71 +78,17 @@ Message 没有：
 
 ## 2. User Message 落库
 
-Backend 在三条 Chat 路径开始执行前都会调用 `persistVisibleUserMessage`。
-
-它会：
-
-1. 找到请求中最新 User Message；
-2. 使用 message.id、request messageId 或新 UUID；
-3. 计算前一条可见 Message id；
-4. 保存 content、parts 和 lineage metadata；
-5. 必要时裁掉旧 tail。
-
-因此模型、RAG 或 Agent 后续失败时，User Message 通常已经存在。
+桌面端提交当前分支的可见历史与最后一条用户消息。Host 在预检成功后将该消息的正文、parts 和父消息 ID 写入 Thread，并在同一事务中绑定 AgentRun。编辑和重新生成按父消息裁剪旧尾部。远端追加通过 `appendAtTail` 校验 Host 历史末条 ID。
 
 ## 3. Assistant Message 落库
 
-### Normal / Agent persisted stream
-
-只有：
-
-```text
-finishReason = stop
-+ answer is non-empty
-```
-
-才写 Assistant Message。
-
-Assistant id 在请求开始前生成，并与 AgentRun 可共享，用于把最终 Agent delivery 绑定到同一消息身份。
-
-### RAG
-
-RAG Assistant 成功后额外写 metadata：
-
-```text
-rag.enabled
-rag.question
-rag.topK
-rag.topN
-rag.sources[]
-rag.routeReason?
-```
-
-Knowledge Base 为空时固定拒答也会被持久化，并标记 `knowledge-base-empty`。
+Durable 使用绑定的 Assistant ID 持续更新消息投影。历史 RAG 来源仍可读取，已无独立 RAG 回答写入路径。
 
 ### Title
 
-首轮成功回答后，若 Thread title 为空或“新对话”：
-
-1. 使用 Task model 根据 question + answer 生成标题；
-2. 最长 50 字符；
-3. 失败则从 User 内容生成本地 fallback；
-4. 标题生成在 Assistant 持久化之后异步执行。
+首轮绑定成功后，未命名线程异步使用首条用户消息和辅助模型生成标题。标题写回前检查归属与当前标题，失败时使用用户首句。
 
 ## 4. 错误
-
-### SSE error
-
-Backend 可能发送：
-
-```text
-error
-finishReason = error
-```
-
-此时 Assistant 不满足持久化条件。
-
-Desktop UChat 会显示当前 error Message，但 reconcile 或应用刷新后，backend Thread 里可能没有这条 Assistant，只剩 User Message。
 
 ### Route / transport error
 
@@ -329,22 +274,13 @@ Thread / Message 删除会调用 ChatMedia service 清理这些记录和文件�
 
 ## 12. TTS
 
-条件：
+手动朗读从助手消息按钮触发。再次点击停止，选择其他消息先停止当前朗读。主窗口「设置 → 语音」中的自动朗读按本机账号保存，默认关闭。仅当前可见会话新完成的助手文本回复可自动播放，重开历史会话不触发。
 
-```text
-ttsEnabled = true
-+ Assistant text succeeded
-+ TTS capability enabled
-```
+聊天共享一个播放器。切换线程、离开页面或停止时尚未返回的音频不会开始播放，关闭自动朗读会停止自动任务。已提交的合成仍可能产生费用，完成后附件可供手动回放。历史音频按需加载，加载或播放失败仅展示错误，不重新请求合成。
 
-流程：
+桌面端只把消息文本提交到 POST /speech/syntheses，服务端从 speech_settings 取得已选引擎，生成的文件通过 ChatMedia 关联到消息。回放已保存的媒体无需重新配置引擎。
 
-```text
-Message metadata: running
-→ call Windows / Piper / GPT-SoVITS / API provider
-→ attach audio ChatMedia
-→ success preview
-```
+试听走 POST /speech/preview/:providerId，独立于聊天媒体。GET /speech/settings 返回引擎及参数，密钥只返回是否存在。PUT /speech/settings/:providerId 在一次 SQLite 事务中保存引擎、音色及所需的连接信息。首次启动从旧微应用配置导入可用绑定与兼容端点，保留已有的语音参数和音频。无有效绑定时要求用户重新选择，不自动切换或对外发送文本。
 
 失败写到：
 
@@ -354,30 +290,11 @@ message.metadata.media.tts
 
 文本 Assistant 不会因为 TTS 失败回滚。
 
-## 13. Image 后处理
+## 13. 智能体生图
 
-自动图片生成条件：
+当会话开启 `imageEnabled` 且能力已启用、配置可用时，普通智能体对话可调用 `generate_image`。角色和知识库会话不提供该工具。
 
-```text
-imageEnabled = true
-+ roleId is bound
-+ knowledgeBaseId is empty
-+ Assistant text succeeded
-+ Image capability enabled
-```
-
-Assistant text 直接作为 prompt。
-
-流程：
-
-```text
-Message metadata: running
-→ Image Generation Runtime / ComfyUI
-→ wait for succeeded Artifact
-→ attach image ChatMedia
-```
-
-知识库 Thread 当前禁用这条自动图片路径，避免 RAG 回答文本自动变成图片 prompt。
+工具使用调用参数中的提示词请求 OpenAI Images。服务端保存图片并绑定到当前助手消息，客户端通过会话媒体 ID 读取和预览。文本回复完成后不再自动发起生图请求。
 
 ## 14. 删除行为
 
@@ -438,7 +355,6 @@ knowledge_bases delete
 ### Product decision
 
 - 是否恢复真正 branch / message version；
-- 是否启用 Normal Chat Tool Loop；
 - 是否实现 per-thread model binding；
 - Summary 是否自动滚动；
 - Memory slot 接入何种长期记忆来源。

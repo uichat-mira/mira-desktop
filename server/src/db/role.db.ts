@@ -1,6 +1,12 @@
 import { getSqlite } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
 import { userRepository } from "@/db/repositories";
+import { initializeRoleInstallations } from "./repositories/role-installations";
+import { initializeRoleLifecycle } from "./role-lifecycle";
+import { initializeGeneralInstructions } from "./repositories/general-instructions";
+import { initializePersonaBudget } from "./repositories/persona-budget";
+import { initializeRolePreferences } from "./repositories/role-preferences";
+import { initializeRoleVersions } from "./repositories/role-versions";
 import { hasSqliteTable } from "@/db/sqlite-utils";
 
 const STARTER_ROLES = [
@@ -156,9 +162,17 @@ export const initializeRoleDatabase = () => {
   try {
     const sqlite = getSqlite();
     applySqliteConnectionPragmas(sqlite);
-    createRoleTables();
-    ensureRoleLlmProfileColumn();
-    seedStarterRoles();
+    sqlite.transaction(() => {
+      createRoleTables();
+      ensureRoleLlmProfileColumn();
+      seedStarterRoles();
+      initializeRoleVersions();
+      initializeRolePreferences();
+      initializeGeneralInstructions();
+      initializePersonaBudget();
+      initializeRoleLifecycle();
+      initializeRoleInstallations();
+    }).immediate();
   } catch (error) {
     console.error("Failed to initialize role database:", error);
     throw error;

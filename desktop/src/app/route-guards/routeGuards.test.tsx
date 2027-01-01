@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setupRouterTests } from "@/test/router";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryRouter,
@@ -30,6 +31,8 @@ function LocationProbe() {
 }
 
 describe("route guards", () => {
+  setupRouterTests();
+
   beforeEach(() => {
     authState.isCheckingSession = false;
     authState.session = null;

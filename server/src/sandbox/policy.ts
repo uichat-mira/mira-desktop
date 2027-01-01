@@ -1,4 +1,4 @@
-import { mcpBadRequest } from "@/mcp/core/errors.js";
+import { mcpBadRequest } from "@/tools/core/errors.js";
 
 const normalizeTokens = (command: string) =>
   command

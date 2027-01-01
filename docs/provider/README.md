@@ -1,101 +1,102 @@
 ---
 status: current
-owner: runtime / docs
-last_verified: 2026-07-31
+owner: language-models / docs
+last_verified: 2026-12-21
 layer: wiki
-module: ModelSetting
-feature: ProviderIntegration
+module: LanguageModels
+feature: Overview
 doc_type: overview
 canonical: true
 related:
-  - ../PROVIDER_CURRENT_TRUTH.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
   - FIRST_MODEL_SETUP.md
-  - ../architecture/provider-api-standards.md
+  - ../architecture/language-model-settings-api.md
   - ../architecture/provider-proxy-api.md
+  - ../architecture/model-config-api.md
   - ../archive/provider/README.md
 ---
 
-# Provider 与模型文档入口
+# 语言模型（原 Provider）模块入口
 
-本目录是 UIChat Mira Provider Connection、模型角色绑定与调用 Runtime 的当前入口。
+> 当前事实以 [[LANGUAGE_MODELS_CURRENT_TRUTH]] 为准。本目录保留 `provider/` 名称是历史原因；语言生成已经使用独立的 `language-models` 数据域，不再使用旧的 ProviderTemplate / ProviderConnection / ModelRoleConfig 角色体系。
 
 ## 先读这里
 
 ### 新用户
 
-1. [[provider/FIRST_MODEL_SETUP]]：把第一个主模型配置到真实聊天成功；
-2. [[PROVIDER_CURRENT_TRUTH]]：理解配置状态、同步状态与运行状态为什么不同。
+1. [[provider/FIRST_MODEL_SETUP]]：把第一个语言模型配置到真实 Chat 成功；
+2. [[LANGUAGE_MODELS_CURRENT_TRUTH]]：理解接入商、模型目录、`main/utility` 绑定与运行解析。
 
 ### 工程维护
 
-1. [[PROVIDER_CURRENT_TRUTH]]：当前对象模型、能力矩阵与已知漂移；
-2. [[architecture/provider-api-standards]]：Provider Template 和 adapter 协议合同；
-3. [[architecture/provider-proxy-api]]：角色解析、请求执行与 Observation；
-4. [[archive/provider/README]]：六月旧总纲、混合 Proxy 文档和接入重构记录。
+1. [[LANGUAGE_MODELS_CURRENT_TRUTH]]：当前语言模型对象、协议、能力、凭据与边界；
+2. [[architecture/language-model-settings-api]]：`/language-models/*` API 合同与历史清退批次；
+3. [[architecture/provider-proxy-api]]：`/proxy/chat/default` 与 `/proxy/task/default` 的当前代理边界；
+4. [[architecture/model-config-api]]：遗留非语言 Provider API（当前仅 `voice`）；
+5. [[archive/provider/README]]：旧 Provider 总纲与接入重构历史。
 
 ## 当前核心链路
 
 ```text
-ProviderTemplate
-→ ProviderConnection
-→ ProviderModel Cache
-→ ModelRoleConfig
-→ ProviderResolution
-→ Protocol Adapter
-→ Invocation / Observation
+LanguageModelProvider（账户私有）
+→ Model Catalog / Capability
+→ AgentLanguageModelBinding（main | utility）
+→ resolveMainModel / bindLanguageModel
+→ Pi AI 原生协议适配
+→ Durable Main·Child / 辅助文本任务
 ```
 
 阅读时必须分别确认：
 
 | 层 | 要回答的问题 |
 | --- | --- |
-| Template | 使用哪种同步、Chat、Embedding、Rerank 或 Image 协议 |
-| Connection | 实际地址、凭据和连接实例是什么 |
-| Model Cache | 最近一次同步发现了哪些模型 |
-| Role Config | 哪个模型承担 `llm / task / agentTask / evaluation / embedding / rerank` |
-| Resolution | 本次调用最终解析到了什么 |
-| Adapter | 请求怎样投影到上游协议 |
-| Observation | 实际调用、耗时、结果和错误是什么 |
+| 接入商 | 请求发往哪个 endpoint、使用哪种协议、哪份加密 API Key |
+| 模型条目 | 模型 ID、手工能力、Pi 模板、最近一次发现值是什么 |
+| 绑定 | 当前账号的 `main` 或 `utility` 绑定了哪个接入商与模型 |
+| 能力解析 | 视觉、推理、窗口与输出上限来自手工、模板、发现还是 Pi 目录 |
+| 运行解析 | 本次实际使用哪条连接、模型、参数与协议 |
+| 测试 | 本次调用返回什么文本、停止原因与 usage；不代表长期质量 |
 
 ## 当前文档边界
 
-### Provider 文档负责
+### 语言模型文档负责
 
 - 首次配置；
-- Provider Template / Connection；
-- 模型目录同步；
-- 模型角色绑定；
-- Chat / Embedding / Rerank 运行时解析；
-- Provider invocation metadata 与错误；
-- 导入导出安全；
-- 当前已知实现漂移。
+- 接入商与模型目录；
+- 三种协议与 Cloudflare Workers AI 预设；
+- 模型能力解析、Pi 模板、模型测试与视觉测试；
+- `main/utility` 绑定与运行解析；
+- 凭据加密与本地 API 边界；
+- 旧 Provider / 非语言配置的历史边界。
 
 ### 其他模块负责
 
-- Image Generation Studio：[[microapp/README]]；
-- TTS Studio：[[microapp/README]]；
-- 知识库索引和 RAG：[[knowledge-base/README]]；
-- Agent 任务模型如何进入 Planner / Generate：[[AGENT_CURRENT_TRUTH]]；
-- Context 预算和压缩：对应 Context current contract；
+- Atlas 独立 Embedding 与外发授权：[[ATLAS_CURRENT_TRUTH]]；
+- 图像生成：扩展能力页；
+- 语音（TTS / 听写）：[[speech/README]]；
+- Agent 运行与审批：[[AGENT_CURRENT_TRUTH]]；
+- Durable 的消息与流式表达：[[CHAT_CURRENT_TRUTH]] / [[uchat]]；
 - 历史 Provider 接入重构：[[archive/provider/README]]。
 
 ## 当前最重要的状态语义
 
 ```text
-模型卡已配置
-= 已保存 connection + remote model id
+接入商已保存
+= endpoint、协议、加密 API Key 与模型目录已保存
 
-Provider connected
-= 最近一次模型目录同步成功
+模型已绑定
+= 当前账号的 main 或 utility 指向某个已保存模型
 
-Runtime verified
-= 真实业务请求成功
+模型目录同步 / 模型测试成功
+= 本次目录或调用成功
+!= 长期可用、所有网关兼容或完整成本证明
 ```
 
-新用户必须以真实 Chat 回复作为第一次配置完成标准。
+新用户必须以真实 Chat 回复作为第一次配置完成标准；当前运行时要求已保存 API Key，本地 Ollama / LM Studio 也不能留空。
 
-## 历史入口
+## 旧非语言 Provider 边界
 
-旧 Provider 总纲、旧 API 标准、旧 Provider Proxy 混合协议和接入优化说明已保存到 [[archive/provider/README]]。
-
-原路径中的当前文档已经按现有代码重写；历史正文不再拥有当前解释权。
+- 旧 `/models`、`/providers`、`/provider-templates`、`/providers/:id/sync-models`、`/providers/:id/select-model/:role`、`/providers/model-settings/export|import` 仍作为遗留非语言配置面存在；
+- 当前有效角色只有 `voice`；旧的 `llm / task / agentTask / evaluation / embedding / rerank` 角色已退役；
+- 旧备份只包含遗留非语言连接与绑定，不包含新语言模型配置，可能包含明文 API Key，需按敏感凭据处理；
+- 旧 ProviderTemplate / Adapter 文档（`architecture/provider-api-standards.md`）只作历史参考，不再描述当前语言模型合同。

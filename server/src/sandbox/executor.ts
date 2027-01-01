@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import type { ToolExecutionEnvironment } from "@/mcp/core/definitions.js";
-import { mcpBadRequest, mcpInternalError } from "@/mcp/core/errors.js";
-import { decodeTerminalOutput } from "@/mcp/terminal/encoding.js";
-import { resolveWorkspaceDirectoryPath, resolveWorkspacePath } from "@/mcp/workspace.js";
+import type { ToolExecutionEnvironment } from "@/tools/core/definitions.js";
+import { mcpBadRequest, mcpInternalError } from "@/tools/core/errors.js";
+import { decodeTerminalOutput } from "@/tools/terminal/encoding.js";
+import { resolveWorkspaceDirectoryPath, resolveWorkspacePath } from "@/tools/workspace.js";
 import type {
   SandboxArtifact,
   SandboxArtifactKind,

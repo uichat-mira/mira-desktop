@@ -5,7 +5,6 @@ import {
   success,
   MODEL_CONFIG_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
-import { PROVIDER_CODE_ENUM } from "@/providers/catalog.js";
 import { modelTypeSchema, successEnvelope, errorEnvelope } from "@/routes/schema-helpers.js";
 import { notFound, routeHandler } from "@/utils/route-errors.js";
 
@@ -214,22 +213,18 @@ const modelConfigRoute: FastifyPluginAsync = async (app) => {
           200: successEnvelope({
             type: "object",
             required: [
-              "llm",
-              "embedding",
-              "rerank",
-              "task",
-              "agentTask",
-              "evaluation",
-              "imageGeneration",
+
+
+
+
+              "voice",
             ],
             properties: {
-              llm: { type: "array", items: paramTemplateItemSchema },
-              embedding: { type: "array", items: paramTemplateItemSchema },
-              rerank: { type: "array", items: paramTemplateItemSchema },
-              task: { type: "array", items: paramTemplateItemSchema },
-              agentTask: { type: "array", items: paramTemplateItemSchema },
-              evaluation: { type: "array", items: paramTemplateItemSchema },
-              imageGeneration: { type: "array", items: paramTemplateItemSchema },
+
+
+
+
+              voice: { type: "array", items: paramTemplateItemSchema },
             },
           }),
           500: errorEnvelope,

@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { getDb, getSqlite } from "@/db";
 import {
   messages,
   threads,
@@ -22,7 +22,19 @@ export interface ThreadWithMessageCount extends Thread {
   lastMessageContent: string | null;
 }
 
-type MessageRow = Message & { partsJson?: string | null };
+// Resolve the newest row before reading its body so the sort only sees keys.
+const selectThreadWithStats = {
+  ...getTableColumns(threads),
+  messageCount: sql<number>`(
+    SELECT COUNT(*) FROM messages WHERE thread_id = threads.id
+  )`.as("message_count"),
+  lastMessageContent: sql<string | null>`(
+    SELECT content FROM messages WHERE rowid = (
+      SELECT rowid FROM messages WHERE thread_id = threads.id
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    )
+  )`.as("last_message_content"),
+};
 
 const selectMessageColumns = {
   id: messages.id,
@@ -39,7 +51,7 @@ export const threadRepository = {
     const db = getDb();
     const conditions: any[] = [];
 
-    conditions.push(eq(threads.userId, filters.userId));
+    conditions.push(eq(threads.userId, filters.userId), eq(threads.temporary, false));
 
     if (filters.status) {
       conditions.push(eq(threads.status, filters.status));
@@ -65,7 +77,7 @@ export const threadRepository = {
     const db = getDb();
     const conditions: any[] = [];
 
-    conditions.push(eq(threads.userId, filters.userId));
+    conditions.push(eq(threads.userId, filters.userId), eq(threads.temporary, false));
 
     if (filters.status) {
       conditions.push(eq(threads.status, filters.status));
@@ -76,42 +88,14 @@ export const threadRepository = {
     const orderColumn =
       filters.sortBy === "createdAt" ? threads.createdAt : threads.updatedAt;
 
-    // 使用子查询获取每个线程的消息数量和最后一条消息
-    const messageCountSubquery = sql<number>`(
-      SELECT COUNT(*) FROM messages WHERE ${messages.threadId} = ${threads.id}
-    )`;
-    const lastMessageSubquery = sql<string | null>`(
-      SELECT content FROM messages 
-      WHERE ${messages.threadId} = ${threads.id}
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
-    )`;
-
-    // 手动映射结果，避免类型转换问题
-    const results = db
-      .select({
-        id: threads.id,
-        title: threads.title,
-        modelName: threads.modelName,
-        workspaceId: threads.workspaceId,
-        knowledgeBaseId: threads.knowledgeBaseId,
-        roleId: threads.roleId,
-        agentEnabled: threads.agentEnabled,
-        contextSummary: threads.contextSummary,
-        contextSummaryUpdatedAt: threads.contextSummaryUpdatedAt,
-        status: threads.status,
-        createdAt: threads.createdAt,
-        updatedAt: threads.updatedAt,
-        messageCount: messageCountSubquery.as("message_count"),
-        lastMessageContent: lastMessageSubquery.as("last_message_content"),
-      })
+    return db
+      .select(selectThreadWithStats)
       .from(threads)
       .where(and(...conditions))
       .orderBy(
         filters.sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn),
       )
       .all();
-
-    return results as ThreadWithMessageCount[];
   },
 
   findById(id: string, userId?: number): Thread | undefined {
@@ -149,6 +133,55 @@ export const threadRepository = {
       .all();
 
     return { thread, messages: messagesResult };
+  },
+
+  findHistoryPage(
+    id: string,
+    userId: number,
+    limit: number,
+    beforeMessageId?: string,
+  ) {
+    return getDb().transaction((tx) => {
+      const thread = tx
+        .select(selectThreadWithStats)
+        .from(threads)
+        .where(and(eq(threads.id, id), eq(threads.userId, userId)))
+        .get();
+      if (!thread) return null;
+
+      const belongsToThread = eq(messages.threadId, id);
+      const cursor = beforeMessageId === undefined
+        ? undefined
+        : tx
+            .select({ createdAt: messages.createdAt, rowId: sql<number>`rowid` })
+            .from(messages)
+            .where(and(belongsToThread, eq(messages.id, beforeMessageId)))
+            .get();
+      if (beforeMessageId !== undefined && !cursor) return null;
+
+      // Read one extra key for lineage, never its parts or metadata.
+      const keys = tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(
+          belongsToThread,
+          cursor
+            ? sql`(${messages.createdAt}, rowid) < (${cursor.createdAt}, ${cursor.rowId})`
+            : undefined,
+        ))
+        .orderBy(desc(messages.createdAt), sql`rowid desc`)
+        .limit(limit + 1)
+        .all();
+      const previousMessageId = keys[limit]?.id ?? null;
+      const pageIds = keys.slice(0, limit).map((key) => key.id);
+      const page = tx
+        .select(selectMessageColumns)
+        .from(messages)
+        .where(inArray(messages.id, pageIds))
+        .orderBy(asc(messages.createdAt), sql`rowid asc`)
+        .all();
+      return { thread, messages: page, previousMessageId };
+    });
   },
 
   create(data: Omit<NewThread, "id" | "createdAt" | "updatedAt">): Thread {
@@ -201,6 +234,33 @@ export const threadRepository = {
 };
 
 export const messageRepository = {
+  saveLocalAnswer(owner: { userId: number; threadId: string; runId: string }, text: string) {
+    // The Host already created the assistant message before starting Pi.
+    // Never create a detached answer or attach it to a replacement message.
+    const result = getSqlite().prepare(`
+      INSERT INTO local_message_answers (message_id, run_id, answer)
+      SELECT m.id, r.id, ? FROM agent_runs r
+      JOIN messages m ON m.id = r.assistant_message_id AND m.thread_id = r.thread_id
+      JOIN threads t ON t.id = m.thread_id AND t.user_id = r.user_id
+      WHERE r.id = ? AND r.user_id = ? AND r.thread_id = ? AND r.status = 'running'
+        AND m.role = 'assistant' AND json_extract(m.metadata, '$.agent.runId') = r.id
+    `).run(text, owner.runId, owner.userId, owner.threadId);
+    if (result.changes !== 1) throw Error("Original local message is unavailable");
+  },
+
+  // Reading saved history belongs to the local account, independently of
+  // whether its old model, connector, approval or login session is still live.
+  findLocalAnswer(userId: number, runId: string) {
+    return getSqlite().prepare(`
+      SELECT a.answer AS text, m.thread_id AS threadId, m.id AS messageId
+      FROM local_message_answers a JOIN messages m ON m.id = a.message_id
+      JOIN threads t ON t.id = m.thread_id
+      WHERE a.run_id = ? AND t.user_id = ? AND t.status <> 'deleted'
+        AND m.role = 'assistant' AND json_extract(m.metadata, '$.agent.runId') = a.run_id
+        AND json_extract(m.metadata, '$.agent.status') = 'completed'
+    `).get(runId, userId) as { text: string; threadId: string; messageId: string } | undefined;
+  },
+
   listByThread(threadId: string): Message[] {
     const db = getDb();
     return db

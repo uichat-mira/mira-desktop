@@ -117,7 +117,8 @@ export interface ForgeDispatchReadiness {
 
 export interface ForgeMainThread {
   id: string;
-  projectId: string;
+  projectId: string | null;
+  chatMode?: import("@ui-chat-mira/core").TeamMode;
   adapter: "opencode" | "codex-desktop" | "codex";
   title: string;
   model: string | null;
@@ -131,7 +132,7 @@ export interface ForgeMainThread {
 export interface ForgeMainThreadEvent {
   id: string;
   threadId: string;
-  projectId: string;
+  projectId: string | null;
   type: "message" | "thinking" | "tool" | "status" | "artifact" | "handoff";
   role: string | null;
   text: string | null;

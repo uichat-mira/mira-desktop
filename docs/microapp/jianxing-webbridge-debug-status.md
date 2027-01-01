@@ -1,12 +1,14 @@
-# 触界 WebBridge 调试状态
+# 历史记录 · 触界 WebBridge 调试状态
 
-Status: Current debugging record
+> 外接 Chrome 链路已退役。本文仅记录旧版行为。升级见 [退役设计](../architecture/chujie-retirement.md)。
+
+Status: Historical
 Owner: browser-extension / runtime
 Last verified: 2026-07-21
 Layer: raw-source
 Module: 触界 / WebBridge
 Doc Type: debugging-status
-Canonical: true
+Canonical: false
 
 ## 这页记录什么
 

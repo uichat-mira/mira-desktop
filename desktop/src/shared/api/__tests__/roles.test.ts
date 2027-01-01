@@ -10,6 +10,12 @@ vi.mock("@/shared/lib/request", () => ({
 import { get, post, patch, del } from "@/shared/lib/request";
 import {
   listRoles,
+  getRoleVersions,
+  getRoleVersion,
+  saveRoleDraft,
+  publishRoleDraft,
+  rollbackRole,
+  cloneRole,
   getRoleById,
   createRole,
   updateRole,
@@ -20,6 +26,13 @@ import {
 
 const sampleRole: RoleSummary = {
   id: "role-1",
+  revisionId: "rev-a",
+  generation: 2,
+  llmProfile: {},
+  prompt: {
+    description: "", worldview: "", persona: "", scenario: "",
+    exampleDialogues: "", style: "", constraints: "",
+  },
   name: "助手",
   summary: "通用助手",
   avatarId: null,
@@ -85,5 +98,26 @@ describe("roles api", () => {
 
     expect(del).toHaveBeenCalledWith("/roles/role-1");
     expect(result).toEqual({ deleted: true });
+  });
+
+  it("reads exact revisions and binds edits only to the observed generation", async () => {
+    const { name, summary, avatarId, tags, prompt } = sampleRole;
+    const content = { name, summary, avatarId, tags, prompt };
+    await getRoleVersions("role-1");
+    await getRoleVersion("role-1", "rev-a");
+    await saveRoleDraft("role-1", 2, content);
+    await publishRoleDraft("role-1", 3);
+    await rollbackRole("role-1", 4, "rev-a");
+    await cloneRole("role-1", "rev-a");
+    expect(vi.mocked(get).mock.calls).toEqual([
+      ["/roles/role-1/versions"],
+      ["/roles/role-1/versions/rev-a"],
+    ]);
+    expect(patch).toHaveBeenCalledWith("/roles/role-1/draft", { expectedGeneration: 2, content });
+    expect(vi.mocked(post).mock.calls).toEqual([
+      ["/roles/role-1/publish", { expectedGeneration: 3 }],
+      ["/roles/role-1/rollback", { expectedGeneration: 4, revisionId: "rev-a" }],
+      ["/roles/role-1/versions/rev-a/clone", {}],
+    ]);
   });
 });

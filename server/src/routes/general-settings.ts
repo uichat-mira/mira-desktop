@@ -18,6 +18,7 @@ import {
   routeHandler,
 } from "@/utils/route-errors.js";
 import memoryRoute from "./memory.js";
+import agentExecutionSettingsRoute from "./agent-execution-settings.js";
 
 const generalSettingsSchema = {
   type: "object",
@@ -287,7 +288,7 @@ const generalSettingsRoute: FastifyPluginAsync = async (app) => {
       // second Direct exposure from a cached UI or stale request must fail.
       if (!cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
         throw forbidden(
-          "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+          "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
         );
       }
       try {
@@ -347,6 +348,7 @@ const generalSettingsRoute: FastifyPluginAsync = async (app) => {
   await app.register(remoteMcpRoute);
   await app.register(remoteRoleSummaryRoute);
   await app.register(memoryRoute);
+  await app.register(agentExecutionSettingsRoute);
 };
 
 export default generalSettingsRoute;

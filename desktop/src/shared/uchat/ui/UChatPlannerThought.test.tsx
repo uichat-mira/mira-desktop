@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { render, screen } from "@testing-library/react";
 import { test } from "vitest";
-import StreamingTextRenderer from "@/shared/ui/StreamingTextRenderer";
 import { UChatExecutionTrace } from "./UChatRagExecutionTrace";
 import type { RagNodeLike } from "./ragTypes";
 
@@ -55,13 +54,10 @@ test("keeps planner thought visible until answer text is actually visible", () =
       <UChatExecutionTrace
         messageId="assistant-visible-handoff"
         steps={[plannerDone, generateStart]}
+        answerTextVisible={text.trim().length > 0}
         onOpenDetail={() => {}}
       />
-      <StreamingTextRenderer text={text} isStreaming>
-        {(visibleText) => (
-          <span data-testid="visible-answer-text">{visibleText}</span>
-        )}
-      </StreamingTextRenderer>
+      <span data-testid="visible-answer-text">{text}</span>
     </>
   );
   const { rerender } = render(renderHarness(""));
@@ -137,4 +133,18 @@ test("hides planner thought after answer generation completes", () => {
   );
 
   assert.equal(screen.queryByTestId("agent-inner-status"), null);
+});
+
+test("answer visibility is local to its owning message", () => {
+  render(
+    <>
+      <UChatExecutionTrace messageId="answer-visible" steps={[plannerDone, generateStart]}
+        answerTextVisible onOpenDetail={() => {}} />
+      <UChatExecutionTrace messageId="answer-pending" steps={[plannerDone, generateStart]}
+        answerTextVisible={false} onOpenDetail={() => {}} />
+    </>,
+  );
+  const regions = screen.getAllByTestId("agent-inner-status-region");
+  assert.equal(regions[0].getAttribute("aria-hidden"), "true");
+  assert.equal(regions[1].getAttribute("aria-hidden"), "false");
 });

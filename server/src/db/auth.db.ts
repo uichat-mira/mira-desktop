@@ -1,8 +1,8 @@
 /**
  * 认证模块
  */
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import jwt from "jsonwebtoken";
 import { getSqlite, userRepository } from "@/db";
 import { applySqliteConnectionPragmas } from "@/db/init-utils";
@@ -28,7 +28,9 @@ export type AuthenticatedUser = {
 };
 
 type AccessTokenPayload = {
+  exp?: number;
   sub: string;
+  browserProfileId: string;
   username: string;
   role: "admin" | "user";
 };
@@ -192,6 +194,15 @@ export const initializeAuthDatabase = (): void => {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)
     `);
 
+    // A browser profile belongs to an account instance, not a recyclable
+    // numeric user ID. A rebuilt database creates a new opaque identity.
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS browser_profile_identities (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        profile_id TEXT NOT NULL UNIQUE
+      )
+    `);
+
     if (!hasUsers()) {
       for (const seed of getBootstrapUsers()) {
         userRepository.create({
@@ -301,29 +312,60 @@ const getJwtSecret = () => {
   return "uichat-rag-test-dev-secret";
 };
 
-export const createAccessToken = (user: AuthenticatedUser): string => {
+// Only password-authenticated local login issues browser-profile authority.
+export function createLocalLoginAccessToken(user: AuthenticatedUser): string {
+  const sqlite = getSqlite();
+  sqlite.prepare("INSERT INTO browser_profile_identities (user_id, profile_id) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING")
+    .run(user.id, randomUUID());
+  const identity = sqlite.prepare("SELECT profile_id FROM browser_profile_identities WHERE user_id = ?")
+    .get(user.id) as { profile_id: string };
   return jwt.sign(
-    {
-      sub: String(user.id),
-      username: user.username,
-      role: user.role,
-    },
+    { sub: String(user.id), username: user.username, role: user.role, browserProfileId: identity.profile_id },
     getJwtSecret(),
     { expiresIn: CONFIG.JWT_EXPIRES_IN },
   );
-};
+}
 
-export const verifyAccessToken = (token: string): AuthenticatedUser | null => {
+// Old extension JWTs share the signing key but lack a local login binding.
+// Check the active account instance for every local bearer, including shared APIs.
+function verifyLocalSession(token: string): AccessTokenPayload | null {
+  let decoded: AccessTokenPayload;
   try {
-    const decoded = jwt.verify(token, getJwtSecret()) as AccessTokenPayload;
-    return {
-      id: Number(decoded.sub),
-      username: decoded.username,
-      role: decoded.role,
-    };
+    decoded = jwt.verify(token, getJwtSecret()) as AccessTokenPayload;
   } catch {
     return null;
   }
+  const id = Number(decoded.sub);
+  if (!Number.isSafeInteger(id) || id <= 0 || typeof decoded.browserProfileId !== "string") return null;
+  const row = getSqlite().prepare(`
+    SELECT 1 FROM browser_profile_identities p
+    JOIN users u ON u.id = p.user_id
+    WHERE u.id = ? AND u.is_active = 1 AND u.username = ? AND p.profile_id = ?
+  `).get(id, decoded.username, decoded.browserProfileId);
+  return row ? decoded : null;
+}
+
+// Hand the scheduler an expiring proof, never the bearer. Its host rechecks
+// the active account and profile binding on every admission and commit.
+export function verifyScheduleLogin(token: string) {
+  const session = verifyLocalSession(token);
+  if (!session || !Number.isSafeInteger(session.exp)) return;
+  const expiresAt = session.exp! * 1000;
+  return {
+    owner: Number(session.sub),
+    profileId: session.browserProfileId,
+    expiresAt,
+    isCurrent: () => Date.now() < expiresAt,
+  };
+}
+
+export function verifyLocalBrowserProfileToken(token: string): string | null {
+  return verifyLocalSession(token)?.browserProfileId ?? null;
+}
+
+export const verifyAccessToken = (token: string): AuthenticatedUser | null => {
+  const session = verifyLocalSession(token);
+  return session ? { id: Number(session.sub), username: session.username, role: session.role } : null;
 };
 
 export const getAuthUserFromRequest = (
@@ -360,7 +402,7 @@ export const getAuthUserFromRequest = (
   if (isRemoteDeviceToken(token) &&
       !cloudRemoteAccessMode.isDirectRemoteAccessAllowed()) {
     throw forbidden(
-      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira Cloud",
+      "Tailscale Direct remote access is unavailable while this Desktop is signed in to Mira ID",
     );
   }
 
@@ -380,7 +422,7 @@ export const getAuthUserFromRequest = (
   return remote.user;
 };
 
-export const requireAuth: preHandlerHookHandler = async (
+export const requireAuth: preHandlerAsyncHookHandler = async (
   request: FastifyRequest,
   reply: FastifyReply,
 ) => {

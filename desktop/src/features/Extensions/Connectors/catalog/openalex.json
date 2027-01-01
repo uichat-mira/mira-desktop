@@ -1,0 +1,19 @@
+{
+  "name": "OpenAlex",
+  "logo": "openalex.png",
+  "homepage": "https://help.openalex.org/access/connector/",
+  "category": "research",
+  "description": {
+    "zh": "核对参考文献，追踪论文引用，分析作者、机构与研究趋势。",
+    "en": "Verify references, follow citations and explore research trends across institutions."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "OpenAlex",
+  "mcpServers": {
+    "OpenAlex": {
+      "url": "https://mcp.openalex.org/mcp",
+      "auth": "oauth"
+    }
+  }
+}

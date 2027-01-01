@@ -271,3 +271,35 @@ T018 的代码与自动验证已存在，但最终 real Builder observational sm
 - 需要放宽 Review / Dispatch / Task Source 安全边界才能“跑通”。
 
 不得通过 fallback、mock default 或第二套 runtime 偷偷绕过这些冲突。
+
+## UChat 主会话调用本机 CLI
+
+UChat 团队面板与 Pi Durable 主会话复用 MainThreadManager、只读 CLI 适配器、会话持久化和进程管理。聊天会话的 projectId 为 null，chatMode 表示建立会话时的交接方式。账号、对话和独立的随机 ID 共同标识成员。聊天不会注册 Forge 项目，也不注入项目、任务台账或 Builder 信息。
+
+- Mira 用 `forge_inspect` 查看适配器和本对话的 CLI 会话。传入 `threadId` 读取最近一轮回执。如果响应包含 `nextOffset`，下次请求时沿用同一个 `threadId`，将该值传给 `offset`，直到响应中不再包含 `nextOffset`。适配器名称不表示已安装或已登录。
+- forge_cli 需要 adapter、message。新会话可选 mode、sourceIds。省略交接参数只发送任务。指定 threadId 仅追问原会话，不得重新选择资料。独立盲读必须新建会话。任务上限为 16,384 个 UTF-16 代码单元，附带材料后上限为 65,536，超限在发起调用前拒绝。
+- 仅本机已认证的普通聊天主会话可调度 CLI。使用既有 Pi 工具发现、审批、执行和回执。子任务不能再次派工。主会话中断不表示外部进程退出，先检查原会话，不自动重发。
+
+### 交接方式
+
+delegate_task 与 forge_cli 共用服务端正文提取。sourceIds 由当前对话的消息 ID 组成，latest 指最近一条用户消息。只取文字，不转发系统消息、思考、工具记录或附件。对话中缺失的来源与不符合模式的消息会报错。
+
+- conversation（完整对话）按顺序交接已保存的用户和 Mira 正文，有绑定工作区时沿用该工作区。
+- selected（指定资料）只交接选中的消息正文。至少一条，按原顺序去重。
+- blind（独立盲读）只交接任务与显式指定的用户正文。委派者应避免在任务中透露已有意见。
+
+指定资料与盲读的原生子任务使用独立的 Pi Conversation，不提供工作区和业务工具。明确交接文本时，未调用工具且有完整终态答案的原生回复可标记为 opinion，不作为执行外部操作的证据。CLI 使用独立会话目录，保留适配器原有的只读约束。这里限定的是交接给成员的内容，不提供系统级沙箱。CLI 可能访问外部模型。
+
+### 聊天直调与后台批次
+
+面板新建 CLI 会话或追问时，消息直接进入下列接口。Mira 受理的混合批次另走 [后台派工](../AGENT_CURRENT_TRUTH.md#派工与回报)，通过 `forge_cli` 指定 OpenCode 和 `background=true`，并在 `parallel` 传入原生成员任务。可直调的适配器范围不能用来推断后台可派出的成员类型。
+
+[服务端取材](../../server/src/agent/team-context.ts)按已保存消息提取文字。面板默认盲读，工具省略交接参数时只传任务。后台批次截取到发起委派的原用户消息，后续插话不自动扩充材料。后台进度和结果见[团队报告接口](../../server/src/agent/durable-runtime/team/routes.ts)，不能只用 CLI 会话列表判断整组状态。
+
+### 面板接口
+
+- GET /forge/chat/:threadId/threads 只列当前账号当前对话的会话。
+- GET /forge/chat/:threadId/threads/:id 查询成员和事件。
+- POST /forge/chat/:threadId/messages 手动邀请或追问，使用与 forge_cli 一致的交接参数和同一执行入口。
+
+以上路径中的 threadId 指 UChat 对话。请求体的 threadId 指已关联的 CLI 会话。独立 Forge 项目仍使用原有项目接口。原生手动邀请进入聊天草稿，发送后由 Mira 委派，面板从实际子任务和轨迹读取结果。

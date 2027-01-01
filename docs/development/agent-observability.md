@@ -1,30 +1,29 @@
 ---
-status: current
+status: superseded
 owner: agent-runtime
 last_verified: 2026-07-30
 layer: raw-source
 module: Agent
 feature: AgentObservability
-doc_type: runbook
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../AGENT_CURRENT_TRUTH.md
 related:
   - ../AGENT_CURRENT_TRUTH.md
   - ../harness/agentgraph-harness-protocol.md
   - ../skill/pi-skill-agent-execution.md
-  - ../../server/src/agent/observability.ts
-  - ../../server/src/agent/pi-loop/index.ts
 ---
 
 # Agent Observability
 
-> 本页只讲当前 Agent Runtime 如何输出产品 execution trace 和开发态 tracing。Observability 不得成为第二控制平面。
+> 本文保留旧版 Planner、Pi Loop 和 Phoenix 的观测约定。AGT-088 已退役旧运行时，当前实现见 [Agent 当前实现](../AGENT_CURRENT_TRUTH.md)。
 
-## 1. 当前运行时
+## 1. 历史运行时
 
 ```text
 MIRA_AGENT_RUNTIME 未设置
-  -> 应用 / 开发 / 测试：pi_loop
-  -> 历史 LangGraph 对照必须显式设置 MIRA_AGENT_RUNTIME=langgraph
+  -> 应用 / 开发 / 测试：durable
+  -> 历史 Pi Loop / LangGraph 对照必须显式选择
 ```
 
 显式选择：
@@ -34,7 +33,7 @@ MIRA_AGENT_RUNTIME=pi_loop
 MIRA_AGENT_RUNTIME=langgraph
 ```
 
-两种运行时都通过 `agentGraph.run(...)`，共用语义步骤、execution nodes 与 tracing 包装。
+以下 Planner execution-node/tracing 合同描述历史两种运行时。默认 Durable 使用原生公开事件投影，见 `docs/uchat.md`。
 
 ## 2. 两条观测通道
 
@@ -229,38 +228,11 @@ Resume 必须记录：
 
 ## 9. 环境变量
 
-```bash
-AGENT_TRACE_PHOENIX=true
-PHOENIX_COLLECTOR_ENDPOINT=http://localhost:16006
-AGENT_TRACE_PROJECT=uichat-mira-dev
-AGENT_TRACE_VERBOSE=true
-```
-
-| 变量 | 作用 |
-| --- | --- |
-| `AGENT_TRACE_PHOENIX` | 只有显式 `true` 才启用 |
-| `PHOENIX_COLLECTOR_ENDPOINT` | collector 根地址 |
-| `AGENT_TRACE_PROJECT` | project name |
-| `AGENT_TRACE_VERBOSE` | 增加脱敏结构化摘要 |
-| `MIRA_AGENT_RUNTIME` | `pi_loop` 或 `langgraph` |
-
-开发命令：
-
-```bash
-pnpm dev:electron:win:trace
-```
+旧版 Phoenix 追踪变量已失效，专用开发命令已移除。
 
 ## 10. 最小真实验收
 
-1. 启动 tracing 与桌面开发链；
-2. 绑定 workspace；
-3. 发起 Agent 任务；
-4. 根据任务判断应出现 direct、Generic Child 或 Skill-owned Child；
-5. 检查 Evidence 是否先于下一次 Planner 或 Generate；
-6. 检查 approval resume 是否保持 exact invocation；
-7. 检查最终 AgentRun status 与 UI 一致。
-
-不能只看节点数量判断成功。
+旧版验收依赖 Planner 事件，现已随该运行时退役。当前验收请参照 [Agent 当前实现](../AGENT_CURRENT_TRUTH.md)。
 
 ## 11. 普通摘要与 verbose
 

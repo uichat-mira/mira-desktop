@@ -43,7 +43,7 @@ Related:
 
 ## 打包产物命名
 
-`pnpm package:electron:win` 会生成如下目录：
+`pnpm build win` 会生成如下目录：
 
 ```text
 release/v<version>_<YYYYMMDD>_<HHMMSS>/electron/
@@ -63,7 +63,7 @@ release/v0.1.0_20260608_064451/electron/
 
 ## Release 保留策略
 
-`pnpm package:electron:win` 结束后，会自动清理旧的 `release/` 目录。
+`pnpm build win` 结束后，会自动清理旧的 `release/` 目录。
 
 默认行为：
 
@@ -74,20 +74,20 @@ release/v0.1.0_20260608_064451/electron/
 可以通过环境变量覆盖保留数量：
 
 ```bash
-RELEASE_KEEP_COUNT=5 pnpm package:electron:win
+RELEASE_KEEP_COUNT=5 pnpm build win
 ```
 
 Windows `cmd` 示例：
 
 ```cmd
-set RELEASE_KEEP_COUNT=5 && pnpm package:electron:win
+set RELEASE_KEEP_COUNT=5 && pnpm build win
 ```
 
 PowerShell 示例：
 
 ```powershell
 $env:RELEASE_KEEP_COUNT=5
-pnpm package:electron:win
+pnpm build win
 ```
 
 如果不设置，默认值是 `3`。
@@ -105,7 +105,7 @@ pnpm check
 Windows 打包：
 
 ```bash
-pnpm package:electron:win
+pnpm build win
 ```
 
 ## 发布建议流程

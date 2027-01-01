@@ -14,7 +14,7 @@ related:
 
 # Role 历史归档
 
-本目录保存 2026 年 6 月 Role CRUD、Thread 绑定、Prompt 注入、RAG 接入和蓝屏恢复阶段的原始文档。
+本目录保存旧版人格工作台与运行时资料。当前入口为[人格与作用范围](../../ROLE_CURRENT_TRUTH.md)。
 
 它们用于追溯：
 
@@ -24,9 +24,17 @@ related:
 - Prompt Manager 与多 entry 注入的设计设想；
 - 蓝屏后的恢复与人工验收记录。
 
-这些页面不再定义 2026-08-01 的当前行为。
+## 2026 年 8 月基线
 
-## 原文快照
+以下快照按原页标注的核验日期归档，正文取自 `861bdd83`。
+
+- [人格总览](role-current-truth-20260801.md)
+- [模块索引](role-overview-20260801.md)
+- [编辑器](role-page-20260801.md)
+- [预览与媒体](role-preview-and-media-20260801.md)
+- [会话绑定](role-runtime-20260801.md)
+
+## 2026 年 6 月基线
 
 - `role-overview-20260625.md`：旧模块总览；
 - `role-page-20260625.md`：旧页面合同；

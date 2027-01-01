@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { transferableAbortController } from "node:util";
+import { setupRouterTests } from "@/test/router";
 import type { ReactNode } from "react";
 import React from "react";
 import { act, render, screen } from "@testing-library/react";
@@ -8,7 +8,7 @@ import {
   RouterProvider,
   useLocation,
 } from "react-router-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { ChatApplicationStateBoundary } from "./ChatApplicationStateBoundary";
 import { router as appRouter } from "./router";
 import { RequireAuth } from "./route-guards/RequireAuth";
@@ -32,7 +32,14 @@ vi.mock("@/app/providers/AuthProvider", () => ({
   }),
 }));
 
+vi.mock("@/features/chat/core/ChatWorkbenchScopeBinding", () => ({
+  ChatWorkbenchScopeBinding: () => (
+    <div data-testid="chat-workbench-scope-binding" />
+  ),
+}));
+
 vi.mock("@/features/chat/core/runtime", () => ({
+  useChatRuntimeSelector: () => false,
   AppChatRuntimeProvider: ({
     sessionKey,
     children,
@@ -63,33 +70,58 @@ const createWorkspaceRouter = () =>
         children: [
           { path: "/chat", element: <CurrentRoute /> },
           { path: "/settings/general", element: <CurrentRoute /> },
+          { path: "/forge", element: <CurrentRoute /> },
+          { path: "/schedules", element: <CurrentRoute /> },
+          { path: "/extensions/capabilities", element: <CurrentRoute /> },
+          { path: "/mobile-access/cloud-account", element: <CurrentRoute /> },
+          { path: "/mobile-access/remote-access", element: <CurrentRoute /> },
+          { path: "/help/about", element: <CurrentRoute /> },
+          { path: "/help/development/logs", element: <CurrentRoute /> },
         ],
       },
     ],
     { initialEntries: ["/chat"] },
   );
 
+setupRouterTests();
+
 beforeEach(() => {
-  // Node's Request requires its own AbortSignal implementation, not jsdom's.
-  vi.stubGlobal("AbortController", transferableAbortController().constructor);
   boundaryState.mounts = 0;
   boundaryState.unmounts = 0;
   boundaryState.sessionUserId = 7;
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 test("keeps the application chat state boundary mounted across workspace routes", async () => {
   const router = createWorkspaceRouter();
   render(<RouterProvider router={router} />);
 
   expect(screen.getByText("/chat")).toBeInTheDocument();
+  expect(screen.getByTestId("chat-workbench-scope-binding")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
 
   await act(() => router.navigate("/settings/general"));
 
   expect(screen.getByText("/settings/general")).toBeInTheDocument();
   expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/schedules"));
+
+  expect(screen.getByText("/schedules")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/forge"));
+  expect(screen.getByText("/forge")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  await act(() => router.navigate("/extensions/capabilities"));
+  expect(screen.getByText("/extensions/capabilities")).toBeInTheDocument();
+  expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+
+  for (const path of ["/mobile-access/cloud-account", "/mobile-access/remote-access", "/help/about", "/help/development/logs"]) {
+    await act(() => router.navigate(path));
+    expect(screen.getByText(path)).toBeInTheDocument();
+    expect(boundaryState).toMatchObject({ mounts: 1, unmounts: 0 });
+  }
 
   await act(() => router.navigate("/chat"));
 
@@ -104,7 +136,7 @@ test("passes the authenticated user id to the UChat application state host", () 
   expect(container.querySelector("[data-session-key='7']")).toBeInTheDocument();
 });
 
-test("production routes place home, chat, dashboard, and settings below one application state boundary", () => {
+test("application routes place home, chat, and settings below one application state boundary", () => {
   const rootRoute = appRouter.routes[0];
   const authenticatedRoute = rootRoute?.children?.find(
     (route) =>
@@ -120,16 +152,23 @@ test("production routes place home, chat, dashboard, and settings below one appl
   expect(applicationStateRoute?.children?.map((route) => route.path ?? "index"))
     .toEqual([
       "index",
+      "memory",
+      "schedules",
       "forge",
-      "dashboard",
-      "remote-access",
-      "cloud-account",
-      "knowledge-base",
-      "evaluation",
-      "about",
+      "mobile-access",
+      "atlas",
+      "help",
       "extensions",
-      "development",
+      ...(import.meta.env.DEV ? ["agent-team", "chat/team-preview"] : []),
       "chat",
       "settings",
     ]);
+  const mobileAccessRoute = applicationStateRoute?.children?.find(
+    (route) => route.path === "mobile-access",
+  );
+  expect(mobileAccessRoute?.children?.map((route) => route.path ?? "index"))
+    .toEqual(["index", "cloud-account", "remote-access"]);
+  const helpRoute = applicationStateRoute?.children?.find(route => route.path === "help");
+  expect(helpRoute?.children?.map(route => route.path ?? "index"))
+    .toEqual(["index", "about", "development"]);
 });

@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { threadService } from "@/services/thread.service.js";
-import { getSkillFlowSession } from "@/skills/flow/state-store.js";
 import {
+  readHistoricalReportId,
   readSkillReportManifest,
   resolveSkillReportHtmlPath,
   resolveSkillReportPdfPath,
   writeSkillReportManifest,
-} from "@/skills/flow/report-files.js";
+} from "./historical-skill-reports.js";
 import { notFound, routeHandler } from "@/utils/route-errors.js";
 
 type SkillReportRoute = {
@@ -46,14 +46,14 @@ const ensureOwnedReportSession = async (input: {
     return manifest;
   }
 
-  const session = await getSkillFlowSession({
+  const savedId = await readHistoricalReportId({
     threadId: input.threadId,
     userId: input.userId,
   });
-  const activeSessionOwnsReport = session?.sessionId === input.sessionId;
+  const savedSessionOwnsReport = savedId === input.sessionId;
   const persistedMessageOwnsReport = hasPersistedReportMarker(input);
 
-  if (!activeSessionOwnsReport && !persistedMessageOwnsReport) {
+  if (!savedSessionOwnsReport && !persistedMessageOwnsReport) {
     throw notFound("Skill report not found");
   }
 

@@ -1,6 +1,9 @@
 # 智识进化库 (Evolving Knowledge) 微应用设计文档
 
-Status: Draft
+Status: Retired
+
+> 历史设计。剪藏及智识进化库已退役。
+
 Owner: Tomz / Claude
 Last updated: 2026-07-18
 Layer: design

@@ -4,11 +4,11 @@
 
 ## 诊断顺序
 
-1. `github_actions.list_runs`
+1. `actions_list`
    - 确认 workflow、branch、event、actor、status 和最新失败 run。
-2. `github_actions.get_run`
+2. `actions_get`
    - 读取 run 详情、Jobs 和 Steps。
-3. `github_actions.get_logs`
+3. `get_job_logs`
    - 只读取失败或可疑 Job 的必要日志。
 4. 把失败归类，再给出修复或下一步。
 

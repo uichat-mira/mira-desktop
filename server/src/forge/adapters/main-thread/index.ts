@@ -4,7 +4,7 @@ import {
 } from "./codex-desktop.js";
 import {
   createCodexMainThreadAdapter,
-  createOpenCodeMainThreadAdapter,
+  configuredOpenCodeAdapter,
   parseMainThreadPrefixArgs,
   type ProcessMainThreadAdapterOptions,
 } from "./process-adapters.js";
@@ -22,21 +22,7 @@ export function createDefaultMainThreadAdapters(
 ): Map<string, MainThreadAdapter> {
   const environment = options.environment ?? process.env;
 
-  const opencode = createOpenCodeMainThreadAdapter({
-    bin:
-      options.opencode?.bin ??
-      environment.MIRA_FORGE_OPENCODE_BIN ??
-      "opencode",
-    prefixArgs:
-      options.opencode?.prefixArgs ??
-      parseMainThreadPrefixArgs(
-        environment.MIRA_FORGE_OPENCODE_PREFIX_ARGS,
-        "MIRA_FORGE_OPENCODE_PREFIX_ARGS",
-      ),
-    spawnImpl: options.opencode?.spawnImpl,
-    environment: options.opencode?.environment ?? environment,
-    timeoutMs: options.opencode?.timeoutMs ?? 3_000_000,
-  });
+  const opencode = configuredOpenCodeAdapter(environment, options.opencode);
 
   const codex = createCodexMainThreadAdapter({
     bin:

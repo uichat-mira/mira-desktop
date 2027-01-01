@@ -1,0 +1,31 @@
+{
+  "name": "@ui-chat-mira/pi-channel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mira Pi Channel — instance lifecycle and messaging contracts for channel adapters",
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "demo": "pnpm build && node examples/host.mjs",
+    "check": "pnpm typecheck && pnpm test && node examples/host.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

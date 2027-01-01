@@ -1,4 +1,5 @@
 import {
+  ImageIcon,
   Blocks,
   BookOpenText,
   CircleHelp,
@@ -34,6 +35,7 @@ const groupIcons: Record<string, LucideIcon> = {
   pencil: FilePenLine,
   edit: FilePenLine,
   mutation: FilePenLine,
+  image: ImageIcon,
   globe: Globe2,
   web_search: Globe2,
   terminal: SquareTerminal,
@@ -82,6 +84,7 @@ const nativeGroupTranslationKeys: Record<string, string> = {
   terminal: "terminal",
   web: "web",
   web_search: "web",
+  image_generation: "image",
   browser: "browser",
 };
 

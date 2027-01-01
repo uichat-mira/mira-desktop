@@ -1,12 +1,12 @@
 ---
-status: current
+status: superseded
 owner: agent-runtime / skill-runtime
 last_verified: 2026-07-30
 layer: raw-source
 module: Agent
 feature: SubAgentExecution
 doc_type: reference
-canonical: true
+canonical: false
 related:
   - ../AGENT_CURRENT_TRUTH.md
   - README.md
@@ -15,9 +15,9 @@ related:
   - ../../server/src/agent/nodes/generic-task-subagent.ts
 ---
 
-# SubAgent 与 Skill 执行当前参考
+# SubAgent 与 Skill 执行历史参考
 
-> 本页记录当前已经落地的 task-local SubAgent execution。它不再是 Candidate / Pilot，也不代表 Mira 已经成为开放式多 Agent 系统。
+> 旧执行路径已退役。当前调用和恢复语义见[技能合同](README.md)。
 
 ## 1. 当前存在两类 SubAgent
 
@@ -63,7 +63,6 @@ SkillContext + ExecutionProfile
 
 适合：
 
-- DOCX / PDF / PPTX / XLSX 等专业文档任务；
 - 有明确领域规则与 completion contract 的任务；
 - 需要 Skill-private Runtime；
 - Main Planner 不应自己拼解释器、脚本路径和运行参数的任务。
@@ -170,33 +169,9 @@ Skill allowed Harness tools
 
 两者都不能凭 prompt 发明工具。
 
-## 6. Skill-private Runtime
+## 6. 文档能力边界
 
-当前已登记的 managed bindings 包括：
-
-- `office_document`：ready；
-- `office_pdf`：ready；
-- `office_presentation`：ready；
-- `office_spreadsheet`：ready；
-- `wenshu_xlsx_xml_runtime`：pending。
-
-Private Runtime 的正确调用是：
-
-```text
-SubAgent semantic runtime action
-  -> RuntimeBinding
-  -> Mira-managed launcher / adapter
-  -> deterministic result
-```
-
-禁止由模型决定：
-
-- Python executable；
-- `python -m`；
-- `PYTHONPATH`；
-- pip / conda；
-- 任意脚本拼接；
-- 通过 `terminal` 伪造文枢 Runtime。
+文枢通过内置 MCP 提供文档能力，授权和依赖由「连接器 → 内置 → 文枢」管理。Skill 不授予文档权限。
 
 ## 7. Result contract
 

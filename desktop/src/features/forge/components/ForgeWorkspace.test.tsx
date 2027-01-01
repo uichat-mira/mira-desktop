@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ForgeWorkspace from "./ForgeWorkspace";
 import type { ForgeWorkspaceSnapshot } from "../types";
@@ -106,6 +106,19 @@ const snapshot: ForgeWorkspaceSnapshot = {
 };
 
 describe("ForgeWorkspace", () => {
+  it("keeps navigation and view switching in the left project rail", () => {
+    const onBackToChat = vi.fn();
+    const onSwitchView = vi.fn();
+    const { rerender } = render(<ForgeWorkspace snapshot={snapshot} onBackToChat={onBackToChat} onSwitchView={onSwitchView} />);
+    const rail = within(screen.getByRole("complementary", { name: "Project Rail" }));
+    fireEvent.click(rail.getByRole("button", { name: "Back to chat" }));
+    fireEvent.click(rail.getByRole("button", { name: "终端" }));
+    expect(onBackToChat).toHaveBeenCalledTimes(1);
+    expect(onSwitchView).toHaveBeenCalledTimes(1);
+    rerender(<ForgeWorkspace snapshot={null} onBackToChat={onBackToChat} onSwitchView={onSwitchView} />);
+    expect(within(screen.getByRole("complementary", { name: "Project Rail" })).getByRole("button", { name: "终端" })).toBeInTheDocument();
+  });
+
   it("keeps repository and runtime state separate in the task context", () => {
     render(<ForgeWorkspace snapshot={snapshot} />);
 

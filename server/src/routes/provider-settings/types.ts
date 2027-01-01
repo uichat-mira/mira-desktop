@@ -1,4 +1,5 @@
-import type { ModelType, ProviderTemplateCode } from "@/db/schema.js";
+import type { NonLanguageModelType } from "@/constants/domain";
+import type { ProviderTemplateCode } from "@/db/schema.js";
 import type { ModelSettingsBackup } from "@/services/provider-settings.service.js";
 
 /** Path params for provider-scoped settings endpoints. */
@@ -27,7 +28,7 @@ export interface SaveProviderConnectionBody {
 /** Path params for assigning a provider model to a model role. */
 export interface SelectRoleModelParams extends ProviderIdParams {
   /** Model role whose default config should be replaced. */
-  role: ModelType;
+  role: NonLanguageModelType;
 }
 
 /** Body for selecting a remote provider model for a role. */
@@ -44,7 +45,7 @@ export interface SelectRoleModelBody {
 /** Path params for clearing a model role assignment. */
 export interface ResetRoleModelParams {
   /** Model role whose provider and remote model fields should be cleared. */
-  role: ModelType;
+  role: NonLanguageModelType;
 }
 
 export type ImportModelSettingsBody = ModelSettingsBackup;

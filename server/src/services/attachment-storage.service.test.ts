@@ -17,23 +17,23 @@ afterEach(async () => {
 });
 
 describe("attachmentStorageService", () => {
-  it("converts static raster images to WebP before storing", async () => {
-    const png = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64",
-    );
-
-    const saved = await attachmentStorageService.save({
-      buffer: png,
-      mimeType: "image/png",
-      originalName: "capture.png",
-    });
-    const stored = await attachmentStorageService.read(saved.fileName);
-    const metadata = await sharp(stored.buffer).metadata();
-
-    expect(saved.contentType).toBe("image/webp");
-    expect(saved.fileName).toMatch(/\.webp$/);
-    expect(metadata.format).toBe("webp");
-    expect(saved.size).toBe(stored.buffer.byteLength);
+  it.each([["png","image/png"],["jpeg","image/jpeg"],["webp","image/webp"]] as const)(
+    "retains valid %s upload byte-for-byte",
+    async (format,mimeType) => {
+      const original=await sharp({create:{width:829,height:160,channels:3,background:"red"}}).toFormat(format).toBuffer();
+      const saved=await attachmentStorageService.save({buffer:original,mimeType,originalName:"capture."+format});
+      const stored=await attachmentStorageService.read(saved.fileName);
+      expect(saved.contentType).toBe(mimeType);
+      expect(stored.contentType).toBe(mimeType);
+      expect(stored.buffer).toEqual(original);
+      expect(saved.size).toBe(original.length);
+    },
+  );
+  it("uses the actual inline encoding when an image name and MIME disagree",async()=>{
+    const png=await sharp({create:{width:16,height:16,channels:3,background:"blue"}}).png().toBuffer();
+    const saved=await attachmentStorageService.save({buffer:png,mimeType:"image/webp",originalName:"wrong.webp"});
+    expect(saved.contentType).toBe("image/png");
+    expect(saved.fileName).toMatch(/\.png$/);
+    expect((await attachmentStorageService.read(saved.fileName)).buffer).toEqual(png);
   });
 });

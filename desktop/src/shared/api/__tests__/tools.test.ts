@@ -18,63 +18,37 @@ vi.mock("@/shared/platform/desktopRuntime", () => ({
 
 import { get, post, put, patch, del } from "@/shared/lib/request";
 import {
-  getMcpMarketplaceServers,
-  getMcpMarketplaceSyncStatus,
-  requestMcpMarketplaceSync,
+
   getExternalMcpServers,
-  createExternalMcpServer,
+  importExternalMcpServers,
   connectExternalMcpServer,
   discoverExternalMcpServer,
   deleteExternalMcpServer,
   getExternalMcpServerConfigSchema,
   getExternalMcpServerConfig,
   updateExternalMcpServerConfig,
-  getMcpWorkspaceSelection,
-  getMcpCapabilityWorkspaceSelection,
   getMcpManagedCapabilityWorkspaceSelection,
   resetMcpCapabilityFixture,
   createMcpToolLabBrowserRun,
-  getMcpToolLabBrowserRun,
   resetMcpToolLabBrowserRun,
+  getImageGenerationConfig,
+  saveImageGenerationConfig,
+  getImageReadiness,
+  setImageGenerationEnabled,
   getMcpWebSearchConfig,
   saveMcpWebSearchConfig,
-  selectMcpWorkspaceRoot,
   getMcpTools,
   getMcpRegisteredTools,
   getMcpInvocation,
   getMcpInvocationTrace,
   executeMcpInvocationStream,
-  type McpMarketplaceServer,
+
   type ExternalMcpServerRecord,
-  type McpWorkspaceSelection,
   type McpWebSearchConfig,
   type HarnessToolDefinition,
   type ToolInvocation,
   type ToolTrace,
 } from "../tools";
-
-const sampleMarketplaceServer: McpMarketplaceServer = {
-  id: "srv-1",
-  name: "server",
-  title: "Server",
-  description: "desc",
-  version: "1.0.0",
-  status: "active",
-  isLatest: true,
-  publishedAt: "2026-07-06T00:00:00.000Z",
-  updatedAt: "2026-07-06T00:00:00.000Z",
-  websiteUrl: null,
-  repositoryUrl: null,
-  transports: [
-    {
-      kind: "streamable-http",
-      packageType: "remote",
-      installable: true,
-      label: "HTTP",
-      url: "https://example.com/sse",
-    },
-  ],
-};
 
 const sampleExternalServer: ExternalMcpServerRecord = {
   id: "ext-1",
@@ -86,11 +60,6 @@ const sampleExternalServer: ExternalMcpServerRecord = {
   createdAt: "2026-07-06T00:00:00.000Z",
   updatedAt: "2026-07-06T00:00:00.000Z",
   discoveredTools: [],
-};
-
-const sampleWorkspaceSelection: McpWorkspaceSelection = {
-  rootPath: "/workspace",
-  source: "selected",
 };
 
 const sampleWebSearchConfig: McpWebSearchConfig = {
@@ -140,58 +109,6 @@ describe("tools api", () => {
     vi.unstubAllGlobals();
   });
 
-  it("getMcpMarketplaceServers 支持查询参数", async () => {
-    vi.mocked(get).mockResolvedValueOnce({
-      servers: [sampleMarketplaceServer],
-      metadata: { count: 1, nextCursor: null, sourceUrl: "", cache: { hit: false, stale: false, cachedAt: null } },
-    });
-
-    const result = await getMcpMarketplaceServers({
-      cursor: "c1",
-      limit: 10,
-      query: "search",
-      category: "developer-tools",
-      transport: "local",
-      installable: true,
-    });
-
-    expect(get).toHaveBeenCalledWith(
-      "/mcp/marketplace/servers?cursor=c1&limit=10&query=search&category=developer-tools&transport=local&installable=true",
-      { signal: undefined, timeout: 300000 },
-    );
-    expect(result.servers).toEqual([sampleMarketplaceServer]);
-  });
-
-  it("reads marketplace sync status and requests an update", async () => {
-    const status = {
-      sourceUrl: "registry",
-      status: "syncing" as const,
-      mode: "incremental" as const,
-      lastAttemptAt: "2026-07-31T00:00:00.000Z",
-      lastSuccessfulSyncAt: null,
-      lastFullSyncAt: null,
-      updatedCount: 0,
-      lastError: null,
-      nextAutoSyncAt: null,
-    };
-    vi.mocked(get).mockResolvedValueOnce(status);
-    vi.mocked(post).mockResolvedValueOnce({ started: true, status });
-
-    await expect(getMcpMarketplaceSyncStatus()).resolves.toEqual(status);
-    await expect(requestMcpMarketplaceSync()).resolves.toEqual({
-      started: true,
-      status,
-    });
-    expect(get).toHaveBeenCalledWith("/mcp/marketplace/sync-status", {
-      timeout: 300000,
-    });
-    expect(post).toHaveBeenCalledWith(
-      "/mcp/marketplace/sync",
-      undefined,
-      { timeout: 300000 },
-    );
-  });
-
   it("getExternalMcpServers 返回外部服务器列表", async () => {
     vi.mocked(get).mockResolvedValueOnce([sampleExternalServer]);
 
@@ -203,20 +120,13 @@ describe("tools api", () => {
     expect(result).toEqual([sampleExternalServer]);
   });
 
-  it("createExternalMcpServer 创建服务器", async () => {
-    vi.mocked(post).mockResolvedValueOnce(sampleExternalServer);
-
-    const input = {
-      displayName: "New",
-      transport: { kind: "stdio" as const, command: "node" },
-      disclaimerAccepted: false,
-    };
-    const result = await createExternalMcpServer(input);
-
-    expect(post).toHaveBeenCalledWith("/mcp/external/servers", input, {
-      timeout: 300000,
-    });
-    expect(result).toBe(sampleExternalServer);
+  it("imports MCP servers with explicit consent", async () => {
+    vi.mocked(post).mockResolvedValueOnce(["new"]);
+    const servers = [{ name: "New", config: { command: "node" } }];
+    expect(await importExternalMcpServers(servers, true)).toEqual(["new"]);
+    expect(post).toHaveBeenCalledWith("/mcp/external/servers/import", {
+      servers, disclaimerAccepted: true,
+    }, { timeout: 300000 });
   });
 
   it("connectExternalMcpServer 连接服务器", async () => {
@@ -306,30 +216,6 @@ describe("tools api", () => {
     expect(result.authType).toBe("bearer");
   });
 
-  it("getMcpWorkspaceSelection 获取工作区选择", async () => {
-    vi.mocked(get).mockResolvedValueOnce(sampleWorkspaceSelection);
-
-    const result = await getMcpWorkspaceSelection();
-
-    expect(get).toHaveBeenCalledWith("/mcp/workspace");
-    expect(result).toBe(sampleWorkspaceSelection);
-  });
-
-  it("getMcpCapabilityWorkspaceSelection 获取能力验收有效工作区", async () => {
-    vi.mocked(get).mockResolvedValueOnce({
-      rootPath: "/managed/tool-lab/workspace",
-      source: "managed",
-    });
-
-    const result = await getMcpCapabilityWorkspaceSelection();
-
-    expect(get).toHaveBeenCalledWith("/mcp/tool-lab/workspace");
-    expect(result).toEqual({
-      rootPath: "/managed/tool-lab/workspace",
-      source: "managed",
-    });
-  });
-
   it("getMcpManagedCapabilityWorkspaceSelection 获取隔离验收工作区", async () => {
     vi.mocked(get).mockResolvedValueOnce({
       rootPath: "/managed/tool-lab/workspace",
@@ -374,11 +260,9 @@ describe("tools api", () => {
     };
     vi.mocked(post)
       .mockResolvedValueOnce(run)
-      .mockResolvedValueOnce(run)
       .mockResolvedValueOnce({ handle: run.handle, reset: true });
 
     await expect(createMcpToolLabBrowserRun()).resolves.toEqual(run);
-    await expect(getMcpToolLabBrowserRun(run.handle)).resolves.toEqual(run);
     await expect(resetMcpToolLabBrowserRun(run.handle)).resolves.toEqual({
       handle: run.handle,
       reset: true,
@@ -387,14 +271,21 @@ describe("tools api", () => {
     expect(post).toHaveBeenNthCalledWith(1, "/mcp/tool-lab/browser-runs");
     expect(post).toHaveBeenNthCalledWith(
       2,
-      "/mcp/tool-lab/browser-runs/status",
-      { handle: run.handle },
-    );
-    expect(post).toHaveBeenNthCalledWith(
-      3,
       "/mcp/tool-lab/browser-runs/reset",
       { handle: run.handle },
     );
+  });
+
+  it("uses only the native capability endpoints for image settings", async () => {
+    const payload = { baseUrl: "https://example.invalid/v1", modelId: "gpt-image-1" };
+    await getImageGenerationConfig();
+    await saveImageGenerationConfig(payload);
+    await setImageGenerationEnabled(false);
+    await getImageReadiness();
+    expect(get).toHaveBeenCalledWith("/mcp/image-generation/config");
+    expect(put).toHaveBeenCalledWith("/mcp/image-generation/config", payload);
+    expect(put).toHaveBeenCalledWith("/mcp/image-generation/enabled", { enabled: false });
+    expect(get).toHaveBeenCalledWith("/mcp/image-generation/readiness");
   });
 
   it("getMcpWebSearchConfig 获取搜索配置", async () => {
@@ -414,17 +305,6 @@ describe("tools api", () => {
 
     expect(put).toHaveBeenCalledWith("/mcp/web-search/config", input);
     expect(result).toBe(sampleWebSearchConfig);
-  });
-
-  it("selectMcpWorkspaceRoot 选择工作区根目录", async () => {
-    vi.mocked(post).mockResolvedValueOnce(sampleWorkspaceSelection);
-
-    const result = await selectMcpWorkspaceRoot("/workspace");
-
-    expect(post).toHaveBeenCalledWith("/mcp/workspace/select", {
-      rootPath: "/workspace",
-    });
-    expect(result).toBe(sampleWorkspaceSelection);
   });
 
   it("getMcpTools 获取 Agent 可见 MCP 工具列表", async () => {

@@ -120,10 +120,10 @@ describe("deterministic-first capability resolution cascade", () => {
   it("makes deterministic BM25 lookup available without vector infrastructure", () => {
     const capabilities = [
       doc({
-        capabilityId: "news_research",
+        capabilityId: "web_research",
         domain: "web_search",
         tags: ["news", "headline"],
-        description: "Search the local news cache.",
+        description: "Search public web news sources.",
       }),
       doc({ capabilityId: "read", description: "Read workspace files." }),
     ];
@@ -134,7 +134,7 @@ describe("deterministic-first capability resolution cascade", () => {
       minScore: 0.5,
     });
 
-    expect(result.candidates[0]?.capabilityId).toBe("news_research");
+    expect(result.candidates[0]?.capabilityId).toBe("web_research");
     expect(result.confident).toBe(true);
   });
 
@@ -248,13 +248,13 @@ describe("deterministic-first capability resolution cascade", () => {
         tags: ["terminal"],
       }),
       doc({
-        capabilityId: "mail_reading",
+        capabilityId: "fixture_document_reading",
         domain: "read",
         tags: ["inbox"],
-        description: "zephyrix mailbox reader",
+        description: "zephyrix document reader",
       }),
     ];
-    const semanticResolver = vi.fn(async () => "mail_reading");
+    const semanticResolver = vi.fn(async () => "fixture_document_reading");
 
     const result = await resolveCapabilityCascade({
       query: "zephyrix terminal alpha beta",
@@ -264,7 +264,7 @@ describe("deterministic-first capability resolution cascade", () => {
     });
 
     expect(result.path).toBe("semantic");
-    expect(result.selectedCapabilityId).toBe("mail_reading");
+    expect(result.selectedCapabilityId).toBe("fixture_document_reading");
     expect(result.trace.domainHint).toBe("terminal");
     expect(result.trace.selectedDomain).toBe("read");
     expect(result.trace.wrongDomainRecovered).toBe(true);

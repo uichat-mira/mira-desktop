@@ -3,7 +3,7 @@
 Status: Current
 Protocol: V1 Settled
 Owner: chat / runtime / desktop
-Last verified: 2026-07-24
+Last verified: 2026-12-20
 Layer: raw-source
 Module: SKILL
 Feature: SkillDiscovery
@@ -13,6 +13,8 @@ Related:
   - ./README.md
   - ./skill-context-design.md
   - ./skill-package-runtime-contract.md
+
+> AGT-091.2-A：备孕评估、报告生成和 MiraDocs 专属包已退役。旧安装副本不得进入 Pi 原生目录。
 
 ## Purpose
 
@@ -64,11 +66,11 @@ canonical 两级目录下，一级目录名是分类真相源。`SKILL.md` 中�
 例如：
 
 ```text
-办公效率/
-  pptx/
-    SKILL.md                  <- 唯一 Skill：pptx
-    reference/
-      pptx-swarm.md           <- Resource，不是 Skill
+内容创作/
+  wechat-article-layout/
+    SKILL.md                  <- 唯一顶级技能
+    references/
+      dark-mode-mapping.md           <- Resource，不是 Skill
       internal-helper/
         SKILL.md              <- 即使存在，也不得成为独立 Skill
 ```
@@ -76,19 +78,13 @@ canonical 两级目录下，一级目录名是分类真相源。`SKILL.md` 中�
 这条边界防止：
 
 - reference/helper 误显示成 Skill；
-- internal helper 被 Agent Matcher 直接命中；
+- 内部辅助文件出现在模型的技能目录中；
 - scripts/runtime 说明文件污染 Catalog；
 - 一个 Package 因内部目录产生多个“幽灵 Skill”。
 
 ## 3. Public exposure gate
 
-进入 `SkillRegistry` 意味着该 Skill 可能同时进入：
-
-```text
-Skills Catalog
-+
-SkillMatcher / Agent SkillContext
-```
+管理目录与 Durable 目录都从安装根发现包，分别处理目录展示与对话资格。仅显式调用的技能可以在管理端可见，但不进入普通请求的模型目录。
 
 必须保持：
 
@@ -157,114 +153,11 @@ _<anything>
 
 即使内部文件写了 `visibility: public`，也不得绕过目录边界进入 Registry。
 
-## 5. 当前源码 Skill 迁移状态
+## 5. 当前边界
 
-2026-07-24 已将现有非 built-in 用户可见源码 Skill 迁入 canonical 两级目录：
+内置注册项以 `registry.ts` 为准。其他公开源码包遵循分类目录和可见性规则。已退役的 Office 技能不随包分发。暂停或退役的身份由 `availability.ts` 排除。前端隐藏仅改变展示。
 
-```text
-内容创作/
-  black-mirror-writer/
-  deep-interview/
-
-工程研发/
-  product-critic/
-
-健康/
-  fertility-assessment/
-```
-
-这些 Skill 的公开 manifest 均显式声明：
-
-```yaml
-visibility: public
-```
-
-`fertility-assessment` 的报告生成属于同一个 Skill 的内部阶段：
-
-```text
-健康/fertility-assessment/
-  SKILL.md
-  references/
-    assessment-framework.md
-    report-contract.md
-```
-
-不得再创建独立公开 `fertility-report` Skill。
-
-## 6. Built-in 兼容边界
-
-当前明确 built-in：
-
-```text
-docx
-xlsx
-pdf
-pptx
-```
-
-它们由 `registry.ts` 明确注册，因此 V1 允许暂时保留源码根目录平铺结构。
-
-该兼容只属于明确 built-in，不扩展给普通用户 Skill 或 helper。
-
-## 7. PPTX / pptx-swarm
-
-`pptx-swarm` 不是独立用户 Skill。
-
-正确结构：
-
-```text
-pptx/
-  SKILL.md
-  reference/
-    pptx-swarm.md
-```
-
-普通 PPT 与 20+ 页 / 多份 / 批量 PPT 都保持：
-
-```text
-primary Skill = pptx
-```
-
-需要长演示策略时按需披露 `pptx-swarm` reference。
-
-不得同时存在两个顶级可匹配 Skill：
-
-```text
-pptx
-pptx-swarm
-```
-
-## 8. Agent exposure invariant
-
-必须保持：
-
-```text
-Filesystem content
-  != Public Skill
-
-SKILL.md exists
-  != Registry eligible
-
-Registry eligible
-  -> Catalog visible
-  -> Matcher eligible
-```
-
-安全边界发生在：
-
-```text
-SkillScanner
-  ↓ layout + public eligibility
-SkillRegistry
-  ↓
-Catalog + Matcher
-```
-
-**内部 Skill / helper 必须在进入 Registry 之前被过滤。**
-
-禁止依赖前端隐藏卡片解决 Agent 暴露问题；前端隐藏不会改变 `SkillMatcher` 候选集合。
-
-## 9. Current implementation anchors
+## 6. Current implementation anchors
 
 - `server/src/skills/context/scanner.ts`
   - canonical 两级目录发现；
@@ -278,10 +171,10 @@ Catalog + Matcher
   - legacy 本地用户包编辑时迁移。
 - `server/src/skills/registry.ts`
   - 明确 built-in Skill 集合。
-- `server/src/skills/context/provider.ts`
-  - Agent 只从 `SkillRegistry.listAvailable()` 获取匹配候选。
+- `server/src/agent/durable-runtime/skill.ts`
+  - 对话目录使用 installedSkillEntries，结合运行时资格生成可读取范围。
 
-## 10. Hard Rules
+## 7. Hard Rules
 
 1. 源码用户 Skill 必须使用 `<category>/<skill-id>/SKILL.md`。
 2. 一个二级 Skill 目录 = 一个 Catalog 卡片 = 一个 Registry Manifest。
@@ -293,5 +186,3 @@ Catalog + Matcher
 8. 用户新安装 Skill 必须写入 `<user-skills-root>/<category>/<skill-id>`。
 9. 用户 `visibility: internal/private/hidden` 必须优先阻断。
 10. 前端隐藏不是安全边界；内部 Skill 必须在 Scanner -> Registry 之前过滤。
-11. `pptx-swarm` 只能作为 `pptx` 的按需 reference。
-12. `fertility-report` 只能作为 `fertility-assessment` 的内部报告阶段，不得作为独立公开 Skill。

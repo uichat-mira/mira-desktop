@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterAll, test } from "vitest";
 import Fastify from "fastify";
-import { createAccessToken, initializeAuthDatabase } from "@/db/auth.db";
+import { createLocalLoginAccessToken, initializeAuthDatabase } from "@/db/auth.db";
 import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeKnowledgeBaseDatabase } from "@/db/knowledge-base.db";
 import { initializeModelConfigDatabase } from "@/db/model-config.db";
@@ -48,7 +48,7 @@ test("role routes support create list update delete", async () => {
     role: "user",
     isActive: true,
   });
-  const token = createAccessToken({
+  const token = createLocalLoginAccessToken({
     id: user.id,
     username: user.username,
     role: user.role,

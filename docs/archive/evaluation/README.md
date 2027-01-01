@@ -1,7 +1,7 @@
 ---
-status: current
+status: archived
 owner: docs / evaluation
-last_verified: 2026-07-31
+last_verified: 2026-12-21
 layer: historical
 module: Evaluation
 feature: EvaluationArchive
@@ -18,13 +18,15 @@ related:
 
 # Evaluation 历史归档
 
+> Evaluation 已于 2026-12-09 随旧 RAG 与冗余工具工作台退役（提交 `03581bd20`）。本目录与 `docs/evaluation/**` 都只作历史资料；当前没有 Evaluation 产品能力。
+
 本目录保存 Evaluation 当前真相建立前的原始文档。
 
-归档不是删除，而是阻止六月的薄总览继续回答当前评测包、运行恢复和指标算法问题。
+归档不是删除，而是阻止六月的薄总览继续回答退役前的评测包、运行恢复和指标算法问题。
 
-## 当前文档
+## 原当前文档（均已退役）
 
-请优先阅读：
+以下页面记录退役前的合同，现在只作历史参考：
 
 - [[EVALUATION_CURRENT_TRUTH]]；
 - [[evaluation/README]]；
@@ -53,4 +55,4 @@ related:
 - Markdown weighted score 是否属于 Runtime；
 - Dataset 是否有生命周期管理。
 
-这些问题必须使用当前真相和代码核验。
+这些问题在退役前应使用当时的当前真相和代码核验；现在 Evaluation 已退役，不再有当前评测合同。

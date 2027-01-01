@@ -7,6 +7,12 @@ Layer: product-runtime
 Module: Forge
 Canonical: true
 
+## 从哪里开始
+
+- 对话中邀请本机 CLI 或追问原会话，见 [UChat 与 CLI](FORGE_CURRENT_CONTRACT.md#uchat-主会话调用本机-cli)。无需创建淬行项目。
+- Mira 调度原生成员与 OpenCode 并行工作，见 [后台派工与回报](../AGENT_CURRENT_TRUTH.md#派工与回报)。
+- 维护工程项目、任务来源和 Builder 时，继续阅读下文。
+
 ## Purpose
 
 淬行（Forge）是 UIChat Mira 内的工程执行控制域。

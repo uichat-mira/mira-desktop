@@ -1,0 +1,22 @@
+{
+  "name": "Supabase",
+  "logo": "supabase.svg",
+  "homepage": "https://supabase.com/docs/guides/ai-tools/mcp",
+  "category": "database",
+  "description": {
+    "zh": "在指定的 Supabase 项目中查看表结构并执行只读 SQL 调试。请把 <PROJECT_REF> 换成项目引用后再添加；预设固定 read_only=true 并只启用 database、docs。",
+    "en": "Inspect schemas and run read-only SQL debugging in one Supabase project. Replace <PROJECT_REF> before adding; the preset fixes read_only=true and enables only database and docs."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Supabase",
+  "mcpServers": {
+    "Supabase": {
+      "url": "https://mcp.supabase.com/mcp?project_ref=<PROJECT_REF>&read_only=true&features=database,docs",
+      "auth": "oauth",
+      "oauth": {
+        "scope": "projects:read database:read"
+      }
+    }
+  }
+}

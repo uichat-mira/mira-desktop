@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 // Thin HTTP/SSE client for driving a running Mira backend.
 //
 // This intentionally reuses the existing product control surface:
 //   POST /login                       -> JWT
 //   POST /chat-workspaces             -> workspace bound to a fixture root
-//   POST /threads                     -> agent-enabled thread
-//   POST /proxy/chat/:provider        -> streaming agent turn (SSE)
+//   POST /threads                     -> conversation thread
+//   POST /proxy/chat/default          -> streaming agent turn (SSE)
 //   GET  /agent/runs/:runId           -> run state polling
 //   POST /agent/runs/:runId/approve   -> approval resume
 //   POST /agent/runs/:runId/cancel    -> cancel
@@ -98,9 +99,9 @@ export const createClient = ({ baseUrl, fetchImpl = fetch }) => {
       return request("DELETE", `/chat-workspaces/${workspaceId}`);
     },
 
-    async createThread({ title, workspaceId, agentEnabled = true }) {
+    async createThread({ title, workspaceId }) {
       const payload = await request("POST", "/threads", {
-        body: { title, workspaceId, agentEnabled },
+        body: { title, workspaceId },
       });
       return payload.data;
     },
@@ -134,16 +135,16 @@ export const createClient = ({ baseUrl, fetchImpl = fetch }) => {
      *
      * `onEvent` receives every decoded frame `{ type, ... }` verbatim.
      * Returns `{ finishReason, runId, events }` where `runId` is taken from the
-     * first execution-node frame that carries `details.runId` (server assigns it).
+     * Durable binding frame assigned by the server.
      */
     async streamChatTurn(
-      { threadId, messages, provider, agentEnabled = true, signal, timeoutMs },
+      { threadId, messages, provider, signal, timeoutMs },
       { onEvent } = {},
     ) {
       if (typeof provider !== "string" || !provider.trim()) {
         throw new MiraHttpError("streamChatTurn requires an explicit provider");
       }
-      const providerPath = encodeURIComponent(provider);
+      if (provider !== "default") throw new MiraHttpError("Only the default Durable route is available");
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(new Error("stream timeout")),
@@ -160,16 +161,16 @@ export const createClient = ({ baseUrl, fetchImpl = fetch }) => {
       let finishReason = null;
 
       try {
-        const response = await fetchImpl(`${root}/proxy/chat/${providerPath}`, {
+        const response = await fetchImpl(`${root}/proxy/chat/default`, {
           method: "POST",
           headers: withAuth({ "content-type": "application/json" }),
-          body: JSON.stringify({ id: threadId, agentEnabled, messages }),
+          body: JSON.stringify({ id: threadId, clientRequestId: randomUUID(), messages }),
           signal: controller.signal,
         });
         if (!response.ok || !response.body) {
           const text = await response.text().catch(() => "");
           throw new MiraHttpError(
-            `POST /proxy/chat/${providerPath} failed with HTTP ${response.status}`,
+            `POST /proxy/chat/default failed with HTTP ${response.status}`,
             { status: response.status, body: text },
           );
         }
@@ -201,11 +202,11 @@ export const createClient = ({ baseUrl, fetchImpl = fetch }) => {
                 }
                 events.push(event);
                 if (
-                  event.type === "data-execution-node" &&
+                  event.type === "data-durable-binding" &&
                   !runId &&
-                  typeof event.data?.details?.runId === "string"
+                  typeof event.data?.runId === "string"
                 ) {
-                  runId = event.data.details.runId;
+                  runId = event.data.runId;
                 }
                 if (event.type === "finish") finishReason = event.finishReason ?? null;
                 onEvent?.(event);

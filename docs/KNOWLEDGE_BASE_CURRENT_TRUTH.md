@@ -1,25 +1,24 @@
 ---
-status: current
+status: superseded
 owner: knowledge-base / runtime
 last_verified: 2026-07-31
 layer: wiki
 module: KnowledgeBase
 feature: KnowledgeBaseRuntimeTruth
-doc_type: current-snapshot
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ATLAS_CURRENT_TRUTH.md
 related:
-  - knowledge-base/README.md
-  - knowledge-base/api.md
-  - knowledge-base/backend-schema.md
-  - knowledge-base/rag-runtime.md
-  - PROVIDER_CURRENT_TRUTH.md
-  - CURRENT_PRODUCT_TRUTH.md
+  - ATLAS_CURRENT_TRUTH.md
+  - atlas/README.md
   - archive/knowledge-base/README.md
 ---
 
 # UIChat Mira Knowledge Base 当前真相
 
-> 本页只记录 `dev` 当前可由代码和现有回归核对的知识库、索引与 RAG 事实。评测系统是相邻模块，不由本页重新定义。
+> **已退役（2026-12-21）**：旧 Knowledge Base / RAG 已停止执行；本页仅保留为历史合同，不再描述当前能力。当前知识系统为 Atlas（知屿），见 [[ATLAS_CURRENT_TRUTH]]。
+
+> 以下内容记录 2026-07-31 的旧实现。旧 Knowledge Base 的路由、service、桌面工作台与 RAG 执行链已移除；旧表只作历史保留，不迁移到 Atlas。
 
 ## 1. 结论先说
 
@@ -414,11 +413,7 @@ Main Agent 在 Planner 选择 `retrieve` 时读取线程绑定的 knowledgeBaseI
 
 ### 企业集成
 
-strict MicroApp `knowledge_query` 当前支持 `wecom.smart_robot`。
-
-AccessPoint binding 保存 knowledgeBaseId，外部文本问题通过 third-party RAG adapter 执行完整 RAG 并返回文本回复。
-
-缺失或无效 knowledgeBaseId 当前会回退默认知识库。
+企微智能机器人通过 Pi Channel 使用会话。历史知识库绑定不授予访问权限。
 
 ## 12. 删除与失效
 
@@ -522,7 +517,6 @@ Mira 当前没有承诺：
 - `server/src/services/rag-pipeline.ts`；
 - `server/src/services/rag-nodes/`；
 - `server/src/agent/nodes/retrieve.ts`；
-- `server/src/microapps/apps/knowledge-query.microapp.ts`。
 
 主要回归分布在：
 

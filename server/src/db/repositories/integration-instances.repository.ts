@@ -3,7 +3,7 @@ import { getDb, getSqlite } from "../index";
 import { integrationInstances, wecomSettings } from "../schema";
 import { decryptSecret, encryptSecret } from "@/utils/crypto.js";
 
-export type IntegrationProvider = "wecom" | "lark" | "dingtalk";
+export type IntegrationProvider = "wecom" | "lark" | "dingtalk" | "qq";
 
 export type IntegrationInstanceRecord = {
   id: string;

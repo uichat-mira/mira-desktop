@@ -1,12 +1,13 @@
 ---
-status: current
+status: superseded
 owner: evaluation / runtime
 last_verified: 2026-07-31
 layer: runtime
 module: Evaluation
 feature: EvaluationRunRuntime
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: README.md
 related:
   - ../EVALUATION_CURRENT_TRUTH.md
   - README.md
@@ -17,6 +18,8 @@ related:
 ---
 
 # Evaluation Runtime
+
+> **Evaluation 已退役（2026-12-09，提交 03581bd20）**：本页仅保留为历史合同，不再描述当前能力。当前状态见 [[evaluation/README]]。
 
 ## 1. 文档范围
 

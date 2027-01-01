@@ -8,12 +8,13 @@ feature: MarkdownWorkspace
 doc_type: historical
 canonical: false
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
-  - README.md
+  - ../ATLAS_CURRENT_TRUTH.md
   - ../archive/knowledge-base/README.md
 ---
 
 # Markdown 工作空间能力评估（已退役）
+
+> **历史说明（2026-12-21）**：旧 Knowledge Base / RAG 与本 Markdown Workspace 评估均不再是当前能力；当前知识系统见 [[ATLAS_CURRENT_TRUTH]]。
 
 这份页面原本是一项设计评估，讨论“不入库的 Markdown 文件工作模式”。它不是当前 Knowledge Base Runtime，也没有因为文档位于 `knowledge-base/` 目录就自动成为已实现能力。
 

@@ -1,22 +1,22 @@
 ---
-status: current
+status: superseded
 owner: knowledge-base / runtime
 last_verified: 2026-07-31
 layer: raw-source
 module: KnowledgeBase
 feature: RagRuntime
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../ATLAS_CURRENT_TRUTH.md
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
   - README.md
-  - api.md
-  - backend-schema.md
-  - ../PROVIDER_CURRENT_TRUTH.md
-  - ../AGENT_CURRENT_TRUTH.md
+  - ../archive/knowledge-base/README.md
 ---
 
 # RAG Runtime
+
+> **已退役（2026-12-21）**：旧 RAG 执行链已移除，本页仅作历史参考。当前知识系统见 [[ATLAS_CURRENT_TRUTH]]；Atlas 检索与 MCP 边界见该页。
 
 ## 1. 文档范围
 
@@ -318,24 +318,9 @@ agentRetrieveRunnable = retrieveOnlyRunnable
 
 影响属于延迟、成本与观测语义，不会直接改变最终 sources 的读取方式。本轮文档不修 Runtime。
 
-## 11. External MicroApp 接入
+## 11. 企业微信
 
-`knowledge_query` MicroApp：
-
-- supportedAccessPoints：`wecom.smart_robot`；
-- binding 必须选择 knowledgeBaseId；
-- 空问题返回 no_reply；
-- 通过 `thirdPartyRagAdapter.answer` 调用非流式完整 RAG；
-- 返回单条文本。
-
-External adapter 对无效或缺失 knowledgeBaseId 的行为与 Chat 不同：它会回退默认知识库。
-
-因此：
-
-```text
-Chat thread RAG missing KB
-!= External knowledge_query missing KB
-```
+机器人接入见[企业微信与 Pi Channel](../../server/src/integrations/wecom/README.md)。历史绑定不参与问答。
 
 ## 12. Provider 依赖
 

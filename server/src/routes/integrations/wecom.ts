@@ -16,12 +16,7 @@ import {
   sendWecomRobotTextMessage,
   sendWecomRobotTestMessageByCapability,
 } from "@/integrations/wecom/robot.js";
-import { hasWecomSmartRobotConfig } from "@/integrations/wecom/config.js";
-import {
-  getSmartRobotStatus,
-  startWecomSmartRobot,
-  stopWecomSmartRobot,
-} from "@/integrations/wecom/smart-robot.js";
+import { robotOwner } from "@/integrations/wecom/smart-robot.js";
 
 const wecomRoute: FastifyPluginAsync = async (app) => {
   app.addHook("preHandler", requireAuth);
@@ -92,6 +87,7 @@ const wecomRoute: FastifyPluginAsync = async (app) => {
     },
     routeHandler("Failed to get WeCom status", async (request) => {
       const config = resolveWecomConfig();
+      const smartRobot = app.wecomRobots.status(robotOwner(request));
       const binding = wecomIdentityBindingsRepository.getByUserId(
         request.authUser!.id,
       );
@@ -103,9 +99,9 @@ const wecomRoute: FastifyPluginAsync = async (app) => {
           hasAppSecret: Boolean(config.appSecret),
           hasContactsSecret: Boolean(config.contactsSecret),
           hasRobotWebhook: Boolean(config.robotWebhookUrl),
-          hasSmartRobot: hasWecomSmartRobotConfig(),
+          hasSmartRobot: smartRobot.enabled,
         },
-        smartRobot: getSmartRobotStatus(),
+        smartRobot,
         binding: binding
           ? {
               bound: true,
@@ -294,8 +290,8 @@ const wecomRoute: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    routeHandler("Failed to get WeCom smart robot status", async () =>
-      success(getSmartRobotStatus()),
+    routeHandler("Failed to get WeCom smart robot status", async (request) =>
+      success(app.wecomRobots.status(robotOwner(request))),
     ),
   );
 
@@ -329,8 +325,8 @@ const wecomRoute: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    routeHandler("Failed to start WeCom smart robot", async () =>
-      success(await startWecomSmartRobot()),
+    routeHandler("Failed to start WeCom smart robot", async (request) =>
+      success(await app.wecomRobots.start(robotOwner(request))),
     ),
   );
 
@@ -364,8 +360,8 @@ const wecomRoute: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    routeHandler("Failed to stop WeCom smart robot", async () =>
-      success(stopWecomSmartRobot()),
+    routeHandler("Failed to stop WeCom smart robot", async (request) =>
+      success(await app.wecomRobots.stop(robotOwner(request))),
     ),
   );
 

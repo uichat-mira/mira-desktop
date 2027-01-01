@@ -1,6 +1,9 @@
 # DOCX Skill 当前实现
 
-Status: Current
+Status: Superseded
+
+> 旧版实现记录。文档能力现由[文枢内置 MCP](../architecture/builtin-mcp.md)提供。通用技能目录见 [Skill](../skill/README.md)。
+
 Owner: chat / runtime / microapp
 Last verified: 2026-07-23
 Layer: raw-source
@@ -122,7 +125,7 @@ Create / Review 后应通过现有公开 Read 路径重新打开产物，确认�
 - `server/src/skills/docx/SKILL.md`
 - `server/src/skills/docx/references/office-runtime-reference.md`
 - `server/src/skills/registry.ts`
-- `server/src/mcp/tools/office-document.tool.ts`
+- `server/src/tools/native/office-document.tool.ts`
 - `server/src/agent/nodes/prepare-context.ts`
 - `server/src/microapps/office-suite/contract.ts`
 - `server/src/microapps/office-suite/runtime.ts`

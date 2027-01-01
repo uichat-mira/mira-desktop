@@ -1,0 +1,18 @@
+{
+  "name": "Hugging Face Hub",
+  "logo": "huggingface.svg",
+  "homepage": "https://huggingface.co/docs/hub/en/agents-mcp",
+  "category": "research",
+  "description": {
+    "zh": "查询公开的模型、数据集、Model Card 和许可证，用于开源模型调研。不包含推理、Jobs 或私有仓库。",
+    "en": "Look up public models, datasets, model cards and licenses for open-model research. Inference, Jobs and private repositories are not included."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Hugging Face",
+  "mcpServers": {
+    "Hugging Face Hub": {
+      "url": "https://huggingface.co/mcp"
+    }
+  }
+}

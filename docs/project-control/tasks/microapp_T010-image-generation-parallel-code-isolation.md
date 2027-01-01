@@ -10,7 +10,7 @@ doc_type: task-card
 canonical: true
 related:
   - docs/project-control/project-control-ledger.md
-  - docs/microapp/image-generation-microapp-poc.md
+  - docs/archive/microapp/image-generation-microapp-poc.md
   - docs/microapp/README.md
   - docs/project-control/tasks/microapp_T100-image-generation-shared-registry-and-seed.md
   - docs/project-control/tasks/microapp_T101-image-generation-server-domain-core.md

@@ -1,40 +1,55 @@
 import fs from "node:fs";
 import path from "node:path";
+import { archiveOwner, macGitBinary, selectTarget, sha256File, verifyEntries, windowsToolHashes } from "./terminal-runtime-contract.mjs";
 
-const requiredComponents = ["node", "npm", "npx", "git", "uv", "ripgrep"];
-
-export function stageTerminalDevRuntime({ artifactsRoot, destinationRoot }) {
-  const sourceNodeRoot = path.join(artifactsRoot, "node-runtime");
-  const sourceTerminalRoot = path.join(artifactsRoot, "terminal-runtime");
-  const sourceManifestPath = path.join(sourceTerminalRoot, "manifest.json");
-  for (const requiredPath of [sourceNodeRoot, sourceTerminalRoot, sourceManifestPath]) {
-    if (!fs.existsSync(requiredPath)) {
-      throw new Error(`Missing prepared Terminal Dev Runtime input: ${requiredPath}`);
+export function verifyManifest(root, plan) {
+  const file = path.join(root, "terminal-runtime", "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (manifest.version !== 1 || manifest.platform !== plan.platform ||
+      manifest.architecture !== plan.architecture ||
+      JSON.stringify(manifest.pathOrder) !== JSON.stringify(plan.pathOrder)) {
+    throw new Error("Runtime manifest does not match " + plan.target);
+  }
+  verifyEntries(plan, root);
+  for (const [name, relative] of Object.entries(plan.paths)) {
+    const entry = manifest.components?.[name];
+    const npm = name === "npm" || name === "npx";
+    const source = plan.components[archiveOwner(name)];
+    if (entry?.component !== name || entry.runtimePath !== relative ||
+        entry.architecture !== plan.architecture || !entry.version || !entry.license || !entry.licenseUrl ||
+        (npm ? entry.version !== manifest.components.npm.version : entry.version !== source.version) ||
+        entry.sourceUrl !== source.url || entry.archiveSha256 !== source.sha256) {
+      throw new Error("Invalid runtime manifest component: " + name);
+    }
+    if (name === "bash") {
+      for (const [resource, hash] of Object.entries(windowsToolHashes(plan, root))) {
+        if (entry.files?.[resource] !== hash) throw new Error("Windows tool checksum mismatch: " + resource);
+      }
+    }
+    if (name === "git" && plan.platform === "darwin" &&
+        entry.binarySha256 !== sha256File(path.join(root, macGitBinary))) {
+      throw new Error("Git binary checksum mismatch");
+    }
+    if (sha256File(path.join(root, relative)) !== entry.runtimeSha256) {
+      throw new Error("Runtime checksum mismatch: " + name);
     }
   }
-
-  const destinationNodeRoot = path.join(destinationRoot, "node-runtime");
-  const destinationTerminalRoot = path.join(destinationRoot, "terminal-runtime");
-  fs.rmSync(destinationNodeRoot, { recursive: true, force: true });
-  fs.rmSync(destinationTerminalRoot, { recursive: true, force: true });
-  fs.mkdirSync(destinationRoot, { recursive: true });
-  fs.cpSync(sourceNodeRoot, destinationNodeRoot, { recursive: true });
-  fs.cpSync(sourceTerminalRoot, destinationTerminalRoot, { recursive: true });
-
-  const manifest = JSON.parse(
-    fs.readFileSync(path.join(destinationTerminalRoot, "manifest.json"), "utf8"),
-  );
-  for (const componentName of requiredComponents) {
-    const component = manifest.components?.[componentName];
-    if (!component?.runtimePath) {
-      throw new Error(`Staged runtime manifest is missing component: ${componentName}`);
-    }
-    const executablePath = path.resolve(destinationRoot, component.runtimePath);
-    if (!fs.existsSync(executablePath)) {
-      throw new Error(`Staged ${componentName} executable is missing: ${executablePath}`);
-    }
-  }
-
-  console.log(`Staged shared Node and Terminal Dev Runtime: ${destinationRoot}`);
   return manifest;
+}
+
+export function stageTerminalDevRuntime({ artifactsRoot, destinationRoot, plan = selectTarget() }) {
+  const marker = path.join(destinationRoot, "terminal-runtime", "manifest.json");
+  fs.rmSync(marker, { force: true });
+  verifyManifest(artifactsRoot, plan);
+  try {
+    for (const name of ["node-runtime", "terminal-runtime"]) {
+      const dest = path.join(destinationRoot, name);
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.cpSync(path.join(artifactsRoot, name), dest, { recursive: true, verbatimSymlinks: true });
+    }
+    return verifyManifest(destinationRoot, plan);
+  } catch (error) {
+    fs.rmSync(marker, { force: true });
+    throw error;
+  }
 }

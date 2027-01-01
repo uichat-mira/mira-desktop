@@ -1,9 +1,9 @@
 import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { getDefaultSkillRegistry } from "./scanner.js";
 import type {
   LoadedSkillResource,
-  SkillContent,
   SkillManifest,
   SkillResource,
   SkillResourceKind,
@@ -18,13 +18,6 @@ const DISCLOSABLE_DIRECTORIES: Record<string, SkillResourceKind> = {
   examples: "example",
   script: "script",
   scripts: "script",
-};
-
-const stripFrontmatter = (raw: string) => {
-  const normalized = raw.replace(/^\uFEFF/, "");
-  if (!normalized.startsWith("---")) return normalized.trim();
-  const match = /^---\s*\r?\n[\s\S]*?\r?\n---\s*\r?\n?/.exec(normalized);
-  return match ? normalized.slice(match[0].length).trim() : normalized.trim();
 };
 
 const toUriPath = (value: string) => value.split(path.sep).join("/");
@@ -58,23 +51,6 @@ const walkFiles = async (root: string, current = ""): Promise<string[]> => {
 };
 
 export class SkillLoader {
-  private contentCache = new Map<string, SkillContent>();
-  private resourceCache = new Map<string, LoadedSkillResource>();
-
-  async loadContent(manifest: SkillManifest): Promise<SkillContent> {
-    const cacheKey = `${manifest.id}@${manifest.version}`;
-    const cached = this.contentCache.get(cacheKey);
-    if (cached) return { manifest: { ...cached.manifest }, body: cached.body };
-
-    const raw = await fs.readFile(manifest.entry, "utf8");
-    const content: SkillContent = {
-      manifest: { ...manifest },
-      body: stripFrontmatter(raw),
-    };
-    this.contentCache.set(cacheKey, content);
-    return { manifest: { ...content.manifest }, body: content.body };
-  }
-
   async listResources(manifest: SkillManifest): Promise<SkillResource[]> {
     const skillRoot = path.dirname(manifest.entry);
     const files = await walkFiles(skillRoot);
@@ -100,9 +76,6 @@ export class SkillLoader {
     if (input.resource.skillId !== input.manifest.id) {
       throw new Error(`Skill resource ${input.resource.uri} does not belong to ${input.manifest.id}`);
     }
-    const cached = this.resourceCache.get(input.resource.uri);
-    if (cached) return { ...cached };
-
     const prefix = `skill://${input.manifest.id}/`;
     if (!input.resource.uri.startsWith(prefix)) {
       throw new Error(`Invalid skill resource URI: ${input.resource.uri}`);
@@ -115,25 +88,21 @@ export class SkillLoader {
       throw new Error(`Skill resource escapes package root: ${input.resource.uri}`);
     }
 
-    const loaded: LoadedSkillResource = {
+    return {
       ...input.resource,
       content: await fs.readFile(resolved, "utf8"),
     };
-    this.resourceCache.set(input.resource.uri, loaded);
-    return { ...loaded };
   }
+}
 
-  invalidate(skillId: string) {
-    for (const key of this.contentCache.keys()) {
-      if (key.startsWith(`${skillId}@`)) this.contentCache.delete(key);
-    }
-    for (const [uri, resource] of this.resourceCache.entries()) {
-      if (resource.skillId === skillId) this.resourceCache.delete(uri);
-    }
-  }
-
-  invalidateAll() {
-    this.contentCache.clear();
-    this.resourceCache.clear();
-  }
+// Non-Durable reads must still resolve an advertised resource in the registry.
+export async function loadSkillResource({ skillId, uri }: { skillId: string; uri: string }) {
+  const registry = getDefaultSkillRegistry();
+  await registry.ensureLoaded();
+  const manifest = registry.get(skillId);
+  if (!manifest) throw new Error(`Unknown skill: ${skillId}`);
+  const loader = new SkillLoader();
+  const resource = (await loader.listResources(manifest)).find(item => item.uri === uri);
+  if (!resource) throw new Error(`Unknown skill resource: ${uri}`);
+  return loader.loadResource({ manifest, resource });
 }

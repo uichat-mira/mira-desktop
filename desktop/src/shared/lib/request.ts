@@ -1,5 +1,4 @@
 import axios, {
-  AxiosInstance,
   AxiosRequestConfig,
   AxiosResponse,
   InternalAxiosRequestConfig,

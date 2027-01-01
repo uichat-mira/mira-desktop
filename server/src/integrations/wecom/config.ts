@@ -89,12 +89,7 @@ export const resolveWecomConfig = (): ResolvedWecomConfig => {
       stored.smartRobotSecret ||
       process.env.WECOM_SMART_ROBOT_SECRET?.trim() ||
       "",
-    smartRobotKnowledgeBaseId:
-      normalizeString(smartRobotCapability?.knowledgeBaseId) ||
-      normalizeString(smartRobotConfig.knowledgeBaseId) ||
-      stored.smartRobotKnowledgeBaseId ||
-      process.env.WECOM_SMART_ROBOT_KNOWLEDGE_BASE_ID?.trim() ||
-      "",
+    smartRobotKnowledgeBaseId: "",
     smartRobotReplyMode:
       process.env.WECOM_SMART_ROBOT_REPLY_MODE?.trim() === "send"
         ? "send"
@@ -117,14 +112,4 @@ export const hasWecomContactsConfig = () => {
 export const hasWecomRobotConfig = () => {
   const config = resolveWecomConfig();
   return Boolean(config.robotWebhookUrl);
-};
-
-export const hasWecomSmartRobotConfig = () => {
-  const config = resolveWecomConfig();
-  return Boolean(config.smartRobotBotId && config.smartRobotSecret);
-};
-
-export const resolveWecomSmartRobotKnowledgeBaseId = () => {
-  const config = resolveWecomConfig();
-  return config.smartRobotKnowledgeBaseId.trim() || null;
 };

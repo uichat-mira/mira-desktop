@@ -1,5 +1,5 @@
 import { getSqlite } from "../../index.js";
-import type { ToolInvocation, ToolTrace, ToolInvocationEvent } from "@/mcp/core/definitions.js";
+import type { ToolInvocation, ToolTrace, ToolInvocationEvent } from "@/tools/core/definitions.js";
 
 const ensureInvocationTable = () => {
   const sqlite = getSqlite();

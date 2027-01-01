@@ -1,16 +1,17 @@
+import { isThreadAccessError, remoteMessage } from "./access.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { linkScheduleThreads } from "@/schedules/thread-links";
+import { createDesktopThread } from "@/services/role-selection";
 import { threadService } from "@/services/thread.service";
-import { logFilesService } from "@/services/log-files.service.js";
-import { managedMediaCleanupService } from "@/services/managed-media-cleanup.service.js";
+import { registerStorageRoutes } from "./storage.routes.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import {
   success,
   THREAD_NOT_FOUND_MESSAGE,
 } from "@/utils/index.js";
-import { notFound, routeHandler } from "@/utils/route-errors.js";
-import { isThreadAccessError } from "./access.js";
+import { badRequest, forbidden, notFound, routeHandler } from "@/utils/route-errors.js";
 import { threadRouteSchemas } from "./schemas.js";
 import type {
   ChatWorkspaceMutationBody,
@@ -37,7 +38,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
           sortBy: request.query.sortBy,
           sortOrder: request.query.sortOrder,
         };
-        return success(threadService.listThreads(filters));
+        return success(linkScheduleThreads(request, threadService.listThreads(filters)));
       } catch (err) {
         if (isThreadAccessError(err)) {
           throw notFound(THREAD_NOT_FOUND_MESSAGE, { cause: err });
@@ -47,28 +48,50 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     }),
   );
 
-  app.get<{ Params: { id: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { limit?: number; beforeMessageId?: string };
+  }>(
     "/threads/:id",
     { schema: threadRouteSchemas.getThread },
     routeHandler("Failed to get thread", async (request) => {
       const userId = request.authUser!.id;
-      const result = threadService.getThreadById(request.params.id, userId);
+      const { limit, beforeMessageId } = request.query;
+      if (limit === undefined && beforeMessageId !== undefined) {
+        throw badRequest("beforeMessageId requires limit");
+      }
+      const result = limit === undefined
+        ? threadService.getThreadById(request.params.id, userId)
+        : threadService.getThreadHistoryPage(request.params.id, userId, limit, beforeMessageId);
       if (!result) {
         throw notFound(THREAD_NOT_FOUND_MESSAGE);
       }
-      return success(result);
+      if (request.remoteDevice || request.cloudRemoteCaller) {
+        result.messages = result.messages.map(remoteMessage);
+        return success(result);
+      }
+      return success(linkScheduleThreads(request, [result])[0]);
     }),
   );
 
-  app.post<{ Body: ThreadMutationBody }>(
+  app.post<{ Body: ThreadMutationBody & { roleRevisionId?: string | null } }>(
     "/threads",
     { schema: threadRouteSchemas.createThread },
     routeHandler("Failed to create thread", async (request) => {
       const userId = request.authUser!.id;
-      const result = threadService.createThread({
-        userId,
-        ...request.body,
-      });
+      if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
+      if (request.body.temporary) {
+        if (request.remoteDevice || request.cloudRemoteCaller) throw forbidden("Temporary chat is local");
+        if (request.body.workspaceId || request.body.roleId || request.body.contextSummary || request.body.toolApprovalThreshold)
+          throw badRequest("Temporary chat cannot inherit context");
+      }
+      const { roleRevisionId, ...settings } = request.body;
+      const local = !request.remoteDevice && !request.cloudRemoteCaller && !settings.temporary;
+      if (!local && roleRevisionId != null) throw forbidden("Version selection requires a local conversation");
+      const result = local
+        ? createDesktopThread({ ...settings, userId }, roleRevisionId)
+        : threadService.createThread({ ...settings, userId });
       return success(result, "Thread created");
     }),
   );
@@ -90,6 +113,8 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
           "[thread] update thread request received",
         );
 
+        if ((request.remoteDevice || request.cloudRemoteCaller) && (request.body.agentExecutionStrength !== undefined || request.body.toolApprovalThreshold !== undefined)) throw forbidden("Remote callers cannot configure Agent execution settings");
+      if (typeof request.body.knowledgeBaseId === "string") throw badRequest("Legacy knowledge-base binding has been retired");
         const result = threadService.updateThread(
           request.params.id,
           userId,
@@ -190,31 +215,7 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
     }),
   );
 
-  app.delete(
-    "/threads/history",
-    { schema: threadRouteSchemas.cleanupThreads },
-    routeHandler("Failed to clean conversation threads", async (request) => {
-      const threadResult = threadService.cleanupThreads(request.authUser!.id);
-      const logResult = await logFilesService.clearLogs();
-      const mediaResult = await managedMediaCleanupService.clear();
-      const clearedLogBytes = logResult.clearedFiles.reduce(
-        (total, file) => total + file.previousSize,
-        0,
-      );
-      const cleanupMessage =
-        threadResult.failedThreads > 0 || threadResult.failedAgentWorkspaces > 0
-          ? "Conversation cleanup completed with failures; user Workspaces were not changed"
-          : "Conversations, private Agent workspaces, server logs, and media cleaned; user Workspaces were not changed";
-      return success(
-        {
-          ...threadResult,
-          clearedLogBytes,
-          media: mediaResult,
-        },
-        cleanupMessage,
-      );
-    }),
-  );
+  registerStorageRoutes(app);
 
   app.delete<{ Params: { id: string } }>(
     "/threads/:id",
@@ -238,10 +239,10 @@ export const registerThreadRoutes = async (app: FastifyInstance) => {
 
   app.post<{
     Params: { id: string };
-    Body: { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    Body: { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
   }>("/threads/:id/media", { schema: threadRouteSchemas.attachChatMedia }, routeHandler("Failed to attach chat media", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as { messageId: string; taskId: string; mediaType: "audio" | "image"; absolutePath: string; mimeType: string };
+    const body = request.body as { messageId: string; taskId: string; mediaType: "audio"; absolutePath: string; mimeType: string };
     const thread = threadService.getThreadById(params.id, request.authUser!.id);
     if (!thread) throw notFound(THREAD_NOT_FOUND_MESSAGE);
     return success(await chatMediaService.attach({ threadId: params.id, ...body }), "Chat media attached");

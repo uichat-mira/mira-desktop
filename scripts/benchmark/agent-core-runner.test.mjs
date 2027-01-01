@@ -208,8 +208,8 @@ test("runRepetition excludes workspace/thread setup from benchmark elapsed time"
     },
     async streamChatTurn(_input, { onEvent }) {
       onEvent?.({
-        type: "data-execution-node",
-        data: { details: { runId: "run-1" } },
+        type: "data-durable-binding",
+        data: { runId: "run-1" },
       });
       await delay(5);
       return { runId: "run-1", finishReason: "stop", events: [] };
@@ -270,8 +270,8 @@ test("waiting_user follow-up stays non-blocking so cancel control remains live",
       streamCount += 1;
       const runId = streamCount === 1 ? "run-1" : "run-2";
       onEvent?.({
-        type: "data-execution-node",
-        data: { details: { runId } },
+        type: "data-durable-binding",
+        data: { runId },
       });
 
       if (streamCount === 1) {
@@ -358,13 +358,16 @@ test("resolveSelection requires an explicit provider and never falls back to def
   );
 });
 
-test("HTTP client routes a chat turn through the selected provider", async () => {
+test("HTTP client sends a stable request ID and reads the Durable binding", async () => {
   const seen = [];
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    assert.ok(payload.clientRequestId);
+    assert.equal("agentEnabled" in payload, false);
     seen.push(String(url));
     const body = new ReadableStream({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+        controller.enqueue(new TextEncoder().encode('data: {"type":"data-durable-binding","data":{"runId":"r1"}}\n\ndata: [DONE]\n\n'));
         controller.close();
       },
     });
@@ -376,12 +379,13 @@ test("HTTP client routes a chat turn through the selected provider", async () =>
     };
   };
   const client = createClient({ baseUrl: "http://127.0.0.1:9999", fetchImpl });
-  await client.streamChatTurn({
+  const result = await client.streamChatTurn({
     threadId: "thread-provider",
-    provider: "provider-x",
+    provider: "default",
     messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
   });
-  assert.deepEqual(seen, ["http://127.0.0.1:9999/proxy/chat/provider-x"]);
+  assert.equal(result.runId, "r1");
+  assert.deepEqual(seen, ["http://127.0.0.1:9999/proxy/chat/default"]);
 });
 
 test("HTTP client refuses a chat turn without an explicit provider", async () => {
@@ -508,7 +512,7 @@ test("completed-trigger follow-up starts a second AgentRun", async (t) => {
     async streamChatTurn(_input, { onEvent }) {
       streamCount += 1;
       const runId = "run-" + streamCount;
-      onEvent?.({ type: "data-execution-node", data: { details: { runId } } });
+      onEvent?.({ type: "data-durable-binding", data: { runId } });
       return { runId, finishReason: "stop", events: [] };
     },
     async getRun(runId) { return { status: "completed", terminalReason: "completed", id: runId }; },
@@ -640,7 +644,7 @@ test("follow-up without runId obeys runner safety bound", async (t) => {
     async streamChatTurn({ signal }, { onEvent }) {
       streamCount += 1;
       if (streamCount === 1) {
-        onEvent?.({ type: "data-execution-node", data: { details: { runId: "run-1" } } });
+        onEvent?.({ type: "data-durable-binding", data: { runId: "run-1" } });
         return { runId: "run-1", finishReason: "stop", events: [] };
       }
       return new Promise((resolve, reject) => {

@@ -1,7 +1,7 @@
 import { createAssistantTextStream } from "@/services/chat-stream-events.js";
 import { getErrorMessage } from "@/utils/errors.js";
 
-class ThinkTagFilter {
+export class ThinkTagFilter {
   private buffer = "";
   private inThink = false;
 
@@ -26,6 +26,7 @@ class ThinkTagFilter {
         const lastOpen = this.buffer.toLowerCase().lastIndexOf("<");
         const suffix = lastOpen >= 0 ? this.buffer.slice(lastOpen).toLowerCase() : "";
         const holdsOpeningPrefix =
+          lastOpen >= 0 &&
           (suffix.startsWith("<think") || "<think".startsWith(suffix)) &&
           !suffix.includes(">");
         const safeLength = holdsOpeningPrefix ? lastOpen : this.buffer.length;

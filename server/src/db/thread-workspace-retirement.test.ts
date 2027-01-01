@@ -33,7 +33,7 @@ afterEach(() => {
   root = "";
 });
 
-test("migrates legacy Workdir artifact and AgentRun ownership onto frozen workspace roots", () => {
+test("migrates structural Workdir artifact references without rewriting historical Run input", () => {
   root = getTestArtifactDir(
     "workspace-retirement",
     `${process.pid}-${Date.now()}`,
@@ -239,24 +239,12 @@ test("migrates legacy Workdir artifact and AgentRun ownership onto frozen worksp
   const migratedRun = sqlite
     .prepare("SELECT runtime_input_json FROM agent_runs WHERE id = ?")
     .get(runId) as { runtime_input_json: string };
-  const migratedInput = JSON.parse(migratedRun.runtime_input_json) as Record<
-    string,
-    unknown
-  >;
-  assert.equal(migratedInput.workspaceRoot, privateRoot);
-  assert.equal("conversationWorkdir" in migratedInput, false);
-  assert.equal("conversationWorkdirOutputs" in migratedInput, false);
-  assert.deepEqual(migratedInput.workspaceOutputs, [
-    { sourceRelativePath: "report.txt", lifecycle: "final" },
-  ]);
-
-  const checkpoint = migratedInput.checkpoint as Record<string, unknown>;
-  assert.equal("conversationWorkdirOutputs" in checkpoint, false);
-  assert.deepEqual(checkpoint.workspaceOutputs, [
-    { sourceRelativePath: "report.txt", lifecycle: "final" },
-  ]);
+  // Old Run JSON is archival data. Startup must not re-interpret obsolete
+  // workspace declarations or manufacture a native workspace owner.
+  assert.equal(migratedRun.runtime_input_json, JSON.stringify(runtimeInput));
 
   // Migration is idempotent after the old domain is gone.
   initializeThreadDatabase();
   assert.equal(hasSqliteTable(sqlite, "conversation_workdirs"), false);
+  assert.deepEqual(sqlite.prepare("SELECT runtime_input_json FROM agent_runs WHERE id = ?").get(runId), migratedRun);
 });

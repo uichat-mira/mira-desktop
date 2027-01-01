@@ -15,6 +15,7 @@ type DropdownMenuItemData = {
   selected?: boolean;
   tone?: "default" | "danger";
   children?: DropdownMenuItemData[];
+  panel?: React.ReactNode;
 };
 
 type DropdownMenuProps = {
@@ -24,6 +25,8 @@ type DropdownMenuProps = {
   align?: "start" | "center" | "end";
   side?: "top" | "right" | "bottom" | "left";
   sideOffset?: number;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 const contentClassName =
@@ -51,10 +54,11 @@ function MenuItem({
     ? "bg-surface-secondary"
     : "";
 
-  if (item.children?.length) {
+  if (item.panel || item.children?.length) {
     return (
       <DropdownMenuPrimitive.Sub>
         <DropdownMenuPrimitive.SubTrigger
+          onPointerLeave={item.panel ? event => event.preventDefault() : undefined}
           disabled={item.disabled}
           className={`${itemClassName} ${itemToneClassName} ${itemSelectedClassName}`}
           title={item.title ?? item.label}
@@ -65,6 +69,7 @@ function MenuItem({
             ) : null}
             <span className="truncate">{item.label}</span>
           </span>
+          {item.trailingText && <span className="ml-auto max-w-[min(12rem,42vw)] truncate text-[13px] text-text-secondary">{item.trailingText}</span>}
           <ChevronRight className="h-4 w-4 shrink-0 text-icon-tertiary" />
         </DropdownMenuPrimitive.SubTrigger>
 
@@ -73,9 +78,11 @@ function MenuItem({
             sideOffset={8}
             alignOffset={-4}
             collisionPadding={12}
-            className={submenuContentClassName}
+            className={item.panel ? submenuContentClassName + " flex min-w-0 flex-col p-0" : submenuContentClassName}
+            style={item.panel ? { width: "min(320px, var(--radix-dropdown-menu-content-available-width))", maxHeight: "min(340px, var(--radix-dropdown-menu-content-available-height))" } : undefined}
+            onEscapeKeyDown={event => { if (event.isComposing) event.preventDefault(); }}
           >
-            {item.children.map((child) => (
+            {item.panel ?? item.children?.map((child) => (
               <MenuItem key={child.id} item={child} onSelect={onSelect} />
             ))}
           </DropdownMenuPrimitive.SubContent>
@@ -113,9 +120,11 @@ export default function DropdownMenu({
   align = "start",
   side = "bottom",
   sideOffset = 8,
+  open,
+  onOpenChange,
 }: DropdownMenuProps) {
   return (
-    <DropdownMenuPrimitive.Root modal={false}>
+    <DropdownMenuPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenuPrimitive.Trigger asChild>
         {trigger}
       </DropdownMenuPrimitive.Trigger>

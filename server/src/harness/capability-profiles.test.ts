@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveHarnessCapabilityProfiles } from "./capability-profiles.js";
-import type { ToolDefinition } from "../mcp/core/definitions.js";
+import type { ToolDefinition } from "../tools/core/definitions.js";
 
 const createDefinition = (
   id: string,
@@ -182,7 +182,7 @@ describe("resolveHarnessCapabilityProfiles", () => {
     ]);
   });
 
-  it("maps web, local news, and mail research to distinct governed tools", () => {
+  it("maps public web research to its governed tool", () => {
     const profiles = resolveHarnessCapabilityProfiles([
       {
         id: "web_search",
@@ -195,35 +195,11 @@ describe("resolveHarnessCapabilityProfiles", () => {
         tags: ["search", "web"],
         capabilities: { sideEffect: "network", requiresApproval: false },
       },
-      {
-        id: "news_search",
-        title: "News Search",
-        description: "local news search",
-        domain: "web_search",
-        source: "internal",
-        mode: "sync",
-        inputSchema: {},
-        tags: ["news", "local-news"],
-        capabilities: { sideEffect: "none", requiresApproval: false },
-      },
-      {
-        id: "mail_query",
-        title: "Mail Query",
-        description: "mail",
-        domain: "mail",
-        source: "internal",
-        mode: "sync",
-        inputSchema: {},
-        tags: ["mail"],
-        capabilities: { sideEffect: "network", requiresApproval: false },
-      },
     ]);
 
     expect(profiles).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: "web", preferredToolId: "web_search" }),
-        expect.objectContaining({ id: "news_research", preferredToolId: "news_search" }),
-        expect.objectContaining({ id: "mail_reading", preferredToolId: "mail_query" }),
       ]),
     );
   });
@@ -245,17 +221,9 @@ describe("resolveHarnessCapabilityProfiles", () => {
     const profiles = resolveHarnessCapabilityProfiles([
       ...atomicToolIds.map((toolId) => createDefinition(toolId)),
       createDefinition("browser_assert"),
-      createDefinition("browser_attached_look"),
-      createDefinition("browser_attached_browse"),
-      createDefinition("browser_attached_act"),
-      createDefinition("browser_attached_transfer"),
     ]);
 
     const browser = profiles.find((profile) => profile.id === "browser");
-    const attached = profiles.find(
-      (profile) => profile.id === "browser_attached",
-    );
-
     expect(profiles.some((profile) => profile.id === "browser_computer_use")).toBe(
       false,
     );
@@ -264,7 +232,6 @@ describe("resolveHarnessCapabilityProfiles", () => {
         id: "browser",
         domain: "browser_action",
         source: "internal",
-        disclosureToolIds: [],
         supportingToolIds: expect.arrayContaining([
           "browser_navigate",
           "browser_snapshot",
@@ -280,7 +247,7 @@ describe("resolveHarnessCapabilityProfiles", () => {
           "browser_tab_select",
         ]),
         workbench: {
-          label: "智控",
+          label: "Playwright",
           description: expect.any(String),
           order: 50,
           icon: "mouse-pointer",
@@ -303,42 +270,6 @@ describe("resolveHarnessCapabilityProfiles", () => {
       ]),
     );
 
-    expect(attached).toEqual(
-      expect.objectContaining({
-        id: "browser_attached",
-        title: "Attached Browser",
-        domain: "browser_action",
-        source: "internal",
-        preferredToolId: "browser_attached_look",
-        supportingToolIds: [
-          "browser_attached_look",
-          "browser_attached_browse",
-          "browser_attached_act",
-          "browser_attached_transfer",
-        ],
-        workbench: {
-          label: "触界",
-          description: expect.any(String),
-          order: 60,
-          icon: "globe",
-        },
-      }),
-    );
-    expect(attached?.tags).toEqual(
-      expect.arrayContaining([
-        "attached-browser",
-        "current-browser",
-        "authenticated-session",
-        "当前浏览器",
-        "已登录",
-      ]),
-    );
-    expect(attached?.supportingToolIds).not.toEqual(
-      expect.arrayContaining(["browser_assert"]),
-    );
-    expect(browser?.supportingToolIds).not.toEqual(
-      expect.arrayContaining(["browser_attached_look"]),
-    );
   });
 
   it("keeps web search and fetch independent from the browser profile", () => {

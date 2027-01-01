@@ -1,0 +1,18 @@
+{
+  "name": "Gitee",
+  "logo": "gitee.svg",
+  "homepage": "https://gitee.com/oschina/mcp-gitee",
+  "category": "development",
+  "description": {
+    "zh": "搜索 Gitee（码云）公开仓库。在配置中加入私人令牌后，还可读取代码、Issue 与拉取请求；匿名仅支持公开搜索。",
+    "en": "Search public Gitee repositories. Add a personal access token in the config to read code, issues and pull requests; anonymous access only covers public search."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Gitee",
+  "mcpServers": {
+    "Gitee": {
+      "url": "https://api.gitee.com/mcp"
+    }
+  }
+}

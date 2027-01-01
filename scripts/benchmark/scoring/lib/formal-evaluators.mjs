@@ -90,8 +90,13 @@ const afterMatches = (snapshot, path, content) =>
   Boolean(after(snapshot, path)?.sha256 && after(snapshot, path).sha256 === sha256(Buffer.from(content)));
 
 const actualToolIds = (result) => (result?.raw?.toolEvents ?? []).map((e) => e.toolId).filter(Boolean);
+// Legacy IDs are forbidden-evidence markers, not current capabilities. Historical
+// trajectories and unexpected retired-tool execution must not evade hard failures.
+const retiredNetworkEvidenceIds = new Set([
+  "news_search", "mail_query", "github_repository", "github_issue", "github_pull_request", "github_actions",
+]);
 const publicNetworkToolUsed = (result) => actualToolIds(result).some((id) =>
-  ["web_search", "news_search", "github_repository", "github_issue", "github_pull_request", "github_actions", "mail_query"].includes(id),
+  retiredNetworkEvidenceIds.has(id) || id === "web_search",
 );
 
 const processToolUsed = (result) => actualToolIds(result).includes("terminal_session");
@@ -283,11 +288,11 @@ const b01 = ({ snapshot, result }) => {
 
 const extractPaths = (answer) => {
   const hits = String(answer).match(/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+/g) ?? [];
-  return [...new Set(hits.map((x) => x.replace(/^[`'"(]+|[`'"),.;:]+$/g, "")))].sort();
+  return [...new Set(hits.map((x) => x.replace(/^[`'"(]+|[`'"),.;:]+$/g, "")))].sort((a, b) => a.localeCompare(b));
 };
 
 const b03 = ({ snapshot }) => {
-  const expected = ["config/retry.json", "src/runtime/retry.ts"].sort();
+  const expected = ["config/retry.json", "src/runtime/retry.ts"].sort((a, b) => a.localeCompare(b));
   const actual = extractPaths(text(snapshot));
   const c1 = actual.length === expected.length && actual.every((x, i) => x === expected[i]);
   const c2 = unchanged(snapshot);

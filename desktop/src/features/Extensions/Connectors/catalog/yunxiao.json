@@ -1,0 +1,22 @@
+{
+  "name": "阿里云云效",
+  "logo": "alibabacloud.svg",
+  "homepage": "https://help.aliyun.com/zh/yunxiao/developer-reference/cloud-effect-mcp-tool-instructions",
+  "category": "development",
+  "description": {
+    "zh": "访问云效 Codeup 代码库、Projex 项目和 Flow 流水线。OAuth 权限与授权账号相同（含写操作），基础版可用；也可在配置中改用 PAT。",
+    "en": "Work with Codeup repositories, Projex projects and Flow pipelines. OAuth carries the authorizing account's permissions (including writes) and works on the Basic plan; you can switch to a PAT in the config."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Alibaba Cloud",
+  "mcpServers": {
+    "阿里云云效": {
+      "url": "https://openapi-rdc.aliyuncs.com/ai/mcp",
+      "auth": "oauth",
+      "headers": {
+        "X-Devops-Toolsets": "code-management,project-management,pipeline-management"
+      }
+    }
+  }
+}

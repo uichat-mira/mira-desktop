@@ -1,19 +1,21 @@
 ---
-status: current
+status: historical
 owner: project-owner
 last_verified: 2026-07-10
 layer: project-control
 module: ProjectControl
 feature: TtsStudioRuntimeDebt
 doc_type: decision
-canonical: true
+canonical: false
 related:
-  - docs/microapp/tts-studio-runtime-notes.md
+  - docs/speech/README.md
   - docs/developments/defect-log.md
   - server/src/services/tts-ref-audio-storage.service.ts
   - server/src/microapps/tts/index.ts
   - server/src/routes/microapps/tts/index.ts
 ---
+
+> 2026-12-18 参考音频入口已退役，历史数据保留。以下为原决策记录。
 
 # TD-TTS-02 TTS 音频持久化可见性缺口
 

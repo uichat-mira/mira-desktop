@@ -1,20 +1,22 @@
 ---
-status: current
+status: superseded
 owner: knowledge-base / runtime
 last_verified: 2026-07-31
 layer: raw-source
 module: KnowledgeBase
 feature: BackendSchema
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../ATLAS_CURRENT_TRUTH.md
 related:
-  - ../KNOWLEDGE_BASE_CURRENT_TRUTH.md
+  - ../ATLAS_CURRENT_TRUTH.md
   - README.md
-  - api.md
-  - rag-runtime.md
+  - ../archive/knowledge-base/README.md
 ---
 
 # Knowledge Base 后端 Schema
+
+> **已退役（2026-12-21）**：旧 Knowledge Base / RAG 表只在历史数据中保留，当前知识系统使用独立的 Atlas 数据库与 schema。当前事实见 [[ATLAS_CURRENT_TRUTH]]。
 
 ## 1. 文档范围
 

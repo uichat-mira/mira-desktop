@@ -1,0 +1,126 @@
+{
+  "source": "lark-cli skills list/read",
+  "cliVersion": "1.0.101",
+  "excluded": [
+    "lark-base",
+    "lark-doc"
+  ],
+  "skills": [
+    {
+      "name": "lark-approval",
+      "files": 17,
+      "sha256": "3e4759ccc93c47898f4b1adb63dedb5deef533f8b32075dd1fa6df3ab6d941d1"
+    },
+    {
+      "name": "lark-apps",
+      "files": 37,
+      "sha256": "60f83e9357b9e49be5f4fc14029fc8e1721998309ea4e1752645157857727e33"
+    },
+    {
+      "name": "lark-attendance",
+      "files": 1,
+      "sha256": "5a9ec68daf7f299e24a25da2032127c7e0d044af75e1d49e58aa1c0f572cfc53"
+    },
+    {
+      "name": "lark-calendar",
+      "files": 15,
+      "sha256": "6e038421c282776d797e68cb28b28768773229a3d83363112a513eb67fd84be7"
+    },
+    {
+      "name": "lark-contact",
+      "files": 4,
+      "sha256": "233c6816b89d5a8d51dc71b571f6289ae7697fbb7b10b2493ba206c33b44c7bc"
+    },
+    {
+      "name": "lark-drive",
+      "files": 61,
+      "sha256": "68f90feee42e604735b097d6cea0b13105bc761d09c7f3e51c7b4d06e95e56ec"
+    },
+    {
+      "name": "lark-event",
+      "files": 9,
+      "sha256": "f1a54e2ed5d35b29f2c686ed5804eb88e6bb59854387a2bd4c98ec5e70f45b9b"
+    },
+    {
+      "name": "lark-im",
+      "files": 61,
+      "sha256": "dd96e9f3aabe42f2e28b41fb89ca0c5671d687baed4faff48a62ef9320ce1e98"
+    },
+    {
+      "name": "lark-mail",
+      "files": 31,
+      "sha256": "292df24cf5ffbd8344b62f9147561fba941f6ec7bbd76b8118e24ce06eef7e3b"
+    },
+    {
+      "name": "lark-markdown",
+      "files": 6,
+      "sha256": "c515bc373ba6c754adb2b381d848f002fe19d85a892593d77fd2cb6384fc48b8"
+    },
+    {
+      "name": "lark-meeting",
+      "files": 29,
+      "sha256": "d7d5d0634bd9746f14de1e1bb72f69d6e0c9fc65a10adb8f1ddbd9686911cb46"
+    },
+    {
+      "name": "lark-note",
+      "files": 1,
+      "sha256": "047dd2e3ce6b6830077697ea0ae59af9992e52117740d0b964f078089d02b3af"
+    },
+    {
+      "name": "lark-okr",
+      "files": 27,
+      "sha256": "365bddc364cc8cca537e4e9b1cfed57e6f7d09620c0922efafb6d656e2e1118c"
+    },
+    {
+      "name": "lark-openapi-explorer",
+      "files": 1,
+      "sha256": "1a13eed0f329c0494fee2ea36e6a6e705a61fc0cdf727d5b987a75cf7f7d844c"
+    },
+    {
+      "name": "lark-shared",
+      "files": 7,
+      "sha256": "fb03b175fac6a3484ff3c782b055b85e1b8dc749c7409ad7b40b7ba1543d763a"
+    },
+    {
+      "name": "lark-sheets",
+      "files": 21,
+      "sha256": "04f4952532e42e0fadd8d11972a7b71a8983e9e6057d2726ae857c12db262242"
+    },
+    {
+      "name": "lark-skill-maker",
+      "files": 1,
+      "sha256": "d0bd390f3d927b0e5a9227a65c8262c818381dcf1e989889e0a9311fff24797f"
+    },
+    {
+      "name": "lark-slides",
+      "files": 43,
+      "sha256": "ca7efc06e202420ad5c9b67625b942f073b8224ec210e3f28d16a9f86dc6b464"
+    },
+    {
+      "name": "lark-task",
+      "files": 19,
+      "sha256": "51fe9a0e94f6b866ff5c97e972d1efe00eb89cd37305eca051f600b315e46875"
+    },
+    {
+      "name": "lark-whiteboard",
+      "files": 24,
+      "sha256": "cb2ea7793407abbb431566aaa0328179c441adb9fc4067645c43eb307c773fdb"
+    },
+    {
+      "name": "lark-wiki",
+      "files": 14,
+      "sha256": "23a67afaba6d553c9fb001584998978b758e5bf79bed8a5d0bf0278add1f2ba9"
+    },
+    {
+      "name": "lark-workflow-meeting-summary",
+      "files": 1,
+      "sha256": "3d6ee1b791d4aae1c2e497aabe490d43a316f701de31bd3b6a5b923173a4b5a3"
+    },
+    {
+      "name": "lark-workflow-standup-report",
+      "files": 1,
+      "sha256": "5aa8f5263f9d8f2a5cdb96e98e0c925a8b18c46127c392e349d326eb858def43"
+    }
+  ],
+  "totalFiles": 431
+}

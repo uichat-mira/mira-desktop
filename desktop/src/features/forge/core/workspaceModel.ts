@@ -3,6 +3,7 @@ import type {
   ForgeInspectorData,
   ForgeMainThreadEvent,
   ForgeRepositoryTask,
+  ForgeTask as ForgeRuntimeTask,
 } from "@/shared/api/forge/types";
 import type {
   ForgeBuilderResultHandoff,
@@ -151,30 +152,41 @@ const mapMessages = (
     return [];
   });
 
-const runtimeBatchForTask = (
-  batches: ForgeBatch[],
-  taskId: string,
-) => {
-  const matching = newest(
-    batches.filter((batch) =>
-      batch.tasks.some((task) => task.id === taskId),
-    ),
-  );
-  return (
-    matching.find((batch) => batch.status !== "integrated") ??
-    matching[0] ??
-    null
-  );
+type TaskEntry = {
+  repositoryTask?: ForgeRepositoryTask;
+  batch?: ForgeBatch;
+  runtimeTask?: ForgeRuntimeTask;
 };
 
+function preferredBatch(candidate: ForgeBatch, current: ForgeBatch) {
+  if ((candidate.status === "integrated") !== (current.status === "integrated")) {
+    return candidate.status !== "integrated";
+  }
+  return candidate.updatedAt.localeCompare(current.updatedAt) > 0;
+}
+
+// Map insertion order keeps repository tasks first and appends runtime-only IDs once.
+export function indexForgeTasks(project: ForgeProjectData | null) {
+  const tasks = new Map<string, TaskEntry>();
+  if (!project) return tasks;
+  for (const repositoryTask of project.taskSource?.tasks ?? []) {
+    tasks.set(repositoryTask.id, { repositoryTask });
+  }
+  for (const batch of project.batches) {
+    for (const runtimeTask of batch.tasks) {
+      const current = tasks.get(runtimeTask.id);
+      if (current?.batch && !preferredBatch(batch, current.batch)) continue;
+      tasks.set(runtimeTask.id, { repositoryTask: current?.repositoryTask, batch, runtimeTask });
+    }
+  }
+  return tasks;
+}
+
 const mapTask = (
-  repositoryTask: ForgeRepositoryTask | null,
   taskId: string,
+  { repositoryTask, batch, runtimeTask }: TaskEntry,
   projectData: ForgeProjectData,
 ): ForgeTask => {
-  const batch = runtimeBatchForTask(projectData.batches, taskId);
-  const runtimeTask =
-    batch?.tasks.find((task) => task.id === taskId) ?? null;
   const readiness = batch
     ? projectData.readiness.find((item) => item.batchId === batch.id)
     : null;
@@ -225,25 +237,8 @@ const mapTask = (
   };
 };
 
-const mapTasks = (projectData: ForgeProjectData): ForgeTask[] => {
-  const repositoryTasks = projectData.taskSource?.tasks ?? [];
-  const repositoryById = new Map(
-    repositoryTasks.map((task) => [task.id, task]),
-  );
-  const runtimeIds = projectData.batches.flatMap((batch) =>
-    batch.tasks.map((task) => task.id),
-  );
-  const ids = [
-    ...new Set([
-      ...repositoryTasks.map((task) => task.id),
-      ...runtimeIds,
-    ]),
-  ];
-
-  return ids.map((taskId) =>
-    mapTask(repositoryById.get(taskId) ?? null, taskId, projectData),
-  );
-};
+const mapTasks = (projectData: ForgeProjectData): ForgeTask[] =>
+  Array.from(indexForgeTasks(projectData), ([id, entry]) => mapTask(id, entry, projectData));
 
 const mapRuntimes = (
   projectData: ForgeProjectData,

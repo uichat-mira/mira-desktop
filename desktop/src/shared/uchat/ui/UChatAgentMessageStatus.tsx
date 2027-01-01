@@ -10,7 +10,7 @@ import type { UChatAgentUIController } from "./UChatAgentControls";
 type AgentMessageMetadata = {
   status?: "waiting_approval" | "blocked" | "completed" | "failed";
   runId?: string;
-  pendingApproval?: { toolId?: string; reason?: string };
+  pendingApproval?: { id?: string; toolId?: string; reason?: string };
   blockedReason?: string | null;
   terminalReason?: string | null;
   errorMessage?: string | null;
@@ -54,6 +54,11 @@ export function UChatAgentMessageStatus({
     return null;
   }
 
+  const approval = metadata.pendingApproval;
+  const cloud = approval?.toolId?.startsWith("mcp:mira-id-");
+  // A restored history row has only a placeholder until the local Run
+  // endpoint returns the operation and recipient for this exact approval.
+  const awaitingDetails = cloud && (!approval?.reason || approval.reason === "The tool requires your approval.");
   const currentPendingAction =
     pendingAction && pendingAction.runId === metadata.runId
       ? pendingAction.action
@@ -81,13 +86,14 @@ export function UChatAgentMessageStatus({
           };
 
   const runAction = async (action: "approve" | "reject", runId: string) => {
+    const approvalId = metadata.pendingApproval?.id;
     setActionError(null);
     setPendingAction({ runId, action });
     try {
       if (action === "approve") {
-        await controller?.onApprove?.(runId);
+        await (approvalId ? controller?.onApprove?.(runId, approvalId) : controller?.onApprove?.(runId));
       } else {
-        await controller?.onReject?.(runId);
+        await (approvalId ? controller?.onReject?.(runId, approvalId) : controller?.onReject?.(runId));
       }
     } catch (error) {
       setActionError({
@@ -108,6 +114,8 @@ export function UChatAgentMessageStatus({
 
   return (
     <div
+      data-uchat-approval-id={metadata.status === "waiting_approval" ? metadata.pendingApproval?.id : undefined}
+      tabIndex={metadata.status === "waiting_approval" ? -1 : undefined}
       className={`inline-flex max-w-full items-start gap-2 rounded-2xl px-3 py-2.5 text-sm ${tone.containerClassName}`}
     >
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -119,7 +127,7 @@ export function UChatAgentMessageStatus({
               ? t("chat.thread.agent.failedTitle")
               : t("chat.thread.agent.waitingApprovalTitle")}
         </div>
-        <div className={`mt-1 break-words text-xs ${tone.detailClassName}`}>
+        <div className={`mt-1 whitespace-pre-wrap break-words text-xs ${tone.detailClassName}`}>
           {metadata.status === "blocked"
             ? metadata.blockedReason ??
               metadata.errorMessage ??
@@ -136,7 +144,7 @@ export function UChatAgentMessageStatus({
               variant="primary"
               size="sm"
               className="min-w-[4.5rem] justify-center"
-              disabled={currentPendingAction !== null}
+              disabled={currentPendingAction !== null || awaitingDetails}
               onClick={() => {
                 void runAction("approve", metadata.runId as string);
               }}

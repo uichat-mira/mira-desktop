@@ -1,0 +1,19 @@
+{
+  "name": "Cloudflare",
+  "logo": "cloudflare.png",
+  "homepage": "https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
+  "category": "infrastructure",
+  "description": {
+    "zh": "查询域名配置，管理 DNS、Workers 和 R2 等云资源。",
+    "en": "Inspect domain settings and manage DNS, Workers and R2 resources."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Cloudflare",
+  "mcpServers": {
+    "Cloudflare": {
+      "url": "https://mcp.cloudflare.com/mcp",
+      "auth": "oauth"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { trimSeparator } from "@ui-chat-mira/core";
 import { createHash } from "node:crypto";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
 import {
@@ -6,7 +7,7 @@ import {
   type HarnessInvocationRecord,
 } from "@/harness/invocations.js";
 import { resolveHarnessToolExposure } from "@/harness/exposure.js";
-import { initializeHarnessRuntime } from "@/mcp/bootstrap.js";
+import { initializeHarnessRuntime } from "@/harness/runtime.js";
 import {
   resolveCoreCapabilityScope,
   resolveCoreCapabilityToolIds,
@@ -16,16 +17,16 @@ import type {
   ToolInvocationFailureCode,
   ToolInvocationEvent,
   ToolDefinition,
-} from "@/mcp/core/definitions.js";
+} from "@/tools/core/definitions.js";
 import {
   claimInvocationApproval,
   finalizeClaimedInvocationApproval,
   resolveInvocationApproval,
-} from "@/mcp/core/invocations.js";
-import { mcpBadRequest, mcpNotFound } from "@/mcp/core/errors.js";
+} from "@/tools/core/invocations.js";
+import { mcpBadRequest, mcpNotFound } from "@/tools/core/errors.js";
 import { getHarnessLlmContentText } from "@/harness/llm-content.js";
-import { evaluateInvocationApproval } from "@/mcp/core/permissions.js";
-import { validateInvocationArgs } from "@/mcp/core/schema.js";
+import { evaluateInvocationApproval } from "@/tools/core/permissions.js";
+import { validateInvocationArgs } from "@/tools/core/schema.js";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment.js";
 import {
   remoteThreadWorkspaceService,
@@ -199,9 +200,7 @@ const toModelToolName = (toolId: string) => {
   }
 
   const readable =
-    toolId
-      .replace(/[^A-Za-z0-9_-]+/gu, "_")
-      .replace(/^_+|_+$/gu, "")
+    trimSeparator(toolId.replace(/[^A-Za-z0-9_-]+/gu, "_"), "_")
       .slice(0, 48) || "tool";
   const suffix = createHash("sha256").update(toolId, "utf8").digest("hex").slice(0, 10);
   return `${readable}_${suffix}`.slice(0, 64);
@@ -511,6 +510,7 @@ const runRemoteToolInvocation = async (input: {
         const approvalDecision = evaluateInvocationApproval({
           definition,
           args: input.args,
+          userId: input.userId,
           environment,
           inputHash,
           ...(input.approvedInputHash

@@ -11,7 +11,7 @@ canonical: true
 related:
   - docs/project-control/tasks/microapp_T010-image-generation-parallel-code-isolation.md
   - docs/project-control/tasks/microapp_T105-image-generation-desktop-debug-workspace.md
-  - docs/microapp/image-generation-debug-workspace-interaction-spec.md
+  - docs/archive/microapp/image-generation-debug-workspace-interaction-spec.md
 task_state: DONE
 ---
 

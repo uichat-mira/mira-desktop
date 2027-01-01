@@ -1,3 +1,6 @@
+import { EventEmitter } from "node:events";
+import { installPiChannels } from "@/integrations/pi-channel/routes.js";
+import { installWecomRobots } from "@/integrations/wecom/smart-robot.js";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import integrationsRoute from "./index.js";
@@ -6,7 +9,6 @@ import { getLoggerConfig } from "@/logger";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { integrationCapabilitiesRepository } from "@/db/repositories/integration-capabilities.repository.js";
 import { integrationInstancesRepository } from "@/db/repositories/integration-instances.repository.js";
-import { microAppsRepository } from "@/db/repositories/micro-apps.repository.js";
 import { wecomSettingsRepository } from "@/db/repositories/wecom-settings.repository.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
 
@@ -272,6 +274,11 @@ describe("integrations route", () => {
       serializerOpts: { encoding: "utf8" },
     });
     app.setErrorHandler(sendRouteError);
+    installPiChannels(app);
+    const ws = Object.assign(new EventEmitter(), {
+      connect: vi.fn(() => ws.emit("authenticated")), disconnect: vi.fn(),
+    });
+    installWecomRobots(app, async () => ws as unknown as import("@wecom/aibot-node-sdk").WSClient);
     await app.register(integrationsRoute);
 
     const statusResponse = await app.inject({
@@ -289,6 +296,13 @@ describe("integrations route", () => {
       status: "idle",
     });
 
+    const startResponse = await app.inject({
+      method: "POST", url: `/integrations/capabilities/${capability.id}/start`,
+    });
+    expect(startResponse.statusCode).toBe(200);
+    expect(startResponse.json().data.status).toBe("connected");
+    expect(ws.connect).toHaveBeenCalledTimes(1);
+    expect(startResponse.body).not.toContain("bot-runtime-secret");
     const stopResponse = await app.inject({
       method: "POST",
       url: `/integrations/capabilities/${capability.id}/stop`,
@@ -299,11 +313,32 @@ describe("integrations route", () => {
         data: { status: string };
       }).data.status,
     ).toBe("stopped");
+    expect(ws.disconnect).toHaveBeenCalledTimes(1);
+
+    const url = "/integrations/capabilities/" + capability.id;
+    const patch = await app.inject({
+      method: "PATCH", url, payload: { config: { mentionName: "Mira" } },
+    });
+    expect(patch.statusCode).toBe(200);
+    expect(patch.body).not.toContain("bot-runtime-secret");
+    expect(patch.json().data.capability).toMatchObject({
+      knowledgeBaseId: null, config: { botId: "bot-runtime", mentionName: "Mira", replyMode: "send" },
+    });
+    expect(integrationCapabilitiesRepository.getById(capability.id)?.config.secret).toBe("bot-runtime-secret");
+    const start = () => app.inject({ method: "POST", url: url + "/start" });
+    expect((await start()).json().data.status).toBe("connected");
+    const disable = await app.inject({ method: "PATCH", url, payload: { enabled: false } });
+    expect(disable.statusCode).toBe(200);
+    expect(ws.disconnect).toHaveBeenCalledTimes(2);
+    expect((await app.inject({ method: "GET", url: url + "/status" })).json().data)
+      .toMatchObject({ enabled: false, status: "stopped" });
+    expect((await start()).statusCode).toBe(400);
+    expect(ws.connect).toHaveBeenCalledTimes(2);
 
     await app.close();
   });
 
-  it("lists knowledge_query microapps after repository backfills stale definitions", async () => {
+  it("does not expose historical knowledge_query definitions", async () => {
     const sqlite = getSqlite();
     sqlite.exec(`
       CREATE TABLE IF NOT EXISTS micro_app_definitions (
@@ -340,7 +375,6 @@ describe("integrations route", () => {
         1
       )
     `);
-    microAppsRepository.initialize();
 
     const app = Fastify({
       logger: getLoggerConfig(),
@@ -349,24 +383,16 @@ describe("integrations route", () => {
     app.setErrorHandler(sendRouteError);
     await app.register(integrationsRoute);
 
-    const response = await app.inject({
-      method: "GET",
-      url: "/integrations/micro-apps?type=knowledge_query",
-    });
-
-    expect(response.statusCode).toBe(200);
-    expect(
-      (response.json() as {
-        data: { microApps: Array<{ id: string; supportedAccessPoints: string[] }> };
-      }).data.microApps,
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: "stale-knowledge-query",
-          supportedAccessPoints: ["wecom.smart_robot"],
-        }),
-      ]),
-    );
+    for (const [method, url] of [
+      ["GET", "/integrations/micro-apps?type=knowledge_query"],
+      ["PATCH", "/integrations/micro-apps/stale-knowledge-query"],
+      ["GET", "/integrations/capabilities/legacy/micro-app-binding"],
+      ["PUT", "/integrations/capabilities/legacy/micro-app-binding"],
+    ] as const) {
+      expect(app.hasRoute({ method, url: url.split("?")[0] })).toBe(false);
+      expect((await app.inject({ method, url })).statusCode).toBe(404);
+    }
+    expect(sqlite.prepare("SELECT id FROM micro_app_definitions WHERE id=?").get("stale-knowledge-query")).toBeTruthy();
 
     await app.close();
   });

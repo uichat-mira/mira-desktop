@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 import { createHarnessEnvironmentSnapshot } from "@/harness/environment.js";
-import { runWithWorkspaceRootOverride } from "@/mcp/workspace.js";
+import { runWithWorkspaceRootOverride } from "@/tools/workspace.js";
 import {
   executeSandboxedCommand,
 } from "@/sandbox/executor.js";

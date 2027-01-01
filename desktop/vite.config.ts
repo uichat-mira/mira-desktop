@@ -71,7 +71,23 @@ function createCoverageStaticPlugin() {
 }
 
 export default defineConfig({
+  optimizeDeps: { exclude: ["@silurus/ooxml"] },
   plugins: [
+    {
+      name: "offline-pdf-resources",
+      apply: "build",
+      generateBundle() {
+        const base = path.dirname(require.resolve("pdfjs-dist/package.json"));
+        for (const folder of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
+          for (const name of fs.readdirSync(path.join(base, folder))) {
+            this.emitFile({
+              type: "asset", fileName: "pdfjs/" + folder + "/" + name,
+              source: fs.readFileSync(path.join(base, folder, name)),
+            });
+          }
+        }
+      },
+    },
     react(),
     createCoverageStaticPlugin(),
     {

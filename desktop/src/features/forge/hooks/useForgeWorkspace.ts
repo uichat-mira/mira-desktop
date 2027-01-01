@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useVisiblePolling } from "@/shared/lib/useVisiblePolling";
 import { message } from "@/shared/ui";
 import type { ForgeInspectorData } from "@/shared/api/forge/types";
 import type {
@@ -17,7 +18,7 @@ import {
   type ForgeProjectData,
   type ForgeShellData,
 } from "../core/protocol";
-import { buildForgeWorkspaceSnapshot } from "../core/workspaceModel";
+import { buildForgeWorkspaceSnapshot, indexForgeTasks } from "../core/workspaceModel";
 
 export interface UseForgeWorkspaceOptions {
   protocol?: ForgeDesktopProtocol;
@@ -61,7 +62,7 @@ export function useForgeWorkspace(
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const inspectorRequestIdRef = useRef(0);
-  const refreshInFlightRef = useRef(false);
+  const foregroundLoadRef = useRef(false);
   const dataRef = useRef(data);
   const selectedProjectIdRef = useRef(selectedProjectId);
   const selectedTaskIdRef = useRef(selectedTaskId);
@@ -75,27 +76,16 @@ export function useForgeWorkspace(
       projectData: ForgeProjectData | null,
       projectId: string | null,
       taskId: string | null,
+      tasks = indexForgeTasks(projectData),
     ) => {
       if (!projectData || !projectId || !taskId) return null;
 
-      const matchingBatches = [...projectData.batches]
-        .filter((batch) =>
-          batch.tasks.some((task) => task.id === taskId),
-        )
-        .sort((left, right) =>
-          right.updatedAt.localeCompare(left.updatedAt),
-        );
-      const taskBatch =
-        matchingBatches.find(
-          (batch) => batch.status !== "integrated",
-        ) ??
-        matchingBatches[0] ??
-        null;
-      const dispatch = [...projectData.dispatches]
-        .sort((left, right) =>
-          right.updatedAt.localeCompare(left.updatedAt),
-        )
-        .find((item) => item.taskId === taskId);
+      const taskBatch = tasks.get(taskId)?.batch;
+      let dispatch: ForgeProjectData["dispatches"][number] | undefined;
+      for (const item of projectData.dispatches) {
+        if (item.taskId !== taskId) continue;
+        if (!dispatch || item.updatedAt.localeCompare(dispatch.updatedAt) > 0) dispatch = item;
+      }
 
       return protocol
         .loadInspector({
@@ -117,18 +107,23 @@ export function useForgeWorkspace(
       preferredProjectId,
       preferredTaskId,
       quiet = false,
+      pollSignal,
     }: {
       preferredProjectId?: string | null;
       preferredTaskId?: string | null;
       quiet?: boolean;
+      pollSignal?: AbortSignal;
     } = {}) => {
-      if (refreshInFlightRef.current && quiet) return;
-      refreshInFlightRef.current = true;
+      if (foregroundLoadRef.current && quiet) return;
+      // A completed send or explicit selection supersedes a background snapshot.
+      foregroundLoadRef.current = !pollSignal;
       const requestId = ++requestIdRef.current;
+      const stale = () => pollSignal?.aborted || requestId !== requestIdRef.current;
       if (!quiet) setLoading(true);
 
       try {
         const shell = await protocol.loadShell();
+        if (stale()) return;
         const projectId =
           shell.projects.find(
             (project) =>
@@ -147,28 +142,15 @@ export function useForgeWorkspace(
           ? await protocol.loadProject(projectId, existingThreadId)
           : null;
 
-        const availableTaskIds = new Set([
-          ...(projectData?.taskSource?.tasks.map((task) => task.id) ??
-            []),
-          ...(projectData?.batches.flatMap((batch) =>
-            batch.tasks.map((task) => task.id),
-          ) ?? []),
-        ]);
-        const taskIdCandidate =
-          preferredTaskId ??
-          selectedTaskIdRef.current;
-        const taskId =
-          taskIdCandidate &&
-          availableTaskIds.has(taskIdCandidate)
-            ? taskIdCandidate
-            : [...availableTaskIds][0] ?? null;
-        const inspector = await loadInspector(
-          projectData,
-          projectId,
-          taskId,
-        );
+        if (stale()) return;
+        const tasks = indexForgeTasks(projectData);
+        const candidate = preferredTaskId ?? selectedTaskIdRef.current;
+        const taskId = candidate && tasks.has(candidate)
+          ? candidate
+          : tasks.keys().next().value ?? null;
+        const inspector = await loadInspector(projectData, projectId, taskId, tasks);
 
-        if (requestId !== requestIdRef.current) return;
+        if (stale()) return;
 
         inspectorRequestIdRef.current += 1;
         setSelectedProjectId(projectId);
@@ -176,7 +158,7 @@ export function useForgeWorkspace(
         setData({ shell, projectData, inspector });
         setError(null);
       } catch (loadError) {
-        if (requestId !== requestIdRef.current) return;
+        if (stale()) return;
         const detail =
           loadError instanceof Error
             ? loadError.message
@@ -184,10 +166,10 @@ export function useForgeWorkspace(
         setError(detail);
         if (!quiet) message.error(detail);
       } finally {
-        if (requestId === requestIdRef.current && !quiet) {
-          setLoading(false);
+        if (requestId === requestIdRef.current) {
+          foregroundLoadRef.current = false;
+          if (!quiet) setLoading(false);
         }
-        refreshInFlightRef.current = false;
       }
     },
     [loadInspector, protocol],
@@ -195,6 +177,10 @@ export function useForgeWorkspace(
 
   useEffect(() => {
     void load();
+    return () => {
+      requestIdRef.current += 1;
+      inspectorRequestIdRef.current += 1;
+    };
   }, [load]);
 
   const snapshot = useMemo(
@@ -458,28 +444,17 @@ export function useForgeWorkspace(
     [load, protocol],
   );
 
-  useEffect(() => {
-    const live =
-      mainThreadRequestInFlight ||
-      (snapshot?.activeRuntimeCount ?? 0) > 0 ||
-      data.projectData?.threadSnapshot?.thread.status === "running";
-    if (!live) return;
-
-    const timer = window.setInterval(() => {
-      void load({
-        preferredProjectId: selectedProjectIdRef.current,
-        preferredTaskId: selectedTaskIdRef.current,
-        quiet: true,
-      });
-    }, 3000);
-
-    return () => window.clearInterval(timer);
-  }, [
-    data.projectData?.threadSnapshot?.thread.status,
-    load,
-    mainThreadRequestInFlight,
-    snapshot?.activeRuntimeCount,
-  ]);
+  const live =
+    mainThreadRequestInFlight ||
+    (snapshot?.activeRuntimeCount ?? 0) > 0 ||
+    data.projectData?.threadSnapshot?.thread.status === "running";
+  const poll = useCallback((signal: AbortSignal) => load({
+    preferredProjectId: selectedProjectIdRef.current,
+    preferredTaskId: selectedTaskIdRef.current,
+    quiet: true,
+    pollSignal: signal,
+  }), [load]);
+  useVisiblePolling(poll, live ? 3000 : null, false);
 
   return {
     snapshot,

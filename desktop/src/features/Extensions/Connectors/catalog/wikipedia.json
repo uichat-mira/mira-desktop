@@ -1,0 +1,18 @@
+{
+  "name": "Wikipedia",
+  "logo": "wikipedia.png",
+  "homepage": "https://github.com/cyanheads/wikipedia-mcp-server",
+  "category": "reference",
+  "description": {
+    "zh": "跨语言检索维基百科，阅读词条摘要、指定章节或全文。",
+    "en": "Search Wikipedia across languages and read summaries, sections or full articles."
+  },
+  "pricing": "limited",
+  "provider": "community",
+  "publisher": "cyanheads",
+  "mcpServers": {
+    "Wikipedia": {
+      "url": "https://wikipedia.caseyjhand.com/mcp"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Parallel Search",
+  "logo": "parallel.svg",
+  "homepage": "https://docs.parallel.ai/mcp/quickstart",
+  "category": "research",
+  "description": {
+    "zh": "搜索并抓取网页，获取带引用的实时结果，补足模型知识之外的公开信息。匿名可用限速的搜索、抓取和图片搜索；深度研究需登录。",
+    "en": "Search and fetch web pages for cited, up-to-date results beyond model knowledge. Anonymous access covers rate-limited search, fetch and image search; deep research needs sign-in."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Parallel",
+  "mcpServers": {
+    "Parallel Search": {
+      "url": "https://mcp.parallel.ai/mcp"
+    }
+  }
+}

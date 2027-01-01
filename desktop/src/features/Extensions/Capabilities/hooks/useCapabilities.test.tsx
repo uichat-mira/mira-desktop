@@ -92,8 +92,8 @@ const terminalTool = {
 
 const managedBrowserWorkbench = {
   groupId: "browser",
-  groupLabel: "智控",
-  groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+  groupLabel: "Playwright",
+  groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
   groupOrder: 50,
   icon: "mouse-pointer",
 };
@@ -413,7 +413,7 @@ describe("useCapabilities", () => {
 
     expect(result.current.selectedTool?.id).toBe("read");
     expect(result.current.readiness.state).toBe("unavailable");
-    expect(result.current.readiness.settingsPath).toBe("/settings/tools");
+    expect(result.current.readiness.settingsPath).toBe("/extensions/capabilities");
   });
 
   it("does not start an invocation when the Workspace prerequisite is unavailable", async () => {
@@ -653,7 +653,7 @@ describe("useCapabilities", () => {
         ...browserNavigateTool,
         runtimeReadiness: {
           state: "unavailable",
-          reason: "No managed Chromium was found.",
+          reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
           code: "browser_runtime_unavailable",
         },
       },
@@ -678,7 +678,7 @@ describe("useCapabilities", () => {
     });
     expect(result.current.readiness).toMatchObject({
       state: "unavailable",
-      reason: "No managed Chromium was found.",
+      reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
     });
 
     await act(async () => {

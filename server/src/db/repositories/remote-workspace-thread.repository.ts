@@ -24,12 +24,18 @@ export interface RemoteWorkspaceThreadRow {
   workspaceId: string | null;
   knowledgeBaseId: string | null;
   roleId: string | null;
-  agentEnabled: boolean | null;
   status: string;
   createdAt: string;
   updatedAt: string;
   messageCount: number;
   lastMessageContent: string | null;
+}
+
+export function afterWorkspaceThread(cursor: RemoteWorkspaceThreadCursor) {
+  return sql`(
+    ${threads.updatedAt} < ${cursor.updatedAt}
+    OR (${threads.updatedAt} = ${cursor.updatedAt} AND ${threads.id} < ${cursor.id})
+  )`;
 }
 
 const buildConditions = (input: {
@@ -42,16 +48,11 @@ const buildConditions = (input: {
     eq(threads.userId, input.userId),
     eq(threads.workspaceId, input.workspaceId),
     eq(threads.status, input.status),
+    eq(threads.temporary, false),
   ];
 
   if (input.cursor) {
-    conditions.push(sql`(
-      ${threads.updatedAt} < ${input.cursor.updatedAt}
-      OR (
-        ${threads.updatedAt} = ${input.cursor.updatedAt}
-        AND ${threads.id} < ${input.cursor.id}
-      )
-    )`);
+    conditions.push(afterWorkspaceThread(input.cursor));
   }
 
   return conditions;
@@ -77,7 +78,6 @@ export const remoteWorkspaceThreadRepository = {
         workspaceId: threads.workspaceId,
         knowledgeBaseId: threads.knowledgeBaseId,
         roleId: threads.roleId,
-        agentEnabled: threads.agentEnabled,
         status: threads.status,
         createdAt: threads.createdAt,
         updatedAt: threads.updatedAt,

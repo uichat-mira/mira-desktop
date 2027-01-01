@@ -11,6 +11,10 @@ import { resetDatabaseClients } from "@/db/index.js";
 import { imageGenerationJobsRepository } from "@/db/repositories/image-generation-jobs.repository.js";
 import { messageRepository, threadRepository, userRepository } from "@/db/repositories";
 import { chatMediaRepository } from "@/db/repositories/chat-media.repository.js";
+import { ttsSynthesisJobsRepository } from "@/db/repositories/tts-synthesis-jobs.repository.js";
+import { ttsProviderConfigsRepository } from "@/db/repositories/tts-provider-configs.repository.js";
+import { migrateSpeech } from "@/db/migrate-speech.js";
+import { speechSettings } from "@/db/repositories/speech-settings.repository.js";
 import { chatMediaService } from "./chat-media.service.js";
 import { threadService } from "./thread.service.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
@@ -47,7 +51,7 @@ test("attaches a verified image artifact and mirrors it to metadata.media", asyn
   fs.writeFileSync(absolutePath, "png");
   await imageGenerationJobsRepository.create({
     id: "image-task-1", providerId: "test", executionKind: "sync-http", status: "succeeded",
-    requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false },
+    requestSummary: { providerId: "test", providerParamKeys: [] },
     artifacts: [{ id: "artifact-1", type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }],
     createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -67,7 +71,7 @@ test("rejects relative and task-mismatched paths, and reports cleanup failures",
   fs.writeFileSync(runningPath, "partial-png");
   await imageGenerationJobsRepository.create({
     id: "running-image-task", providerId: "test", executionKind: "sync-http", status: "running",
-    requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false },
+    requestSummary: { providerId: "test", providerParamKeys: [] },
     artifacts: [{ id: "running-artifact", type: "image", source: "base64", mimeType: "image/png", localPath: runningPath }],
     createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
   });
@@ -89,7 +93,7 @@ const createAttachedAssistantMedia = async (userId: number, label: string, withP
   const absolutePath = path.join(imageRoot, `${label}-${crypto.randomUUID()}.png`);
   fs.writeFileSync(absolutePath, "png");
   const taskId = `task-${crypto.randomUUID()}`;
-  await imageGenerationJobsRepository.create({ id: taskId, providerId: "test", executionKind: "sync-http", status: "succeeded", requestSummary: { providerId: "test", providerParamKeys: [], inputFileCount: 0, hasWorkflowApiJson: false }, artifacts: [{ id: `artifact-${taskId}`, type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+  await imageGenerationJobsRepository.create({ id: taskId, providerId: "test", executionKind: "sync-http", status: "succeeded", requestSummary: { providerId: "test", providerParamKeys: [] }, artifacts: [{ id: `artifact-${taskId}`, type: "image", source: "base64", mimeType: "image/png", localPath: absolutePath }], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
   const media = await chatMediaService.attach({ threadId: thread.id, messageId: assistant.id, taskId, mediaType: "image", absolutePath, mimeType: "image/png" });
   return { thread, assistant, media, absolutePath, parent };
 };
@@ -122,4 +126,26 @@ test("cleans media for regenerate, branch pruning, message deletion, and thread 
   assert.equal(chatMediaRepository.getById(deletedThread.media.id), null);
   assert.equal(fs.existsSync(deletedThread.absolutePath), false);
   assert.equal(messageRepository.findById(deletedThread.assistant.id), undefined);
+});
+
+test("existing chat audio remains readable after speech settings migration without selecting a provider", async () => {
+  ttsSynthesisJobsRepository.initialize();
+  ttsProviderConfigsRepository.initialize();
+  const user = userRepository.create({ username: "audio-" + crypto.randomUUID(), passwordHash: "hash", role: "user", isActive: true });
+  const thread = threadRepository.create({ userId: user.id, title: "audio", status: "active" });
+  const message = messageRepository.create({ threadId: thread.id, role: "assistant", content: "voice", metadata: "{}" });
+  const job = ttsSynthesisJobsRepository.create({ providerId: "piper_local", status: "queued", text: "voice" });
+  const absolutePath = path.join(ttsRoot, job.id + ".wav");
+  fs.writeFileSync(absolutePath, "existing audio");
+  ttsSynthesisJobsRepository.markSucceeded(job.id, { outputPath: absolutePath, mimeType: "audio/wav" });
+  const media = await chatMediaService.attach({
+    threadId: thread.id, messageId: message.id, taskId: job.id, mediaType: "audio", absolutePath, mimeType: "audio/wav",
+  });
+  resetDatabaseClients();
+  migrateSpeech();
+  migrateSpeech();
+  assert.equal(speechSettings.selected(), null);
+  const audio = chatMediaService.getForThreadRead(media.id, thread.id, user.id);
+  assert.equal(fs.readFileSync(audio!.absolutePath, "utf8"), "existing audio");
+  assert.equal(JSON.parse(messageRepository.findById(message.id)!.metadata!).media.tts.mediaId, media.id);
 });

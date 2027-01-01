@@ -3,188 +3,137 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { getAgentLanguageModelBindings, listLanguageModelProviders } from "@/shared/api/languageModels";
+import type { AgentLanguageModelBinding, LanguageModelProvider } from "@ui-chat-mira/core/language-models";
 import { useAuth } from "@/app/providers/AuthProvider";
-import {
-  getRoleModelConfigs,
-  type RoleModelConfig,
-  type RoleModelType,
-} from "@/shared/api/modelSettings";
-import {
-  hasConfiguredProviderBinding,
-  resolveGlobalModelAccessStatus,
-  type GlobalModelAccessStatus,
-} from "@/shared/business/modelAccess";
 
-type RoleModelConfigMap = Record<RoleModelType, RoleModelConfig | null>;
-
-type RoleModelConfigContextValue = {
-  configs: RoleModelConfig[];
-  configMap: RoleModelConfigMap;
-  modelAccessStatus: GlobalModelAccessStatus;
+type ModelConfig = {
   loading: boolean;
   loaded: boolean;
   errorMessage: string;
+  languageProviders: LanguageModelProvider[];
+  mainModel: { binding: AgentLanguageModelBinding; name: string; key: string } | null;
+};
+
+type RoleModelConfigContextValue = ModelConfig & {
   hasDefaultLlm: boolean;
-  hasDefaultEmbedding: boolean;
-  refresh: () => Promise<RoleModelConfig[]>;
+  refresh: () => Promise<void>;
 };
 
-const emptyConfigMap: RoleModelConfigMap = {
-  llm: null,
-  embedding: null,
-  rerank: null,
-  task: null,
-  agentTask: null,
-  evaluation: null,
-  imageGeneration: null,
-  voice: null,
+const emptyConfig: ModelConfig = {
+  loading: false,
+  loaded: false,
+  errorMessage: "",
+  languageProviders: [],
+  mainModel: null,
 };
 
-const disconnectedModelAccessStatus: GlobalModelAccessStatus = {
-  llmConnected: false,
-  embeddingConnected: false,
-  rerankConnected: false,
-};
-
-const RoleModelConfigContext =
-  createContext<RoleModelConfigContextValue | null>(null);
-
+const RoleModelConfigContext = createContext<RoleModelConfigContextValue | null>(null);
 const ROLE_MODEL_CONFIG_CHANGED_EVENT = "role-model-config-changed";
 
-function hasConfiguredRoleModel(
-  config: RoleModelConfig | null | undefined,
-): boolean {
-  return hasConfiguredProviderBinding(config);
+async function readConfig(signal: AbortSignal): Promise<ModelConfig> {
+  const [bindings, languageProviders] = await Promise.all([
+    getAgentLanguageModelBindings(signal),
+    listLanguageModelProviders(signal),
+  ]);
+  const binding = bindings.main;
+  const provider = binding && languageProviders.find(p => p.id === binding.providerId);
+  const entry = provider?.models.find(m => m.id === binding?.modelId);
+  const mainModel = binding && provider && entry ? {
+    binding,
+    name: entry.name,
+    key: JSON.stringify([binding, provider.protocol, provider.endpoint]),
+  } : null;
+  return { ...emptyConfig, loaded: true, languageProviders, mainModel };
 }
 
-function buildConfigMap(configs: RoleModelConfig[]): RoleModelConfigMap {
-  const nextMap = { ...emptyConfigMap };
+type PendingRead = { controller: AbortController; promise: Promise<void> };
 
-  for (const config of configs) {
-    nextMap[config.type] = config;
-  }
+export function RoleModelConfigProvider({ children }: { children: ReactNode }) {
+  const { session, isCheckingSession } = useAuth();
+  // Wait for RequireAuth's session check so the route and provider share one read.
+  const token = isCheckingSession ? undefined : session?.token;
+  // A new login gets its own identity even if a previous token is reused.
+  // Filter the snapshot during render, before children can see another user's data.
+  const owner = useMemo(() => token ? Symbol("model config") : null, [token]);
+  const [snapshot, setSnapshot] = useState<{ owner: symbol; config: ModelConfig } | null>(null);
+  const config = snapshot && snapshot.owner === owner ? snapshot.config : emptyConfig;
+  const pending = useRef<PendingRead | null>(null);
+  const activeOwner = useRef<symbol | null>(null);
 
-  return nextMap;
-}
+  const cancelPending = useCallback(() => {
+    pending.current?.controller.abort();
+    pending.current = null;
+  }, []);
 
-/**
- * RoleModelConfigProvider caches default model assignments for chat/runtime
- * gating and settings display.
- *
- * Risk note:
- * Chat send availability, RAG gating and provider-specific transport behavior
- * all read from this provider. Treat it as shared runtime state, not a purely
- * settings-page concern.
- */
-export function RoleModelConfigProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
-  const { session } = useAuth();
-  const [configs, setConfigs] = useState<RoleModelConfig[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
+  useLayoutEffect(() => {
+    activeOwner.current = owner;
+    if (!owner) setSnapshot(null);
+    return () => {
+      activeOwner.current = null;
+      cancelPending();
+    };
+  }, [owner, cancelPending]);
 
-  const refresh = useCallback(async () => {
-    if (!session?.token) {
-      setConfigs([]);
-      setLoading(false);
-      setLoaded(false);
-      setErrorMessage("");
-      return [];
-    }
+  const refresh = useCallback((): Promise<void> => {
+    if (!owner || activeOwner.current !== owner) return Promise.resolve();
+    if (pending.current) return pending.current.promise;
 
-    setLoading(true);
+    const controller = new AbortController();
+    setSnapshot(previous => ({
+      owner,
+      config: { ...(previous?.owner === owner ? previous.config : emptyConfig), loading: true },
+    }));
 
-    try {
-      const nextConfigs = await getRoleModelConfigs();
-      setConfigs(nextConfigs);
-      setLoaded(true);
-      setErrorMessage("");
-      return nextConfigs;
-    } catch (error) {
-      setConfigs([]);
-      setLoaded(true);
-      setErrorMessage(
-        error instanceof Error ? error.message : "加载模型配置失败",
-      );
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  }, [session?.token]);
+    const promise = readConfig(controller.signal).then(
+      next => {
+        if (!controller.signal.aborted) setSnapshot({ owner, config: next });
+      },
+      error => {
+        if (controller.signal.aborted) return;
+        // Stop the sibling GET if only one of the two reads failed.
+        controller.abort();
+        setSnapshot({
+          owner,
+          config: {
+            ...emptyConfig,
+            loaded: true,
+            errorMessage: error instanceof Error ? error.message : "加载模型配置失败",
+          },
+        });
+      },
+    ).finally(() => {
+      if (pending.current?.controller === controller) pending.current = null;
+    });
+    pending.current = { controller, promise };
+    return promise;
+  }, [owner]);
 
   useEffect(() => {
-    if (!session?.token) {
-      setConfigs([]);
-      setLoading(false);
-      setLoaded(false);
-      setErrorMessage("");
-      return;
-    }
-
+    if (!owner) return;
     void refresh();
-  }, [refresh, session?.token]);
 
-  useEffect(() => {
+    // A successful settings write invalidates any read begun before the save.
+    // Normal route and session refreshes share the current request instead.
     const handleConfigChanged = () => {
-      if (!session?.token) {
-        return;
-      }
-
+      cancelPending();
       void refresh();
     };
+    window.addEventListener(ROLE_MODEL_CONFIG_CHANGED_EVENT, handleConfigChanged);
+    return () => window.removeEventListener(ROLE_MODEL_CONFIG_CHANGED_EVENT, handleConfigChanged);
+  }, [owner, refresh, cancelPending]);
 
-    window.addEventListener(
-      ROLE_MODEL_CONFIG_CHANGED_EVENT,
-      handleConfigChanged,
-    );
-
-    return () => {
-      window.removeEventListener(
-        ROLE_MODEL_CONFIG_CHANGED_EVENT,
-        handleConfigChanged,
-      );
-    };
-  }, [refresh, session?.token]);
-
-  const configMap = useMemo(() => buildConfigMap(configs), [configs]);
-  const modelAccessStatus = useMemo(
-    () =>
-      loaded
-        ? resolveGlobalModelAccessStatus(configs)
-        : disconnectedModelAccessStatus,
-    [configs, loaded],
-  );
-
-  const value = useMemo<RoleModelConfigContextValue>(
-    () => ({
-      configs,
-      configMap,
-      modelAccessStatus,
-      loading,
-      loaded,
-      errorMessage,
-      hasDefaultLlm: hasConfiguredRoleModel(configMap.llm),
-      hasDefaultEmbedding: hasConfiguredRoleModel(configMap.embedding),
-      refresh,
-    }),
-    [
-      configs,
-      configMap,
-      modelAccessStatus,
-      loading,
-      loaded,
-      errorMessage,
-      refresh,
-    ],
-  );
+  const value = useMemo<RoleModelConfigContextValue>(() => ({
+    ...config,
+    hasDefaultLlm: Boolean(config.mainModel),
+    refresh,
+  }), [config, refresh]);
 
   return (
     <RoleModelConfigContext.Provider value={value}>

@@ -10,8 +10,8 @@ doc_type: task-card
 canonical: true
 related:
   - docs/project-control/tasks/microapp_T010-image-generation-parallel-code-isolation.md
-  - docs/microapp/image-generation-microapp-poc.md
-  - docs/microapp/image-generation-debug-workspace-interaction-spec.md
+  - docs/archive/microapp/image-generation-microapp-poc.md
+  - docs/archive/microapp/image-generation-debug-workspace-interaction-spec.md
   - docs/uchat.md
 task_state: DONE
 ---

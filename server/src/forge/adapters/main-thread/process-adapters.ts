@@ -87,6 +87,7 @@ export function parseMainThreadPrefixArgs(
 }
 
 export function buildOpenCodeMainThreadArgs(input: {
+  pure?: boolean;
   prefixArgs?: string[];
   projectRoot?: unknown;
   message?: unknown;
@@ -100,7 +101,7 @@ export function buildOpenCodeMainThreadArgs(input: {
     "run",
     "--format",
     "json",
-    "--thinking",
+    ...(input.pure ? ["--pure"] : ["--thinking"]),
     "--dir",
     root,
     "--agent",
@@ -278,6 +279,7 @@ interface JsonLineRunResult {
 }
 
 async function runJsonLines(input: {
+  signal?: AbortSignal;
   bin: string;
   args: string[];
   cwd: string;
@@ -286,6 +288,7 @@ async function runJsonLines(input: {
   spawnImpl: typeof spawn;
   consumeEvent(event: Record<string, unknown>): void;
 }): Promise<JsonLineRunResult> {
+  input.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     let stdoutBuffer = "";
     let stderr = "";
@@ -299,9 +302,21 @@ async function runJsonLines(input: {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
+    // The team host must not release this slot until the CLI actually closes.
+    let stopped: Error | undefined;
+    const stop = (reason: Error) => {
+      if (stopped) return;
+      stopped = reason;
+      if (!settled) child.kill("SIGKILL");
+    };
+    const cancel = () => stop(new Error("OpenCode assignment cancelled"));
+    input.signal?.addEventListener("abort", cancel, { once: true });
+    if (input.signal?.aborted) cancel();
+
     const finish = (handler: () => void): boolean => {
       if (settled) return false;
       settled = true;
+      input.signal?.removeEventListener("abort", cancel);
       if (timer) clearTimeout(timer);
       handler();
       return true;
@@ -309,7 +324,12 @@ async function runJsonLines(input: {
 
     const consumeLine = (line: string) => {
       const event = parseJsonLine(line);
-      if (event) input.consumeEvent(event);
+      if (stopped || !event) return;
+      try {
+        input.consumeEvent(event);
+      } catch (error) {
+        stop(error instanceof Error ? error : new Error("Invalid CLI receipt"));
+      }
     };
 
     const flush = () => {
@@ -318,6 +338,7 @@ async function runJsonLines(input: {
       stdoutBuffer = "";
     };
 
+    child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: Buffer | string) => {
       stdoutBuffer += chunk.toString();
       const lines = stdoutBuffer.split(/\r?\n/);
@@ -334,6 +355,7 @@ async function runJsonLines(input: {
     child.once("close", (code, signal) => {
       finish(() => {
         flush();
+        if (stopped) return reject(stopped);
         resolve({
           code: Number.isInteger(code) ? code : null,
           signal: typeof signal === "string" ? signal : null,
@@ -345,6 +367,7 @@ async function runJsonLines(input: {
     if (Number.isFinite(input.timeoutMs) && input.timeoutMs > 0) {
       timer = setTimeout(() => {
         if (settled) return;
+        if (input.signal) return stop(new Error("OpenCode assignment timed out"));
         try {
           child.kill("SIGTERM");
         } catch {
@@ -373,8 +396,31 @@ export interface ProcessMainThreadAdapterOptions {
   timeoutMs?: number;
 }
 
+interface OpenCodeTeamTurn {
+  signal: AbortSignal;
+  textOnly: boolean;
+  onSession?: (sessionId: string) => void;
+}
+
+export function configuredOpenCodeAdapter(
+  environment: NodeJS.ProcessEnv,
+  options: ProcessMainThreadAdapterOptions = {},
+  team?: OpenCodeTeamTurn,
+) {
+  return createOpenCodeMainThreadAdapter({
+    ...options,
+    bin: options.bin ?? environment.MIRA_FORGE_OPENCODE_BIN ?? "opencode",
+    prefixArgs: options.prefixArgs ?? parseMainThreadPrefixArgs(
+      environment.MIRA_FORGE_OPENCODE_PREFIX_ARGS,
+      "MIRA_FORGE_OPENCODE_PREFIX_ARGS",
+    ),
+    environment: options.environment ?? environment,
+  }, team);
+}
+
 export function createOpenCodeMainThreadAdapter(
   options: ProcessMainThreadAdapterOptions = {},
+  team?: OpenCodeTeamTurn,
 ): MainThreadAdapter {
   const {
     bin = "opencode",
@@ -390,6 +436,7 @@ export function createOpenCodeMainThreadAdapter(
       input: MainThreadAdapterTurnInput,
     ): Promise<MainThreadAdapterTurnResult> {
       const args = buildOpenCodeMainThreadArgs({
+        pure: Boolean(team),
         prefixArgs,
         ...input,
       });
@@ -399,8 +446,7 @@ export function createOpenCodeMainThreadAdapter(
       let observedThreadId: string | null = null;
       let providerError: string | null = null;
 
-      const permissions = JSON.stringify({
-        "*": "deny",
+      const reads = team?.textOnly ? {} : {
         read: "allow",
         glob: "allow",
         grep: "allow",
@@ -408,13 +454,20 @@ export function createOpenCodeMainThreadAdapter(
         lsp: "allow",
         webfetch: "allow",
         websearch: "allow",
+      };
+      const permissions = JSON.stringify({
+        "*": "deny",
+        ...reads,
+        ...(team && { task: "deny", delegate: "deny" }),
       });
+      let completed = false;
       const env = {
         ...environment,
         OPENCODE_PERMISSION: permissions,
       };
 
       const result = await runJsonLines({
+        signal: team?.signal,
         bin,
         args,
         cwd: input.projectRoot,
@@ -423,17 +476,40 @@ export function createOpenCodeMainThreadAdapter(
         spawnImpl,
         consumeEvent(event) {
           const sessionId = optionalString(event.sessionID);
+          const part = asRecord(event.part);
+          if (team) {
+            if (event.type === "error" || event.error) throw Error("OpenCode reported a failed turn");
+            if (!sessionId || (observedThreadId && observedThreadId !== sessionId) ||
+                (part?.sessionID && part.sessionID !== sessionId)) {
+              throw Error("OpenCode team session mismatch");
+            }
+            if (!observedThreadId) team.onSession?.(sessionId);
+            if (event.type === "step_start") {
+              responseText = "";
+              completed = false;
+            }
+            if (event.type === "step_finish") {
+              completed = part?.type === "step-finish" && part.reason === "stop";
+            }
+            if (part?.type === "tool" && !Object.hasOwn(reads, String(part.tool))) {
+              throw Error("OpenCode attempted an unavailable team action");
+            }
+          }
           if (sessionId) observedThreadId ??= sessionId;
 
-          const part = asRecord(event.part);
           const text =
             part?.type === "text" && typeof part.text === "string"
               ? part.text
-              : typeof event.text === "string"
+              : !team && typeof event.text === "string"
                 ? event.text
                 : "";
           if (text) {
-            responseText = appendBounded(responseText, text + "\n");
+            if (team) {
+              const next = responseText ? responseText + "\n" + text : text;
+              if (next.length > MAX_CAPTURE)
+                throw Error("OpenCode reply exceeds the team receipt limit");
+              responseText = next;
+            } else responseText = appendBounded(responseText, text + "\n");
           }
 
           const error = asRecord(event.error);
@@ -452,6 +528,8 @@ export function createOpenCodeMainThreadAdapter(
       });
       await progress.flush();
 
+      if (team && (result.code !== 0 || result.signal || !completed))
+        throw Error("OpenCode exited without a complete reply");
       if (result.code !== 0) {
         throw new Error(
           providerError ??

@@ -78,7 +78,6 @@ read_slice
 只使用事实条件，例如：
 
 - authenticated user 是否存在；
-- External Expert 连接是否存在；
 - External MCP 是否 connected / discovered / Agent Access enabled；
 - managed runtime 是否可解析；
 - tool implementation 是否仍在 registry。
@@ -164,7 +163,6 @@ delete
 web_search
 terminal
 browser_observe
-github_repository
 ```
 
 当前 Universal Read 的公开 known-target reader 是 `read`。
@@ -179,6 +177,12 @@ grep   content query   -> matching content locations
 ```
 
 Canonical Tool 的 `offset / limit / nextOffset` 是单次上下文预算与 continuation，不是最终能力上限。默认 ignore 规则允许通过显式 `includeIgnored` 覆盖，但 workspace/symlink authority 不因此放宽。
+
+模型用 `read` 读普通文本、Skill 资源或已授权的定时来源时，先按请求的行数取窗口，再用宿主提供的剩余空间、Harness JSON 投影、Pi 输出字节与行数限制校验整页。范围、转义字符和续读坐标都占空间。能放完整行时优先返回整行。一行过长时按 UTF-16 列分开，保留完整码点。下一页以原 `path` 加 `cursor: nextCursor` 读取，不再传 `offset`。只有落在行边界时才提供兼容的 `nextOffset`。来源变更或单页连必要字段都放不下时显式报错。游标只记录位置与版本，每次仍须通过原文件、资源或任务的访问检查。
+
+内置知屿搜索保留放得下的完整命中，剩余命中以 `continuations` 提供含来源、版本与分块的 `atlas_read` 参数。原文页按实际交付的 `range` 引用，用绝对 `start_offset` 和同一版本续读。若连引用都放不下则明确失败。既有图像数量、字节与格式限制继续生效，Pi 适配后的整组图片、说明和回执合计放不下时，不发送任何像素并明确告知模型，避免重做已执行的操作。
+
+通用外部 MCP 未约定续读协议时，若成功结果经 Harness 裁剪或超过单页预算，原生模型只收到 `status: completed` 和 `truncated: true` 的完整回执。已完成动作不重放，不伪造游标。可分页的只读查询沿用连接器原生参数。
 
 历史 `read_open` 仅作为迁移期兼容入口保留，不进入新的 Agent exposure；待已验证的 persisted/runtime consumer 迁移完成后删除。
 
@@ -281,8 +285,6 @@ Definition 可声明：
 - public Edit；
 - `terminal`；
 - `browser_act`；
-- `browser_attached_act`；
-- `browser_attached_transfer`；
 - External MCP projected tools。
 
 ### Dynamic Approval
@@ -290,7 +292,6 @@ Definition 可声明：
 具体 operation 仍可提出额外要求：
 
 - GitHub remote write；
-- `mail_query sync=force`；
 - 未来其他 operation-specific side effect。
 
 所以 `requiresApproval=false` 不代表所有 operation 永远免审。
@@ -368,7 +369,6 @@ Invocation result
 ```
 
 - 普通 tools 形成 tool execution Evidence；
-- `codebase_explore` 的 verified chunks 形成 retrieval Evidence；
 - Child tool result 仍必须通过其受治理 Evidence 路径；
 - Generate 不重新调用 Tool。
 
@@ -415,13 +415,6 @@ Tool 协议不擅自修改 Agent 的 settled recovery-exhausted C contract。
 - execution profile 只声明需求；
 - readiness / approval / workspace / audit 必须真实成立。
 
-### CodeGraph
-
-- public tool 是 `codebase_explore`；
-- native query / explore / affected 留在 provider wrapper；
-- candidate 先核验 source；
-- provider unavailable 返回 degraded signal，不伪造结果。
-
 ## 13. 当前代码锚点
 
 - `server/src/harness/runtime.ts`
@@ -430,12 +423,12 @@ Tool 协议不擅自修改 Agent 的 settled recovery-exhausted C contract。
 - `server/src/harness/candidates-core/resolver.ts`
 - `server/src/harness/profiles/resolver.ts`
 - `server/src/harness/invocations.ts`
-- `server/src/mcp/core/invocations.ts`
-- `server/src/mcp/core/permissions.ts`
-- `server/src/mcp/workspace-path-args.ts`
+- `server/src/tools/core/invocations.ts`
+- `server/src/tools/core/permissions.ts`
+- `server/src/tools/workspace-path-args.ts`
 - `server/src/agent/nodes/prepare-context.ts`
 - `server/src/agent/nodes/tool-call-normalize.ts`
 - `server/src/agent/nodes/policy-node.ts`
 - `server/src/agent/nodes/tool-node.ts`
 
-具体工具 definition 以 `server/src/mcp/tools/**` 与 managed runtime 目录为准。
+具体工具 definition 以 `server/src/tools/native/**` 与 managed runtime 目录为准。

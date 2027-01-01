@@ -72,5 +72,5 @@ reviews:
     - path: "runtime.config.cjs"
       instructions: |
         Treat runtime.config.cjs as the source of truth for runtime/network configuration.
-        - Check backend host/port, development proxy, packaged runtime, Electron, and docs-site consumers for consistency.
+        - Check backend host/port, development proxy, packaged runtime, and Electron consumers for consistency.
         - Do not duplicate numeric host/port assumptions elsewhere or broaden backend binding unintentionally.

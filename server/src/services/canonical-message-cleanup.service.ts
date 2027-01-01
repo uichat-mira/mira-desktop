@@ -1,7 +1,7 @@
 import {
   canonicalMessageCleanupRepository,
   type CanonicalMessageCleanupJob,
-} from "@/db/repositories/canonical-message-cleanup.repository.js";
+} from "@/db/index.js";
 import { chatMediaService } from "@/services/chat-media.service.js";
 import { removeFileAttachmentsFromParts } from "@/services/chat-file-context.service.js";
 

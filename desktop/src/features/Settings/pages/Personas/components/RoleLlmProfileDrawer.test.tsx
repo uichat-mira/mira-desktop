@@ -19,6 +19,7 @@ test("RoleLlmProfileDrawer renders the six role-level model fields", () => {
     <RoleLlmProfileDrawer
       open
       profile={{ temperature: 0.7, topP: 0.9 }}
+      outputField={{ value: "", invalid: false }}
       onClose={vi.fn()}
       onChange={vi.fn()}
       onReset={vi.fn()}
@@ -26,7 +27,8 @@ test("RoleLlmProfileDrawer renders the six role-level model fields", () => {
     />,
   );
 
-  assert.equal(screen.getAllByRole("spinbutton").length, 6);
+  assert.equal(screen.getAllByRole("spinbutton").length, 5);
+  assert.ok(screen.getByRole("textbox", { name: "Max Output" }));
   assert.ok(screen.getByDisplayValue("0.7"));
   assert.ok(screen.getByDisplayValue("0.9"));
 });
@@ -38,6 +40,7 @@ test("RoleLlmProfileDrawer forwards field edits", () => {
     <RoleLlmProfileDrawer
       open
       profile={{}}
+      outputField={{ value: "", invalid: false }}
       onClose={vi.fn()}
       onChange={onChange}
       onReset={vi.fn()}

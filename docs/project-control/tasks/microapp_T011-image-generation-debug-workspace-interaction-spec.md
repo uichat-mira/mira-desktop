@@ -10,8 +10,8 @@ doc_type: task-card
 canonical: true
 related:
   - docs/project-control/project-control-ledger.md
-  - docs/microapp/image-generation-microapp-poc.md
-  - docs/microapp/image-generation-debug-workspace-interaction-spec.md
+  - docs/archive/microapp/image-generation-microapp-poc.md
+  - docs/archive/microapp/image-generation-debug-workspace-interaction-spec.md
   - desktop/src/shared/ui/ui-design-guidelines-tailwind.md
 task_state: READY_FOR_REVIEW
 ---

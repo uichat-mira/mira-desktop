@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import os from "node:os";
+import { getTestArtifactDir } from "@/test-support/artifacts";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SkillLoader } from "./loader.js";
@@ -13,7 +13,7 @@ afterEach(async () => {
 
 describe("SkillLoader resource exposure boundary", () => {
   it("does not disclose nested SKILL.md or reserved internal directories", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "mira-skill-loader-"));
+    const root = await fs.mkdtemp(path.join(getTestArtifactDir("skills"), "mira-skill-loader-"));
     tempDirs.push(root);
 
     const entry = path.join(root, "SKILL.md");
@@ -29,6 +29,8 @@ describe("SkillLoader resource exposure boundary", () => {
 
     const manifest: SkillManifest = {
       id: "demo",
+      invocation: "automatic",
+      origin: "user",
       name: "Demo",
       description: "Demo",
       version: "1.0.0",

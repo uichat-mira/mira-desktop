@@ -1,525 +1,267 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  createRole as createRoleRequest,
-  deleteRole as deleteRoleRequest,
-  listRoles,
-  updateRole as updateRoleRequest,
+  cloneRole, createRole, getRoleById, getRoleVersions, listRoles, publishRoleDraft, rollbackRole,
+  saveRoleDraft, updateRole, type RoleContent, type RoleHistory, type RoleSummary,
 } from "@/shared/api/roles";
+import { getRoleActivation } from "@/shared/api/roleLifecycle";
 import { message } from "@/shared/ui/Message";
 import { Modal } from "@/shared/ui/Modal";
-import type {
-  RolePreviewMode,
-  RoleField,
-  RoleLlmProfile,
-  RoleRecord,
-} from "../types";
-import { createBlankRole } from "../constants";
+import type { RoleField, RoleLlmProfile } from "../types";
+import { useBuiltinLibrary } from "./useBuiltinLibrary";
+import { useStudioPreview } from "./useStudioPreview";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
-import {
-  buildRolePreviewChatReply,
-  normalizeLlmProfile,
-  patchLlmProfileNumber,
-  validateRoleForm,
-  type RoleFormErrors,
-} from "../utils";
+import { ROLE_NAME_LIMIT, normalizeLlmProfile, patchLlmProfileNumber, validateRoleForm, type RoleFormErrors } from "../utils";
+
+function content({ name, summary, tags, avatarId, prompt }: RoleContent): RoleContent {
+  return { name, summary, tags, avatarId, prompt };
+}
+
+function profileFields(profile?: RoleLlmProfile) {
+  const { maxTokens, ...sampling } = normalizeLlmProfile(profile);
+  return { sampling, output: maxTokens?.toString() ?? "" };
+}
 
 export function useRoles() {
   const t = useRoleTranslation();
-  const skipSelectedRoleHydrationRef = useRef(false);
-  const [roles, setRoles] = useState<RoleRecord[]>([]);
-  const [selectedRoleId, setSelectedRoleId] = useState("");
+  const [roles, setRoles] = useState<RoleSummary[]>([]);
+  const [selectedRoleId, select] = useState("");
+  const [reload, setReload] = useState<{ id?: string }>({});
   const [isLoading, setIsLoading] = useState(true);
-
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewMode, setPreviewMode] = useState<RolePreviewMode>("chat");
-  const [testInput, setTestInput] = useState(t("defaults.previewInput"));
-
-  const [draftWorldview, setDraftWorldview] = useState("");
-  const [draftPersona, setDraftPersona] = useState("");
-  const [draftScenario, setDraftScenario] = useState("");
-  const [draftExampleDialogues, setDraftExampleDialogues] = useState("");
-  const [draftStyle, setDraftStyle] = useState("");
-  const [draftConstraints, setDraftConstraints] = useState("");
-  const [draftAvatarId, setDraftAvatarId] = useState<string | null>(null);
-  const [draftName, setDraftName] = useState("");
-  const [draftSummary, setDraftSummary] = useState("");
-  const [draftDescription, setDraftDescription] = useState("");
-  const [draftTags, setDraftTags] = useState<string[]>([]);
-  const [draftLlmProfile, setDraftLlmProfile] = useState<RoleLlmProfile>({});
+  const [failure, setFailure] = useState<"load" | "save">();
+  const [busy, setBusy] = useState(false);
+  const [details, setDetails] = useState<{ history: RoleHistory; enabled: boolean }>();
+  const [edits, setEdits] = useState<RoleContent>();
   const [formErrors, setFormErrors] = useState<RoleFormErrors>({});
+  const [preferencesId, setPreferencesId] = useState<string>();
   const [activeField, setActiveField] = useState<RoleField | null>(null);
   const [fieldEditorValue, setFieldEditorValue] = useState("");
   const [fieldEditorKey, setFieldEditorKey] = useState(0);
-  const [isLlmProfileDrawerOpen, setIsLlmProfileDrawerOpen] = useState(false);
-  const [isSavingLlmProfile, setIsSavingLlmProfile] = useState(false);
+  const [profile, setProfile] = useState<ReturnType<typeof profileFields>>();
 
-  const selectedRole = useMemo(
-    () => roles.find((item) => item.id === selectedRoleId) ?? roles[0] ?? null,
-    [roles, selectedRoleId],
-  );
+  const library = useBuiltinLibrary(roles, selectedRoleId, isLoading);
+  const localId = library.resolve(library.selectedId);
+  const selectedRole = roles.find(role => role.id === localId);
+  const history = details?.history.personaId === localId &&
+    details.history.generation === selectedRole?.generation ? details.history : undefined;
+  const saved = history?.draft ?? (selectedRole && content(selectedRole));
+  const draft = edits ?? saved;
+  const isEdited = !!edits && JSON.stringify(edits) !== JSON.stringify(saved);
+  const enabled = !!history && details?.enabled === true;
+  const { revokePreview, ...preview } = useStudioPreview(draft, history, isEdited, enabled);
+  const { sampling, output } = profile ?? profileFields(selectedRole?.llmProfile);
+  const limit = Number(output);
+  const invalidOutput = output !== "" && (!/^\d+$/.test(output) || !Number.isSafeInteger(limit) || limit <= 0);
+  const draftLlmProfile = { ...sampling, ...(output && !invalidOutput ? { maxTokens: limit } : {}) };
+
+  function focus(id: string) {
+    select(id);
+    setDetails(undefined);
+    setFailure(undefined);
+    setEdits(undefined);
+    setFormErrors({});
+    setActiveField(null);
+    setProfile(undefined);
+    setPreferencesId(undefined);
+    preview.closePreview();
+  }
 
   useEffect(() => {
-    let cancelled = false;
+    let active = true;
+    setIsLoading(true);
+    listRoles().then(items => {
+      if (!active) return;
+      setRoles(items);
+      focus(items.find(item => item.id === reload.id)?.id ?? items[0]?.id ?? "");
+    }).catch(() => {
+      if (active) setFailure("load");
+    }).finally(() => {
+      if (active) setIsLoading(false);
+    });
+    return () => { active = false; };
+  }, [reload]);
 
-    const load = async () => {
-      try {
-        setIsLoading(true);
-        const remoteRoles = await listRoles();
-        if (cancelled) {
-          return;
-        }
-
-        setRoles(remoteRoles);
-        setSelectedRoleId((current) => {
-          if (current && remoteRoles.some((role) => role.id === current)) {
-            return current;
-          }
-
-          return remoteRoles[0]?.id ?? "";
-        });
-      } catch (error) {
-        if (cancelled) {
-          return;
-        }
-
-        setRoles([]);
-        setSelectedRoleId("");
-        message.error(
-          error instanceof Error ? error.message : t("messages.loadFailed"),
-        );
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+  useEffect(() => {
+    if (!selectedRole) return;
+    let active = true;
+    const { id, generation } = selectedRole;
+    Promise.all([getRoleVersions(id), getRoleActivation(id)]).then(([versions, activation]) => {
+      if (!active) return;
+      if (versions.generation !== generation || activation.generation !== generation) {
+        setFailure("load");
+        return;
       }
-    };
+      if (!activation.enabled) revokePreview();
+      setDetails({ history: versions, enabled: activation.enabled });
+    }).catch(() => { if (active) setFailure("load"); });
+    return () => { active = false; };
+  }, [selectedRole, selectedRoleId, revokePreview]);
 
-    void load();
+  // First use creates a local target, not a new selection. Keep the current
+  // trial pinned to its original prompt and consent until explicitly closed.
+  async function attachBuiltin(packageId: string, id: string, revisionId: string) {
+    if (selectedRole?.id === id && selectedRole.revisionId === revisionId) return;
+    const role = await getRoleById(id);
+    if (role.revisionId !== revisionId) throw new Error("Bundled persona changed");
+    select(library.selectedId);
+    library.link(packageId, role);
+    setRoles(current => [...current.filter(item => item.id !== role.id), role]);
+  }
 
-    return () => {
-      cancelled = true;
-    };
-  }, [t]);
-
-  useEffect(() => {
-    if (!selectedRole) {
-      return;
-    }
-
-    if (skipSelectedRoleHydrationRef.current) {
-      skipSelectedRoleHydrationRef.current = false;
-      return;
-    }
-
-    setDraftName(selectedRole.name);
-    setDraftSummary(selectedRole.summary);
-    setDraftDescription(selectedRole.prompt.description);
-    setDraftTags(selectedRole.tags);
-    setDraftLlmProfile(normalizeLlmProfile(selectedRole.llmProfile));
-    setDraftAvatarId(selectedRole.avatarId);
-    setDraftWorldview(selectedRole.prompt.worldview);
-    setDraftPersona(selectedRole.prompt.persona);
-    setDraftScenario(selectedRole.prompt.scenario);
-    setDraftExampleDialogues(selectedRole.prompt.exampleDialogues);
-    setDraftStyle(selectedRole.prompt.style);
-    setDraftConstraints(selectedRole.prompt.constraints);
-    setFormErrors({});
-    setActiveField(null);
-  }, [selectedRole]);
-
-  const draftValues: Record<RoleField, string> = useMemo(
-    () => ({
-      description: draftDescription,
-      worldview: draftWorldview,
-      persona: draftPersona,
-      scenario: draftScenario,
-      exampleDialogues: draftExampleDialogues,
-      style: draftStyle,
-      constraints: draftConstraints,
-    }),
-    [
-      draftDescription,
-      draftWorldview,
-      draftPersona,
-      draftScenario,
-      draftExampleDialogues,
-      draftStyle,
-      draftConstraints,
-    ],
-  );
-
-  const draftSetters: Record<RoleField, (value: string) => void> = useMemo(
-    () => ({
-      description: setDraftDescription,
-      worldview: setDraftWorldview,
-      persona: setDraftPersona,
-      scenario: setDraftScenario,
-      exampleDialogues: setDraftExampleDialogues,
-      style: setDraftStyle,
-      constraints: setDraftConstraints,
-    }),
-    [],
-  );
-
-  const isEdited = useMemo(
-    () =>
-      selectedRole?.avatarId !== draftAvatarId ||
-      selectedRole?.name !== draftName ||
-      selectedRole?.summary !== draftSummary ||
-      selectedRole?.prompt.description !== draftDescription ||
-      JSON.stringify(selectedRole?.tags ?? []) !== JSON.stringify(draftTags) ||
-      selectedRole?.prompt.worldview !== draftWorldview ||
-      selectedRole?.prompt.persona !== draftPersona ||
-      selectedRole?.prompt.scenario !== draftScenario ||
-      selectedRole?.prompt.exampleDialogues !== draftExampleDialogues ||
-      selectedRole?.prompt.style !== draftStyle ||
-      selectedRole?.prompt.constraints !== draftConstraints ||
-      JSON.stringify(normalizeLlmProfile(selectedRole?.llmProfile)) !==
-        JSON.stringify(normalizeLlmProfile(draftLlmProfile)),
-    [
-      selectedRole,
-      draftAvatarId,
-      draftName,
-      draftSummary,
-      draftDescription,
-      draftTags,
-      draftWorldview,
-      draftPersona,
-      draftScenario,
-      draftExampleDialogues,
-      draftStyle,
-      draftConstraints,
-      draftLlmProfile,
-    ],
-  );
-
-  const isCoreContentEmpty = useMemo(
-    () =>
-      !draftDescription.trim() && !draftPersona.trim() && !draftScenario.trim(),
-    [draftDescription, draftPersona, draftScenario],
-  );
-
-  const openFieldDrawer = useCallback(
-    (field: RoleField) => {
-      setActiveField(field);
-      setFieldEditorValue(draftValues[field]);
-      setFieldEditorKey((current) => current + 1);
-    },
-    [draftValues],
-  );
-
-  const resetFieldEditor = useCallback(() => {
-    if (!activeField) {
-      return;
-    }
-
-    setFieldEditorValue(draftValues[activeField]);
-    setFieldEditorKey((current) => current + 1);
-  }, [activeField, draftValues]);
-
-  const handleSaveField = useCallback(() => {
-    if (!activeField) {
-      return;
-    }
-
-    draftSetters[activeField](fieldEditorValue.trim());
-    setActiveField(null);
-  }, [activeField, draftSetters, fieldEditorValue]);
-
-  const handleNewRole = useCallback(() => {
-    const run = async () => {
-      const nextRole = createBlankRole(t, `role-${crypto.randomUUID()}`);
-      const created = await createRoleRequest(nextRole);
-      setRoles((current) => [created, ...current]);
-      setSelectedRoleId(created.id);
-      message.info(t("messages.created"));
-    };
-
-    void run().catch((error) => {
-      message.error(
-        error instanceof Error ? error.message : t("messages.createFailed"),
-      );
-    });
-  }, [t]);
-
-  const resetDraft = useCallback(() => {
-    if (!selectedRole) {
-      return;
-    }
-
-    setDraftName(selectedRole.name);
-    setDraftSummary(selectedRole.summary);
-    setDraftDescription(selectedRole.prompt.description);
-    setDraftTags(selectedRole.tags);
-    setDraftLlmProfile(normalizeLlmProfile(selectedRole.llmProfile));
-    setDraftAvatarId(selectedRole.avatarId);
-    setDraftWorldview(selectedRole.prompt.worldview);
-    setDraftPersona(selectedRole.prompt.persona);
-    setDraftScenario(selectedRole.prompt.scenario);
-    setDraftExampleDialogues(selectedRole.prompt.exampleDialogues);
-    setDraftStyle(selectedRole.prompt.style);
-    setDraftConstraints(selectedRole.prompt.constraints);
-    setFormErrors({});
-    setActiveField(null);
-    setIsLlmProfileDrawerOpen(false);
-    message.info(t("messages.reset"));
-  }, [selectedRole, t]);
-
-  const handleSave = useCallback(() => {
-    if (!selectedRole) {
-      return;
-    }
-
-    const errors = validateRoleForm(t, {
-      name: draftName,
-      summary: draftSummary,
-      prompt: {
-        description: draftDescription,
-        worldview: draftWorldview,
-        persona: draftPersona,
-        scenario: draftScenario,
-        exampleDialogues: draftExampleDialogues,
-        style: draftStyle,
-        constraints: draftConstraints,
-      },
-    });
-
-    if (Object.keys(errors).length > 0) {
-      setFormErrors(errors);
-      message.error(t("messages.validationFailed"));
-      return;
-    }
-
-    const run = async () => {
-      const saved = await updateRoleRequest(selectedRole.id, {
-        name: draftName.trim() || selectedRole.name,
-        summary: draftSummary.trim(),
-        tags: draftTags.slice(0, 3).map((tag) => tag.trim()),
-        avatarId: draftAvatarId,
-        status: "active",
-        llmProfile: normalizeLlmProfile(draftLlmProfile),
-        prompt: {
-          description: draftDescription.trim(),
-          worldview: draftWorldview.trim(),
-          persona: draftPersona.trim(),
-          scenario: draftScenario.trim(),
-          exampleDialogues: draftExampleDialogues.trim(),
-          style: draftStyle.trim(),
-          constraints: draftConstraints.trim(),
-        },
-      });
-
-      setRoles((current) =>
-        current.map((role) => (role.id === saved.id ? saved : role)),
-      );
-      setFormErrors({});
-      message.success(t("messages.saved"));
-    };
-
-    void run().catch((error) => {
-      message.error(
-        error instanceof Error ? error.message : t("messages.saveFailed"),
-      );
-    });
-  }, [
-    selectedRole,
-    draftName,
-    draftSummary,
-    draftDescription,
-    draftTags,
-    draftAvatarId,
-    draftWorldview,
-    draftPersona,
-    draftScenario,
-    draftExampleDialogues,
-    draftStyle,
-    draftConstraints,
-    draftLlmProfile,
-    t,
-  ]);
-
-  const handleSaveLlmProfile = useCallback(() => {
-    if (!selectedRole || isSavingLlmProfile) {
-      return;
-    }
-
-    const nextLlmProfile = normalizeLlmProfile(draftLlmProfile);
-
-    const run = async () => {
-      setIsSavingLlmProfile(true);
-      const saved = await updateRoleRequest(selectedRole.id, {
-        llmProfile: nextLlmProfile,
-      });
-
-      skipSelectedRoleHydrationRef.current = true;
-      setRoles((current) =>
-        current.map((role) => (role.id === saved.id ? saved : role)),
-      );
-      setDraftLlmProfile(normalizeLlmProfile(saved.llmProfile));
-      setIsLlmProfileDrawerOpen(false);
-      message.success(t("llmProfile.messages.saved"));
-    };
-
-    void run()
-      .catch((error) => {
-        message.error(
-          error instanceof Error
-            ? error.message
-            : t("llmProfile.messages.saveFailed"),
-        );
-      })
-      .finally(() => {
-        setIsSavingLlmProfile(false);
-      });
-  }, [draftLlmProfile, isSavingLlmProfile, selectedRole, t]);
-
-  const handleDelete = useCallback(() => {
-    if (!selectedRole) {
-      return;
-    }
-
+  function beforeLeaving(action: () => void) {
+    if (busy) return;
+    if (!isEdited) return action();
     Modal.confirm({
-      title: t("deleteModal.title"),
-      description: t("deleteModal.description", {
-        name: selectedRole.name,
-      }),
-      tone: "danger",
-      confirmText: t("deleteModal.confirm"),
-      cancelText: t("common.actions.cancel"),
-      onConfirm: async () => {
-        await deleteRoleRequest(selectedRole.id);
-        setRoles((current) => {
-          const next = current.filter((role) => role.id !== selectedRole.id);
-          if (
-            next.length > 0 &&
-            !next.some((role) => role.id === selectedRoleId)
-          ) {
-            setSelectedRoleId(next[0].id);
-          }
-          return next;
-        });
-        message.success(t("messages.deleted", { name: selectedRole.name }));
-      },
+      title: t("versions.leaveTitle"), description: t("versions.leaveBody"),
+      confirmText: t("versions.leave"), onConfirm: action,
     });
-  }, [selectedRole, selectedRoleId, t]);
+  }
 
-  const previewPrompt = useMemo(() => {
-    const knowledgeBlock =
-      previewMode === "rag"
-        ? t("preview.knowledgeInjected")
-        : t("preview.knowledgeSkipped");
+  function edit(fields: Partial<RoleContent>) {
+    if (!draft || busy) return;
+    setEdits({ ...draft, ...fields });
+  }
 
-    return `${t("preview.blockTitle")}
+  function replace(savedRole: RoleSummary) {
+    setRoles(current => current.map(role => role.id === savedRole.id ? savedRole : role));
+  }
 
-[${t("preview.layers.system")}]
-${t("preview.systemPrompt")}
+  async function mutate(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      await work();
+    } catch (error) {
+      setFailure("save");
+      message.error(error instanceof Error ? error.message : t("versions.unknown"));
+    } finally {
+      setBusy(false);
+    }
+  }
 
-[${t("preview.layers.role")}]
-${t("preview.roleName")}: ${draftName.trim() || selectedRole?.name || "-"}
-${t("preview.roleSummary")}: ${draftSummary.trim() || selectedRole?.summary || "-"}
-${t("preview.roleDescription")}: ${draftDescription.trim() || selectedRole?.prompt.description || "-"}
-${t("preview.roleWorldview")}: ${draftWorldview}
-${t("preview.rolePersona")}: ${draftPersona}
-${t("preview.roleScenario")}: ${draftScenario}
-${t("preview.roleExamples")}: ${draftExampleDialogues}
-${t("preview.roleStyle")}: ${draftStyle}
-${t("preview.roleConstraints")}: ${draftConstraints}
+  function add(make: () => Promise<RoleSummary>) {
+    beforeLeaving(() => void mutate(async () => {
+      const created = await make();
+      setRoles(current => [created, ...current]);
+      focus(created.id);
+      message.success(t("messages.created"));
+    }));
+  }
 
-[${t("preview.layers.knowledge")}]
-${knowledgeBlock}
+  function save(publish: boolean) {
+    if (!selectedRole || !history || !draft || busy) return;
+    const errors = validateRoleForm(t, draft);
+    setFormErrors(errors);
+    if (Object.keys(errors).length) return message.error(t("messages.validationFailed"));
 
-[${t("preview.layers.history")}]
-${t("preview.historyNotice")}
-${t("preview.input")}: ${testInput}`;
-  }, [
-    draftConstraints,
-    draftDescription,
-    draftExampleDialogues,
-    draftName,
-    draftPersona,
-    draftScenario,
-    draftStyle,
-    draftSummary,
-    draftWorldview,
-    previewMode,
-    selectedRole,
-    t,
-    testInput,
-  ]);
+    const run = () => mutate(async () => {
+      let target = selectedRole;
+      if (isEdited) {
+        target = await saveRoleDraft(target.id, target.generation, {
+          ...draft, name: draft.name.trim(), summary: draft.summary.trim(),
+        });
+        // If publishing fails the draft still exists and owns the new generation.
+        replace(target);
+      }
+      if (publish) replace(await publishRoleDraft(target.id, target.generation));
+      setEdits(undefined);
+      message.success(t(publish ? "versions.published" : "versions.saved"));
+    });
+    if (publish && !history.currentRevisionId) {
+      Modal.confirm({
+        title: draft.name, description: t("versions.allow"),
+        confirmText: t("versions.enable"), onConfirm: run,
+      });
+    } else void run();
+  }
 
-  const previewChatReply = useMemo(
-    () =>
-      buildRolePreviewChatReply(t, {
-        roleSummary: draftSummary.trim() || selectedRole?.summary || "",
-        persona: draftPersona,
-        scenario: draftScenario,
-        style: draftStyle,
-        constraints: draftConstraints,
-        testInput,
-      }),
-    [
-      draftConstraints,
-      draftPersona,
-      draftScenario,
-      draftStyle,
-      draftSummary,
-      selectedRole,
-      t,
-      testInput,
-    ],
-  );
+  function restore(revisionId: string) {
+    if (!selectedRole || isEdited) return;
+    return mutate(async () => {
+      replace(await rollbackRole(selectedRole.id, selectedRole.generation, revisionId));
+      message.success(t("versions.rolled"));
+    });
+  }
+
+  function saveProfile() {
+    if (!selectedRole || !profile || invalidOutput) return;
+    const clear = !output && selectedRole.llmProfile.maxTokens !== undefined;
+    void mutate(async () => {
+      replace(await updateRole(selectedRole.id, {
+        expectedGeneration: selectedRole.generation,
+        llmProfile: clear ? { ...sampling, maxTokens: null } : draftLlmProfile,
+      }));
+      preview.closePreview();
+      setProfile(undefined);
+      message.success(t("llmProfile.messages.saved"));
+    });
+  }
+
+  function resetFieldEditor(field = activeField) {
+    if (!field || !draft) return;
+    setActiveField(field);
+    setFieldEditorValue(draft.prompt[field]);
+    setFieldEditorKey(current => current + 1);
+  }
 
   return {
-    roles,
-    isLoading,
-    selectedRole,
-    selectedRoleId,
-    setSelectedRoleId,
-    draftAvatarId,
-    draftName,
-    draftSummary,
-    draftValues,
-    draftTags,
-    draftLlmProfile,
-    isEdited,
-    isCoreContentEmpty,
-    formErrors,
-    setDraftAvatarId,
-    setDraftName,
-    setDraftSummary,
-    setDraftTags,
-    setDraftLlmProfile,
-    handleNewRole,
-    handleSave,
-    handleDelete,
-    resetDraft,
-    previewOpen,
-    setPreviewOpen,
-    previewMode,
-    setPreviewMode,
-    testInput,
-    setTestInput,
-    previewPrompt,
-    previewChatReply,
-    activeField,
-    setActiveField,
-    openFieldDrawer,
+    roles, library, attachBuiltin, isLoading, selectedRole, selectedRoleId, history, busy, failure, draft,
+    enabled,
+    refresh: (id = selectedRoleId) => {
+      preview.closePreview();
+      setReload({ id });
+    },
+    retry: () => beforeLeaving(() => setReload({ id: selectedRoleId })),
+    setSelectedRoleId: (id: string) => {
+      if (selectedRoleId !== id) beforeLeaving(() => focus(id));
+    },
+    editingPreferences: !!selectedRole && preferencesId === selectedRole.id,
+    openPreferences: () => setPreferencesId(selectedRole?.id),
+    closePreferences: () => setPreferencesId(undefined),
+    draftName: draft?.name ?? "",
+    draftLlmProfile, isEdited, formErrors,
+    setDraftField: (field: RoleField, value: string) => {
+      if (draft) edit({ prompt: { ...draft.prompt, [field]: value } });
+    },
+    setDraftName: (name: string) => edit({ name }),
+    setDraftSummary: (summary: string) => edit({ summary }),
+    setDraftTags: (tags: string[]) => edit({ tags }),
+    setDraftAvatarId: (avatarId: string | null) => edit({ avatarId }),
+    copyBuiltin: (source: RoleContent) => add(() => {
+      const suffix = " · " + t("library.copySuffix");
+      const name = source.name.slice(0, ROLE_NAME_LIMIT - suffix.length).trimEnd() + suffix;
+      return createRole({ ...source, name, status: "draft" });
+    }),
+    handleNewRole: () => add(() => createRole({ name: t("defaults.newName"), status: "draft" })),
+    handleSave: () => save(true),
+    saveDraft: () => save(false),
+    clone: (revisionId: string) => selectedRole && add(() => cloneRole(selectedRole.id, revisionId)),
+    restore,
+    resetDraft: () => {
+      setEdits(undefined);
+      setFormErrors({});
+    },
+    ...preview,
+    activeField, fieldEditorValue, setFieldEditorValue, fieldEditorKey,
+    openFieldDrawer: (field: RoleField) => resetFieldEditor(field),
     closeFieldDrawer: () => setActiveField(null),
-    fieldEditorValue,
-    setFieldEditorValue,
-    fieldEditorKey,
-    resetFieldEditor,
-    handleSaveField,
-    isLlmProfileDrawerOpen,
-    isSavingLlmProfile,
-    openLlmProfileDrawer: () => setIsLlmProfileDrawerOpen(true),
-    closeLlmProfileDrawer: () => setIsLlmProfileDrawerOpen(false),
-    patchDraftLlmProfile: (key: keyof RoleLlmProfile, rawValue: string) =>
-      setDraftLlmProfile((current) =>
-        patchLlmProfileNumber(current, key, rawValue),
-      ),
-    resetDraftLlmProfile: () =>
-      setDraftLlmProfile(normalizeLlmProfile(selectedRole?.llmProfile)),
-    handleSaveLlmProfile,
+    resetFieldEditor: () => resetFieldEditor(),
+    handleSaveField: () => {
+      if (activeField && draft) edit({ prompt: { ...draft.prompt, [activeField]: fieldEditorValue } });
+      setActiveField(null);
+    },
+    isLlmProfileDrawerOpen: profile !== undefined,
+    outputField: { value: output, invalid: invalidOutput },
+    openLlmProfileDrawer: () => setProfile(profileFields(selectedRole?.llmProfile)),
+    closeLlmProfileDrawer: () => setProfile(undefined),
+    patchDraftLlmProfile: (key: keyof RoleLlmProfile, value: string) =>
+      setProfile(current => {
+        const fields = current ?? profileFields(selectedRole?.llmProfile);
+        return key === "maxTokens"
+          ? { ...fields, output: value }
+          : { ...fields, sampling: patchLlmProfileNumber(fields.sampling, key, value) };
+      }),
+    resetDraftLlmProfile: () => setProfile(profileFields(selectedRole?.llmProfile)),
+    handleSaveLlmProfile: saveProfile,
   };
 }

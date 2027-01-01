@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "error": {
+    "code": "EMBEDDING_NOT_CONFIGURED",
+    "message": "Cloudflare embedding requires ATLAS_CF_ACCOUNT_ID and ATLAS_CF_API_TOKEN",
+    "details": {}
+  }
+}

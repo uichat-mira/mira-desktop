@@ -20,15 +20,15 @@ Related:
 
 ## 2026-07-10
 
-### TTS Studio 内置 Piper runtime 不兼容 `phoneme_type=pinyin` 中文包
+### Windows 语音服务内置 Piper runtime 不兼容 `phoneme_type=pinyin` 中文包
 
-- Layer: runtime / microapp / TTS / bundled Piper
+- Layer: runtime / speech / TTS / bundled Piper
 - Status: Confirmed
 - Severity: Medium for Piper provider stability
 
 现象：
 
-- `TTS Studio` 中切到 `Piper`
+- 「设置 → 语音 → 语音输出」中切到 `Piper`
 - 更换部分中文语音包后保存可通过，但点击合成会失败
 - 典型错误为：
   - `"[piper] [error] \"ai\" is not a single codepoint (ids=30,)"`
@@ -61,12 +61,12 @@ Related:
 
 已完成进展：
 
-- 已把 `Piper` 运行时改成 `TTS` 微应用私有资源目录
+- 已把 `Piper` 运行时改成 独立的 `speech/piper` 资源目录
 - 已把开发态路径解析收敛到工作区根目录
 - 已补 provider 启用态修正
 - 已在保存链路增加 `phoneme_type` 校验，当前只接受 `espeak`
 - 已单独补运行时说明文档：
-  - [tts-studio-runtime-notes.md](../microapp/tts-studio-runtime-notes.md)
+  - [桌面语音运行时说明](../speech/README.md)
 - 已正式登记技术债决策：
   - [TD-TTS-01 Piper Phoneme Compatibility Gap](../project-control/decisions/TD-TTS-01-piper-phoneme-compatibility-gap.md)
   - [TD-TTS-02 TTS 音频持久化可见性缺口](../project-control/decisions/TD-TTS-02-audio-persistence-visibility-gap.md)

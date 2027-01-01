@@ -27,7 +27,6 @@ const remoteThreadSchema = {
     "workspaceId",
     "knowledgeBaseId",
     "roleId",
-    "agentEnabled",
     "status",
     "createdAt",
     "updatedAt",
@@ -40,7 +39,6 @@ const remoteThreadSchema = {
     workspaceId: { type: ["string", "null"] },
     knowledgeBaseId: { type: ["string", "null"] },
     roleId: { type: ["string", "null"] },
-    agentEnabled: { type: "boolean" },
     status: { type: "string", enum: ["active", "archived"] },
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
@@ -93,7 +91,6 @@ const toRemoteThread = (thread: {
   workspaceId: string | null;
   knowledgeBaseId: string | null;
   roleId: string | null;
-  agentEnabled: boolean | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -112,7 +109,6 @@ const toRemoteThread = (thread: {
     workspaceId: thread.workspaceId ?? null,
     knowledgeBaseId: thread.knowledgeBaseId ?? null,
     roleId: thread.roleId ?? null,
-    agentEnabled: thread.agentEnabled ?? false,
     status: thread.status,
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,

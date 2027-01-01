@@ -4,7 +4,7 @@ import Fastify from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { resetDatabaseClients, userRepository } from "@/db/index.js";
 import {
-  createAccessToken,
+  createLocalLoginAccessToken,
   getAuthUserFromRequest,
   initializeAuthDatabase,
 } from "@/db/auth.db.js";
@@ -91,7 +91,7 @@ describe("remote MCP real authentication path", () => {
     const response = await app.inject({
       method: "GET",
       url: "/local/ping",
-      headers: { authorization: `Bearer ${createAccessToken(owner)}` },
+      headers: { authorization: `Bearer ${createLocalLoginAccessToken(owner)}` },
     });
 
     expect(response.statusCode).toBe(200);
@@ -137,7 +137,7 @@ describe("remote MCP real authentication path", () => {
     const response = await app.inject({
       method: "POST",
       url: "/mcp",
-      headers: { authorization: `Bearer ${createAccessToken(owner)}` },
+      headers: { authorization: `Bearer ${createLocalLoginAccessToken(owner)}` },
       payload: { jsonrpc: "2.0", id: 1, method: "ping" },
     });
 

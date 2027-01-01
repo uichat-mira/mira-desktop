@@ -95,7 +95,7 @@ related:
 - 当前 Provider 状态是否代表真实请求成功；
 - 当前 Knowledge Base 是否已经 ready；
 - 当前检索、Rerank 和 Agent 接入实际走哪条路径；
-- 当前 Evaluation Package 是否保存真实语料；
-- 当前 Run 是否支持重启恢复；
-- 当前指标名称对应什么算法；
+- 历史 Evaluation Package 是否保存真实语料；
+- 历史 Evaluation Run 是否支持重启恢复；
+- 历史 Evaluation 指标名称对应什么算法；
 - 下一步施工应该遵守哪份合同。

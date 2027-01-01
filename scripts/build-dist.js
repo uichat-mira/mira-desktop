@@ -6,6 +6,7 @@ import {
   cleanupArtifactsRoot,
   projectRoot,
   removeDir,
+  resolveDesktopBuildTarget,
 } from "./artifacts-utils.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -14,7 +15,7 @@ const electronArtifactsRoot = path.join(projectRoot, ".artifacts", "electron-app
 const cliArgs = process.argv.slice(2);
 const skipTests = cliArgs.includes("--notest");
 const platformArg =
-  cliArgs.find((arg) => !arg.startsWith("-")) || "win";
+  resolveDesktopBuildTarget(cliArgs.find((arg) => !arg.startsWith("-")));
 const childEnv = skipTests
   ? { ...process.env, UICHAT_MIRA_SKIP_TESTS: "1" }
   : process.env;

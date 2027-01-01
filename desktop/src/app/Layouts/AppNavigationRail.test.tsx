@@ -22,8 +22,9 @@ vi.mock("react-i18next", () => ({
       ({
         "app.navigation.primary": "主导航",
         "app.navigation.home": "主页",
+        "app.navigation.memory": "记忆",
         "app.navigation.remoteAccess": "远程连接",
-        "app.navigation.cloudAccount": "云账号",
+        "app.navigation.cloudAccount": "Mira ID",
         "app.navigation.dashboard": "工作台",
         "app.navigation.projects": "知识与评测",
         "app.navigation.knowledgeBase": "知识库",
@@ -56,6 +57,12 @@ function renderRail(path = "/chat") {
   );
 }
 
+it("disables the memory link while a temporary chat is selected", () => {
+  render(<MemoryRouter><AppNavigationRail temporary /></MemoryRouter>);
+  expect(screen.queryByRole("link", {name:"记忆"})).toBeNull();
+  expect(screen.getByRole("button", {name:"记忆"})).toBeDisabled();
+});
+
 describe("AppNavigationRail extensions menu", () => {
   it("opens Extensions with Capabilities, Connectors, and Skills entries", async () => {
     renderRail();
@@ -68,13 +75,13 @@ describe("AppNavigationRail extensions menu", () => {
   });
 
   it.each([
-    ["远程连接", "远程连接", "/remote-access"],
-    ["远程连接", "云账号", "/cloud-account"],
+    ["远程连接", "远程连接", "/mobile-access/remote-access"],
+    ["远程连接", "Mira ID", "/mobile-access/cloud-account"],
     ["扩展", "能力", "/extensions/capabilities"],
     ["扩展", "连接器", "/extensions/connectors"],
     ["扩展", "技能", "/extensions/skills"],
-    ["帮助", "关于", "/about"],
-    ["帮助", "开发", "/development/logs"],
+    ["帮助", "关于", "/help/about"],
+    ["帮助", "开发", "/help/development/logs"],
     ["tester", "设置", "/settings/general"],
   ])("routes %s → %s to %s", async (trigger, item, expectedPath) => {
     renderRail();
@@ -83,6 +90,14 @@ describe("AppNavigationRail extensions menu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: item }));
 
     expect(screen.getByTestId("location")).toHaveTextContent(expectedPath);
+  });
+});
+
+describe("AppNavigationRail retired dashboard", () => {
+  it("does not expose the dashboard navigation entry", () => {
+    renderRail();
+    expect(screen.queryByRole("link", { name: "工作台" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/dashboard"]')).toBeNull();
   });
 });
 
@@ -115,7 +130,7 @@ describe("AppNavigationRail active highlight", () => {
   it("applies the theme color highlight to the active rail link", () => {
     renderRail("/chat");
 
-    const railHomeLink = screen.getAllByRole("link", { name: "主页" })[1];
+    const railHomeLink = screen.getByRole("link", { name: "主页" });
 
     expect(railHomeLink).toHaveAttribute("aria-current", "page");
     expect(railHomeLink.className).toContain("bg-primary/10");
@@ -125,16 +140,14 @@ describe("AppNavigationRail active highlight", () => {
 });
 
 describe("AppNavigationRail brand mark", () => {
-  it("shows the product logo instead of the previous letter monogram", () => {
+  it("keeps branding out of the rail while preserving the single chat home entry", () => {
     renderRail();
 
-    const [brandLink] = screen.getAllByRole("link", { name: "主页" });
-    const logo = brandLink.querySelector("img");
+    const homeLinks = screen.getAllByRole("link", { name: "主页" });
 
-    expect(logo).not.toBeNull();
-    expect(logo?.getAttribute("src")).toContain("uichat-logo-icon");
-    expect(logo?.getAttribute("aria-hidden")).toBe("true");
-    expect(brandLink).not.toHaveTextContent("M");
+    expect(homeLinks).toHaveLength(1);
+    expect(homeLinks[0].querySelector("img")).toBeNull();
+    expect(homeLinks[0].querySelector("svg")).not.toBeNull();
   });
 });
 
@@ -144,9 +157,10 @@ describe("AppNavigationRail remote access menu", () => {
     await userEvent.click(screen.getByRole("button", { name: "远程连接" }));
 
     expect(screen.getByRole("menuitem", { name: "远程连接" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "云账号" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Mira ID" })).toBeInTheDocument();
     const [firstItem, secondItem] = screen.getAllByRole("menuitem");
-    expect(firstItem).toHaveTextContent("云账号");
+    expect(firstItem).toHaveTextContent("Mira ID");
+    expect(firstItem.querySelector("img")).toHaveAttribute("src", expect.stringContaining("mira-id-app.svg"));
     expect(secondItem).toHaveTextContent("远程连接");
     expect(screen.getByTestId("location")).toHaveTextContent("/chat");
     await userEvent.keyboard("{Escape}");
@@ -154,9 +168,16 @@ describe("AppNavigationRail remote access menu", () => {
     expect(screen.getByRole("button", { name: "远程连接" })).toHaveFocus();
   });
 
-  it.each(["/remote-access", "/cloud-account"])("highlights the phone entry at %s", (path) => {
+  it.each(["/mobile-access", "/mobile-access/remote-access", "/mobile-access/cloud-account"])("highlights the phone entry at %s", (path) => {
     renderRail(path);
     expect(screen.getByRole("button", { name: "远程连接" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "设置" })).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("AppNavigationRail help menu", () => {
+  it.each(["/help", "/help/about", "/help/development/database"])("highlights Help at %s", (path) => {
+    renderRail(path);
+    expect(screen.getByRole("button", { name: "帮助" })).toHaveAttribute("aria-current", "page");
   });
 });

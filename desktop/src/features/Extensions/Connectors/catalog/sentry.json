@@ -1,0 +1,19 @@
+{
+  "name": "Sentry",
+  "logo": "sentry.svg",
+  "homepage": "https://docs.sentry.io/product/sentry-mcp/",
+  "category": "monitoring",
+  "description": {
+    "zh": "查看 Sentry 中已有的异常、堆栈和性能问题。请把 <ORG_SLUG> 和 <PROJECT_SLUG> 换成实际组织与项目 slug；预设不加 experimental 参数。",
+    "en": "Inspect existing Sentry errors, stacks and performance issues. Replace <ORG_SLUG> and <PROJECT_SLUG> with your org and project slugs; experimental tools stay off."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "Sentry",
+  "mcpServers": {
+    "Sentry": {
+      "url": "https://mcp.sentry.dev/mcp/<ORG_SLUG>/<PROJECT_SLUG>",
+      "auth": "oauth"
+    }
+  }
+}

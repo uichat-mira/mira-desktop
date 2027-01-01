@@ -1,0 +1,18 @@
+{
+  "name": "MDN Web Docs",
+  "logo": "mdnwebdocs.svg",
+  "homepage": "https://github.com/mdn/mcp",
+  "category": "development",
+  "description": {
+    "zh": "检索 MDN Web Docs 文档并查询浏览器兼容性数据，核对 JavaScript、CSS、HTML 和 Web API 的用法。该服务仍为实验性。",
+    "en": "Search MDN Web Docs and browser compatibility data for JavaScript, CSS, HTML and Web APIs. This service is still experimental."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Mozilla",
+  "mcpServers": {
+    "MDN Web Docs": {
+      "url": "https://mcp.mdn.mozilla.net/mcp"
+    }
+  }
+}

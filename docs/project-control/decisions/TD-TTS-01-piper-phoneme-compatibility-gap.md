@@ -8,7 +8,7 @@ feature: TtsStudioRuntimeDebt
 doc_type: decision
 canonical: true
 related:
-  - docs/microapp/tts-studio-runtime-notes.md
+  - docs/speech/README.md
   - docs/developments/defect-log.md
   - README.md
   - docs/build/README.md
@@ -20,7 +20,7 @@ related:
 
 接受一项当前版本仍未关闭的技术债：
 
-`TTS Studio` 内置的 `Piper` Windows 运行时，当前只把 `phoneme_type=espeak` 语音包纳入稳定支持范围，不把 `phoneme_type=pinyin` 中文语音包当成当前版本可稳定承诺的能力。
+桌面语音服务内置的 `Piper` Windows 运行时，当前只把 `phoneme_type=espeak` 语音包纳入稳定支持范围，不把 `phoneme_type=pinyin` 中文语音包当成当前版本可稳定承诺的能力。
 
 ## Reason
 

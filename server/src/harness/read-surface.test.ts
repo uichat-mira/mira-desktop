@@ -7,10 +7,10 @@ import {
   initializeHarnessRuntime,
   resetHarnessRuntime,
 } from "./runtime.js";
-import { grepTool } from "../mcp/tools/grep.tool.js";
-import { globTool } from "../mcp/tools/glob.tool.js";
-import { listTool } from "../mcp/tools/list.tool.js";
-import { readTool } from "../mcp/tools/read.tool.js";
+import { grepTool } from "../tools/native/grep.tool.js";
+import { globTool } from "../tools/native/glob.tool.js";
+import { listTool } from "../tools/native/list.tool.js";
+import { readTool } from "../tools/native/read.tool.js";
 
 describe("public read tool surface", () => {
   afterEach(() => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { getSqlite, resetDatabaseClients } from "@/db/index.js";
 import { createTimestampedTestArtifactPath } from "@/test-support/artifacts.js";
-import type { ToolInvocation, ToolTrace, ToolInvocationEvent } from "@/mcp/core/definitions.js";
+import type { ToolInvocation, ToolTrace, ToolInvocationEvent } from "@/tools/core/definitions.js";
 import { computerUseRepository } from "../repository.js";
 
 describe("Computer Use observability persistence", () => {

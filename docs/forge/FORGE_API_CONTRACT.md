@@ -2,7 +2,7 @@
 
 Status: Current  
 Owner: Forge / Mira Server / Desktop  
-Last verified: 2026-09-06
+Last verified: 2026-12-01
 
 ## Purpose
 
@@ -10,7 +10,7 @@ Forge / 淬行通过 Mira Server 的正式 HTTP contract 提供产品能力。
 
 - Backend route namespace: `/forge/**`
 - Development renderer: 通过现有 Vite proxy 请求 `/api/forge/**`
-- Production renderer: 通过现有 `window.desktopApi.backendUrl` 机制请求 backend
+- Production renderer: 通过 shared request/runtime adapter 请求 backend；Electron base URL 来自 `window.desktopRuntime.backendUrl`
 - Forge 不启动第二 HTTP server
 - Renderer 不直接访问 Node、filesystem、child_process、Forge persistence 或固定端口
 

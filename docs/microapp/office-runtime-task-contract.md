@@ -1,6 +1,9 @@
 # 文枢 Office Runtime 任务合同
 
-Status: Current
+Status: Superseded
+
+> 旧版实现记录。文档能力现由[文枢内置 MCP](../architecture/builtin-mcp.md)提供。通用技能目录见 [Skill](../skill/README.md)。
+
 Owner: microapp / runtime
 Last verified: 2026-07-23
 Layer: raw-source
@@ -10,7 +13,6 @@ Doc Type: current-contract
 Canonical: true
 Related:
   - office-suite-microapp-design.md
-  - ../skill/skill-runtime-design.md
   - ../skill/README.md
 
 ## Purpose
@@ -434,6 +436,5 @@ office-runtime.v1
 
 - `office-suite-microapp-design.md`
 - `README.md`
-- `../skill/skill-runtime-design.md`
 - `../skill/README.md`
 - `../knowledge-system/DOCUMENTATION_STANDARDS.md`

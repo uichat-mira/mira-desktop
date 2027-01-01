@@ -11,10 +11,10 @@ Canonical: true
 Related:
   - README.md
   - multi-agent-execution-truth.md
-  - ../../server/src/mcp/workspace.ts
+  - ../../server/src/tools/workspace.ts
   - ../../server/src/services/agent-workspace.service.ts
-  - ../../server/src/mcp/tool-lab-workspace.ts
-  - ../../server/src/mcp/tool-lab-fixtures.ts
+  - ../../server/src/tools/tool-lab-workspace.ts
+  - ../../server/src/tools/tool-lab-fixtures.ts
 
 ## 目标
 

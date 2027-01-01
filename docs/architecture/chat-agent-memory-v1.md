@@ -1,10 +1,12 @@
 # Chat / Agent 统一记忆系统 V1
 
-Status: Implemented on feature branch
+Status: Historical V1 design
 Owner: chat / agent / memory
 Last verified: 2026-08-01
 Layer: architecture
-Doc Type: canonical
+Doc Type: historical
+
+> 纯 Chat 已退役。本文只记录旧 Markdown 档案的设计与导入背景。未升级档案仍可读取，V1 提取器不负责当前 Pi 回合的自动学习。版本、依赖失效、按需学习和撤回以[版本化私人记忆](versioned-memory.md)为准。
 
 ## 1. 目标
 
@@ -17,7 +19,7 @@ Chat 与 Agent 必须共享：
 - 同一个 request-only 注入入口；
 - 同一个对话轮次提交策略。
 
-Memory 不属于 Role、RAG、Skill 或微应用。Role 只作为领域模块组织方式的参考；RAG、角色专属记忆和知识库暂不进入 V1。
+Memory 不属于 Role、RAG或 Skill。Role 只作为领域模块组织方式的参考；RAG、角色专属记忆和知识库暂不进入 V1。
 
 V1 中 RAG 明确不读、不写这套用户长期记忆。知识库线程开启 Agent 时仍按 Agent 路径处理；普通 RAG 路径保持原样。
 
@@ -28,7 +30,7 @@ V1 中 RAG 明确不读、不写这套用户长期记忆。知识库线程开启
 1. `thread-request-context-memory.resolver.ts`：长期记忆 request-only 注入槽；
 2. `thread-request-context.node.ts`：Chat 与 Agent 共用的请求上下文链；
 3. 默认对话流：普通 Chat 与 Agent 共用 assistant 消息持久化函数；
-4. `llmSharedNode`：可通过 Mira 的 task 模型执行结构化整理；
+4. `utilityModel`：使用当前账户在智能体设置中明确绑定的辅助模型执行结构化整理；
 5. `UI_CHAT_DATABASE_DIR`：Electron 已统一传入的用户数据目录；
 6. `desktop/src/features/Settings/pages/Personalization/index.tsx`：现有个性化页面已经包含记忆开关、管理抽屉和手工输入区域。
 

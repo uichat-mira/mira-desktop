@@ -147,6 +147,17 @@ Host 不持久化长期可解密凭证明文。撤销后下一次 HTTP 请求立
 
 ## 5. Scope
 
+DSK-029 / DSK-097 登录 Mira ID 后自动配置云中继。登录页手机权限选择、Host 权限上限编辑与回显、Tailscale
+Direct 配对确认，共用 renderer-only 产品化授权选择。工具模式对应
+`tools:read/invoke/approve/control`；直连模式对应 `threads:read`、
+`messages:read/write`、`agent:read/approve/control`、`artifacts:read`。
+两组可独立选择，原子权限仍是唯一授权事实；模式名称不进入协议或凭证。
+明细默认折叠，已有部分组合准确标记为部分开放，不自动补齐。首次登录默认空选，无业务授权。已有云端策略保留，超出所选范围须通过系统弹窗确认。
+取消或配置失败时保留登录，可在云账号页重试。编辑使用最新 Host policy/revision，扩权仍需系统确认。
+Mira ID 登录期间暂停 Direct，包括中继暂不可用时。退出云账号后按原偏好恢复。
+Direct 只可批准实际申请项的子集，至少批准一项。执行审批仍由现有 Gateway/Harness 检查。
+
+
 当前 V1 定义以下 scope：
 
 | Scope | 能力 |

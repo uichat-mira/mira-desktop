@@ -1,5 +1,7 @@
 # ToolResult B' Contract and Harness Evidence Projection Implementation Plan
 
+> 历史说明（DSK-024）：此处保留当时的设计/校准证据，不代表当前内置能力。五项退役后的现行工具和连接器以 TOOL_CURRENT_TRUTH、MICROAPP_CURRENT_TRUTH 为准；不得据此重新启用退役模块。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Move native and External MCP tools to the frozen neutral `ToolResult` contract while keeping invocation status, stable result records, Evidence, Skill Agent, private WenShu, and wire behavior compatible.

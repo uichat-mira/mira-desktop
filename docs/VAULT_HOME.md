@@ -32,7 +32,7 @@ related:
 - [[maps/AREA_MAP_RUNTIME]]
 - [[maps/AREA_MAP_CHAT]]
 - [[maps/AREA_MAP_ROLE]]
-- [[maps/AREA_MAP_KNOWLEDGE_BASE]]
+- [[ATLAS_CURRENT_TRUTH]]
 - [[maps/AREA_MAP_PLATFORM]]
 
 ## 核心模块
@@ -40,9 +40,8 @@ related:
 - [[skill/README]]
 - [[tooling-runtime/README]]
 - [[provider/README]]
-- [[knowledge-base/README]]
-- [[evaluation/README]]
-- [[microapp/README]]
+- [[atlas/README]]
+- [[architecture/external-mcp-marketplace]]
 
 ## 历史施工与项目控制证据
 
@@ -60,5 +59,6 @@ related:
 ## 历史与方案
 
 - [[archive/README]]
+- [[archive/evaluation/README]]（Evaluation 已退役）
 
 历史、计划和 POC 会继续保留，但默认不进入当前事实入口。

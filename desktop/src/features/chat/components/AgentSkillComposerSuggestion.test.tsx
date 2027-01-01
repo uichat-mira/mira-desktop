@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { getSkillCatalog } from "@/shared/api/skills";
 import assert from "node:assert/strict";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { test, vi } from "vitest";
+import { beforeEach, test, vi } from "vitest";
+import i18n from "@/shared/i18n";
+beforeEach(async () => { await i18n.changeLanguage("zh-CN"); });
 import {
   AgentSkillComposerEditor,
   AgentSkillComposerSuggestion,
@@ -11,11 +14,13 @@ import {
   resolveExplicitSkillsForSubmission,
 } from "./AgentSkillComposerSuggestion";
 
-vi.mock("@/shared/api/officeSuiteSkills", () => ({
-  getWenshuSkillCatalog: vi.fn().mockResolvedValue({
+vi.mock("@/shared/api/skills", () => ({
+  getSkillCatalog: vi.fn().mockResolvedValue({
     skills: [
+      { id: "blocked", name: "Blocked", description: "Hidden", invocation: "unavailable" },
       {
         id: "xlsx",
+        invocation: "explicit",
         name: "Excel 分析",
         description: "分析电子表格和财务模型",
       },
@@ -134,6 +139,13 @@ test("does not trim ordinary composer text while resolving markers", () => {
   assert.equal(resolveExplicitSkillsForSubmission("  保留首尾空格  "), "  保留首尾空格  ");
 });
 
+test("removes toolkit markers without rewriting indentation or Markdown spaces", () => {
+  const code = "    if ready:\n\t\tprint('a  b')  \n";
+  assert.equal(resolveExplicitSkillsForSubmission(code + "~(web_search)"), code);
+  assert.equal(resolveExplicitSkillsForSubmission("~(web_search) " + code), code);
+  assert.equal(resolveExplicitSkillsForSubmission("  @(pdf) ~(a) ~(b) done  "), "  $pdf done  ");
+});
+
 test("shows matching tool packages and selects a tool package", async () => {
   const onSelect = vi.fn();
   render(<AgentToolkitComposerSuggestion text="@网络" onSelect={onSelect} />);
@@ -211,4 +223,20 @@ test("caps long composer content and scrolls inside the editor", async () => {
   );
   assert.equal(editor.style.maxHeight, "min(240px, 35vh)");
   assert.equal(editor.style.overflowY, "auto");
+});
+
+test("refreshes open suggestions after package changes", async () => {
+  render(<AgentSkillComposerSuggestion text="$xlsx" onSelect={vi.fn()} />);
+  await screen.findByText("Excel 分析");
+  vi.mocked(getSkillCatalog).mockResolvedValueOnce({skills: []});
+  fireEvent(window, new Event("mira:skills-changed"));
+  await waitFor(() => assert.equal(screen.queryByText("Excel 分析"), null));
+});
+
+test("offers explicit skills but omits unavailable packages in English", async () => {
+  await i18n.changeLanguage("en-US");
+  render(<AgentSkillComposerSuggestion text="$" onSelect={vi.fn()} />);
+  await screen.findByRole("option", { name: "Use skill Excel 分析" });
+  assert.ok(screen.getByText(/Explicit only/));
+  assert.equal(screen.queryByText("Blocked"), null);
 });

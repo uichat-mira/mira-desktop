@@ -32,22 +32,8 @@ const buildAgentPromptContent = (executionEnvironment: {
 
 export const buildAgentExecutionEnvironmentPrompt = buildAgentPromptContent;
 
-/**
- * Agent resolver:
- * Adds an optional request-only system prompt when the thread-level agent
- * toggle is enabled.
- *
- * This resolver intentionally acts as an override layer on top of the default
- * request context chain:
- * - Role and summary still load first
- * - Agent mode adds an execution-oriented instruction block after them
- * - Visible chat history remains untouched
- */
+/** Keep the execution context separate from visible conversation history. */
 export const resolveAgentContext: RequestContextResolver = ({ thread }) => {
-  if (!thread.agentEnabled) {
-    return null;
-  }
-
   return {
     message: {
       role: "system",
@@ -60,9 +46,6 @@ export const resolveAgentContext: RequestContextResolver = ({ thread }) => {
       phase: "done",
       label: "智能体模式",
       summary: "已注入智能体执行提示",
-      details: {
-        agentEnabled: true,
-      },
     },
   };
 };

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createInvocationInputHash } from "@/agent/approval-fingerprint.js";
-import type { ToolDefinition, ToolImplementation } from "./core/definitions.js";
-import { evaluateInvocationApproval } from "./core/permissions.js";
+import type { ToolDefinition, ToolImplementation } from "../tools/core/definitions.js";
+import { evaluateInvocationApproval } from "../tools/core/permissions.js";
 import { executeHarnessInvocation } from "../harness/invocations.js";
 import { resolveHarnessToolExposure } from "../harness/exposure.js";
 import {

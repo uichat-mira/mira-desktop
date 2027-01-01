@@ -1,0 +1,26 @@
+{
+  "name": "GitLab",
+  "logo": "gitlab.svg",
+  "homepage": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/",
+  "category": "development",
+  "description": {
+    "zh": "以只读工具集读取 GitLab.com 仓库文件、Issue、合并请求和已有 CI 日志。需为已启用 MCP 的 Free 顶级组成员。",
+    "en": "Read GitLab.com repository files, issues, merge requests and existing CI logs with read-only toolsets. Requires membership in a Free top-level group with MCP enabled."
+  },
+  "pricing": "account",
+  "provider": "official",
+  "publisher": "GitLab",
+  "mcpServers": {
+    "GitLab": {
+      "url": "https://gitlab.com/api/v4/mcp",
+      "auth": "oauth",
+      "oauth": {
+        "scope": "mcp"
+      },
+      "headers": {
+        "X-Gitlab-Enabled-Mcp-Server-Toolsets": "core,repository,work_items,merge_requests,ci",
+        "X-Gitlab-Mcp-Server-Read-Only": "true"
+      }
+    }
+  }
+}

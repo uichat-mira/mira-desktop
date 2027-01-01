@@ -85,11 +85,9 @@ test("two unbound Agent conversations receive different stable roots", () => {
   });
   const first = threadService.createThread({
     userId: user.id,
-    agentEnabled: true,
   });
   const second = threadService.createThread({
     userId: user.id,
-    agentEnabled: true,
   });
 
   const firstRoot = threadService.getEffectiveAgentWorkspaceRoot(
@@ -151,7 +149,6 @@ test("explicit Workspace remains authoritative", () => {
   const thread = threadService.createThread({
     userId: user.id,
     workspaceId: workspace.id,
-    agentEnabled: true,
   });
   assert.equal(
     threadService.ensureEffectiveAgentWorkspaceRoot(thread.id, user.id),
@@ -217,8 +214,8 @@ test("thread deletion removes only its private Agent workspace", () => {
     role: "user",
     isActive: true,
   });
-  const first = threadService.createThread({ userId: user.id, agentEnabled: true });
-  const second = threadService.createThread({ userId: user.id, agentEnabled: true });
+  const first = threadService.createThread({ userId: user.id });
+  const second = threadService.createThread({ userId: user.id });
   const firstRoot = privateAgentWorkspaceService.get(first.id, user.id);
   const secondRoot = privateAgentWorkspaceService.get(second.id, user.id);
   assert.ok(firstRoot);

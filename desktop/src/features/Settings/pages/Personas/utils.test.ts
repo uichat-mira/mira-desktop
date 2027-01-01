@@ -1,11 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  buildRolePreviewChatReply,
+  localRoleLabels,
   normalizeLlmProfile,
   patchLlmProfileNumber,
   summarizeLlmProfile,
 } from "./utils";
+
+test("disambiguates local instances without changing the original name or relying on list order", () => {
+  const a = { id: "abcd1234", name: "澜音" };
+  const b = { id: "23456789", name: "澜音" };
+  const c = { id: "c", name: "月" };
+  const labels = localRoleLabels([a, b, c]);
+  assert.equal(labels[0].name, "澜音 · #abcd12");
+  assert.equal(labels[2], c);
+  assert.equal(localRoleLabels([b, a])[1].name, labels[0].name);
+  const collision = localRoleLabels([a, { ...a, id: "abcd1235" }]);
+  assert.notEqual(collision[0].name, collision[1].name);
+  assert.equal(a.name, "澜音");
+});
 
 const createT = () => {
   const dictionary: Record<string, string> = {
@@ -16,18 +29,6 @@ const createT = () => {
     "llmProfile.fields.maxTokens.label": "Max Tokens",
     "llmProfile.fields.frequencyPenalty.label": "Frequency Penalty",
     "llmProfile.fields.presencePenalty.label": "Presence Penalty",
-    "preview.chatView.replyIntro":
-      "I will respond according to the current role setup first.",
-    "preview.chatView.replySummary": "Current role impression: {{summary}}",
-    "preview.chatView.replyScenario": "I will frame this within: {{scenario}}",
-    "preview.chatView.replyTask": "Your current request is: {{input}}",
-    "preview.chatView.replyPersona":
-      "I will keep this role stance: {{persona}}",
-    "preview.chatView.replyStyle": "The wording will lean toward: {{style}}",
-    "preview.chatView.replyConstraint":
-      "I will keep this boundary in place: {{constraints}}",
-    "preview.chatView.replyClosing":
-      "If the request still lacks detail, I will give a careful judgment first and then point out what is still missing.",
   };
 
   return (key: string, params?: Record<string, string>) => {
@@ -92,22 +93,4 @@ test("summarizeLlmProfile returns a friendly compact summary", () => {
 test("summarizeLlmProfile returns the empty label when nothing is configured", () => {
   const t = createT();
   assert.equal(summarizeLlmProfile(t, {}), "Not configured");
-});
-
-test("buildRolePreviewChatReply assembles a readable chat preview reply", () => {
-  const t = createT();
-
-  const reply = buildRolePreviewChatReply(t, {
-    roleSummary: "A strict reviewer",
-    persona: "Give the conclusion first",
-    scenario: "Reviewing a release plan",
-    style: "Short, structured sentences",
-    constraints: "Do not invent facts",
-    testInput: "Can we ship this tomorrow?",
-  });
-
-  assert.match(reply, /Current role impression: A strict reviewer/);
-  assert.match(reply, /I will frame this within: Reviewing a release plan/);
-  assert.match(reply, /Your current request is: Can we ship this tomorrow\?/);
-  assert.match(reply, /I will keep this role stance: Give the conclusion first/);
 });

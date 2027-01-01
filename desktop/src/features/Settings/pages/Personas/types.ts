@@ -1,7 +1,5 @@
 import type { ComponentType } from "react";
 
-export type RolePreviewMode = "chat" | "rag";
-
 export type RoleStatus = "active" | "draft";
 
 export type RoleField =

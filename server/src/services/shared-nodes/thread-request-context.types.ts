@@ -1,11 +1,15 @@
+import type { MemoryScope } from "@/memory/memory-access.js";
+
 export type RequestContextThread = {
+  id?: string;
   roleId: string | null;
   knowledgeBaseId?: string | null;
   contextSummary: string | null;
   contextSummaryUpdatedAt: string | null;
+  memoryScope?: MemoryScope;
+  memoryQuestion?: string;
   memoryContext?: string | null;
   memoryContextUpdatedAt?: string | null;
-  agentEnabled?: boolean | null;
   executionEnvironment?: {
     platform: NodeJS.Platform;
     shellFamily: "powershell" | "cmd" | "posix";
@@ -20,6 +24,7 @@ export type RequestContextMessage = {
   role: "system";
   content: string;
   requestContextScope?: "agent-execution";
+  memoryProjection?: "memory" | "summary";
 };
 
 export type RequestContextExecutionNode = {

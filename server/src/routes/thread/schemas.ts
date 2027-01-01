@@ -1,3 +1,4 @@
+import { AGENT_EFFORT_LEVELS } from "@ui-chat-mira/core/agent-effort";
 import {
   MAX_MESSAGE_CONTENT_LENGTH,
   MESSAGE_ROLE_VALUES,
@@ -32,6 +33,7 @@ export const threadSchema = {
       description: "Display name of the model associated with the thread.",
       type: ["string", "null"],
     },
+    schedulePlanId: { type: "string" },
     workspaceId: {
       type: ["string", "null"],
       description: "Workspace bound to this thread.",
@@ -44,17 +46,12 @@ export const threadSchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
-    agentEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether built-in agent tools are enabled for this thread.",
-    },
-    ttsEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether assistant TTS is enabled for this thread.",
-    },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
+    temporary: { type: "boolean" },
     imageEnabled: {
       type: ["boolean", "null"],
-      description: "Whether automatic role image generation is enabled for this thread.",
+      description: "Whether this thread opts in to the generate_image tool.",
     },
     contextSummary: {
       type: ["string", "null"],
@@ -121,6 +118,7 @@ export const messageSchema = {
             additionalProperties: false,
             properties: {
               type: { const: "text" },
+              id: { type: "string" },
               text: { type: "string" },
             },
           },
@@ -179,6 +177,17 @@ export const threadWithMessagesSchema = {
   required: [...threadSchema.required, "messages"],
   properties: {
     ...threadSchema.properties,
+    historyPage: {
+      type: "object",
+      description: "Only returned for paged history reads.",
+      required: ["previousMessageId"],
+      properties: {
+        previousMessageId: {
+          type: ["string", "null"],
+          description: "ID immediately preceding the first message in this window, or null at the start.",
+        },
+      },
+    },
     messages: {
       type: "array",
       description: "Messages ordered by the service for conversation display.",
@@ -208,15 +217,12 @@ const threadMutationBodySchema = {
       type: ["string", "null"],
       description: "Role bound to this thread.",
     },
-    agentEnabled: {
-      type: ["boolean", "null"],
-      description: "Whether built-in agent tools are enabled for this thread.",
-    },
+    agentExecutionStrength: { enum: [...AGENT_EFFORT_LEVELS, null] },
+    toolApprovalThreshold: { enum: ["off", "low", "medium", "high", null] },
     contextSummary: {
       type: ["string", "null"],
       description: "Replacement thread context summary.",
     },
-    ttsEnabled: { type: ["boolean", "null"] },
     imageEnabled: { type: ["boolean", "null"] },
   },
 } as const;
@@ -240,7 +246,7 @@ const attachChatMediaSchema = {
   properties: {
     messageId: { type: "string" },
     taskId: { type: "string" },
-    mediaType: { type: "string", enum: ["audio", "image"] },
+    mediaType: { type: "string", enum: ["audio"] },
     absolutePath: { type: "string", minLength: 1 },
     mimeType: { type: "string", minLength: 1 },
   },
@@ -396,8 +402,26 @@ export const threadRouteSchemas = {
     summary: "Get thread detail with messages",
     operationId: "getThread",
     params: idParamsSchema,
+    querystring: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 500,
+          description: "Return only the newest N messages. Omit for the complete thread.",
+        },
+        beforeMessageId: {
+          type: "string",
+          minLength: 1,
+          description: "Exclusive cursor. Pass the first returned message ID with limit to load older messages.",
+        },
+      },
+    },
     response: {
       200: successEnvelope(threadWithMessagesSchema),
+      400: errorEnvelope,
       404: errorEnvelope,
       500: errorEnvelope,
     },
@@ -406,7 +430,14 @@ export const threadRouteSchemas = {
     tags: ["Thread"],
     summary: "Create a new thread",
     operationId: "createThread",
-    body: threadMutationBodySchema,
+    body: {
+      ...threadMutationBodySchema,
+      properties: {
+        ...threadMutationBodySchema.properties,
+        temporary: { type: "boolean" },
+        roleRevisionId: { type: ["string", "null"], minLength: 1, maxLength: 128 },
+      },
+    },
     response: {
       200: successEnvelope(threadSchema),
       500: errorEnvelope,
@@ -454,51 +485,6 @@ export const threadRouteSchemas = {
     response: {
       200: successEnvelope(deletedResponseSchema),
       404: errorEnvelope,
-      500: errorEnvelope,
-    },
-  },
-  cleanupThreads: {
-    tags: ["Thread"],
-    summary: "Delete the current user's conversation threads",
-    operationId: "cleanupThreads",
-    response: {
-      200: successEnvelope({
-        type: "object",
-        required: ["deletedThreads", "deletedMessages", "failedThreads", "failedAgentWorkspaces", "clearedLogBytes"],
-        properties: {
-          deletedThreads: { type: "integer", minimum: 0 },
-          deletedMessages: { type: "integer", minimum: 0 },
-          failedThreads: { type: "integer", minimum: 0 },
-          failedAgentWorkspaces: { type: "integer", minimum: 0 },
-          clearedLogBytes: { type: "integer", minimum: 0 },
-          media: {
-            type: "object",
-            required: ["attachments", "generatedImages", "generatedAudio", "generatedVideos"],
-            properties: {
-              attachments: {
-                type: "object",
-                required: ["files", "bytes"],
-                properties: { files: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 0 } },
-              },
-              generatedImages: {
-                type: "object",
-                required: ["files", "bytes"],
-                properties: { files: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 0 } },
-              },
-              generatedAudio: {
-                type: "object",
-                required: ["files", "bytes"],
-                properties: { files: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 0 } },
-              },
-              generatedVideos: {
-                type: "object",
-                required: ["files", "bytes"],
-                properties: { files: { type: "integer", minimum: 0 }, bytes: { type: "integer", minimum: 0 } },
-              },
-            },
-          },
-        },
-      }),
       500: errorEnvelope,
     },
   },

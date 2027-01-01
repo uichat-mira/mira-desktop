@@ -1,20 +1,23 @@
 ---
-status: current
+status: superseded
 owner: runtime
 last_verified: 2026-09-16
 layer: schema
 module: ModelSetting
 feature: ProviderStandards
-doc_type: current-contract
-canonical: true
+doc_type: historical
+canonical: false
+superseded_by: ../LANGUAGE_MODELS_CURRENT_TRUTH.md
 related:
-  - ../PROVIDER_CURRENT_TRUTH.md
-  - ../provider/README.md
-  - provider-proxy-api.md
+  - ../LANGUAGE_MODELS_CURRENT_TRUTH.md
+  - ../architecture/language-model-settings-api.md
+  - model-config-api.md
   - ../archive/provider/README.md
 ---
 
 # Provider Template 与 Adapter 标准
+
+> **历史合同（2026-12-21）**：本页描述的旧 ProviderTemplate / Chat·Embedding·Rerank adapter / 旧角色矩阵已不再描述当前语言模型实现。当前语言模型见 [[LANGUAGE_MODELS_CURRENT_TRUTH]] 与 [[architecture/language-model-settings-api]]；遗留非语言（voice）API 见 [[architecture/model-config-api]]。
 
 ## 1. 文档范围
 
@@ -27,7 +30,7 @@ related:
 - Thread 持久化；
 - RAG 文档导入；
 - 某个远端模型的真实 Vision / Tool Calling 能力；
-- Image Generation 与 TTS Studio 的完整运行时。
+- 图像生成工具与 TTS Studio 的完整运行时。
 
 首次配置见 [[provider/FIRST_MODEL_SETUP]]；运行时解析见 [[architecture/provider-proxy-api]]。
 
@@ -144,27 +147,21 @@ rawPayload
 
 Rerank 必须显式声明，不能从 Chat adapter 推断。
 
-### Image Adapter
-
-```ts
-"openai-images" | "none"
-```
-
-该字段只说明 Provider Template 的图片协议资格。Image Generation Studio 仍拥有独立的 Provider/Flow/Artifact Runtime，不能仅凭该字段推断 Studio Ready。
+图像生成使用独立的 OpenAI Images 配置。全局模板不声明生图能力。
 
 ## 4. 当前 Template Matrix
 
-| Template | Sync | Chat | Embedding | Rerank | Image | Planner structured | 显式 role 限制 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `ollama` | Ollama | Ollama | Ollama | 无 | 无 | Ollama JSON Schema | 默认角色集合 |
-| `lmstudio` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
-| `openai` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | OpenAI Images | 无，保留 text-JSON compatibility | 默认角色集合 |
-| `google` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
-| `cloudflare` | Cloudflare | OpenAI-compatible | Cloudflare | 无 | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
-| `volcengine` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI Images | 无，保留 text-JSON compatibility | 默认角色集合 |
-| `volcengine-code-plan` | Ark Plan | OpenAI-compatible | 无 | 无 | 无 | Ark JSON Schema | `llm / task / agentTask / evaluation` |
-| `volcengine-agent-plan` | Ark Plan | OpenAI-compatible | 无 | 无 | 无 | Ark JSON Schema | `llm / task / agentTask / evaluation` |
-| `openai-compatible-custom` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI Images | 无，保留 text-JSON compatibility | 默认角色集合 |
+| Template | Sync | Chat | Embedding | Rerank | Planner structured | 显式 role 限制 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ollama` | Ollama | Ollama | Ollama | 无 | Ollama JSON Schema | 默认角色集合 |
+| `lmstudio` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
+| `openai` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
+| `google` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
+| `cloudflare` | Cloudflare | OpenAI-compatible | Cloudflare | 无 | 无，保留 text-JSON compatibility | 默认角色集合 |
+| `volcengine` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无，保留 text-JSON compatibility | 默认角色集合 |
+| `volcengine-code-plan` | Ark Plan | OpenAI-compatible | 无 | 无 | Ark JSON Schema | `llm / task / agentTask / evaluation` |
+| `volcengine-agent-plan` | Ark Plan | OpenAI-compatible | 无 | 无 | Ark JSON Schema | `llm / task / agentTask / evaluation` |
+| `openai-compatible-custom` | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | OpenAI-compatible | 无，保留 text-JSON compatibility | 默认角色集合 |
 
 Planner structured 只有在 Template 明确声明对应 adapter 且当前 Mira 调用协议已覆盖时才成立。共享的 OpenAI-compatible Chat adapter 不自动等于 Planner native structured；未声明的 Provider 继续使用 text-JSON compatibility codec。
 
@@ -189,12 +186,6 @@ voice
 rerank
 ```
 
-当 `imageAdapter != none` 时增加：
-
-```text
-imageGeneration
-```
-
 ### 重要限制
 
 这只是**绑定资格**。
@@ -203,7 +194,6 @@ imageGeneration
 
 - 某个具体模型支持该用途；
 - Voice 已接入统一 Provider Proxy；
-- Image Studio 已使用全局角色绑定；
 - Chat 模型支持 Vision；
 - Chat 模型支持 Tool Calling；
 - Provider 接受所有统一参数。
@@ -236,7 +226,6 @@ Mira 不负责启动 LM Studio server 或加载模型。
 Base URL: https://api.openai.com/v1
 Protocol: OpenAI-compatible
 API Key: required by runtime validation
-Image adapter: openai-images
 ```
 
 ### Google Gemini
@@ -377,7 +366,6 @@ Provider capability 当前属于 Template 级静态声明。
 - chat adapter；
 - embedding adapter；
 - rerank adapter；
-- image adapter；
 - supported roles；
 - model id 特殊规则；
 - 前端显示与选择过滤；

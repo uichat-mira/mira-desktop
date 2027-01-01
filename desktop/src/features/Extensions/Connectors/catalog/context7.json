@@ -1,0 +1,18 @@
+{
+  "name": "Context7",
+  "logo": "context7.svg",
+  "homepage": "https://context7.com",
+  "category": "development",
+  "description": {
+    "zh": "查找指定版本的开发文档和代码示例，核对库的用法。",
+    "en": "Look up version-specific library documentation and code examples."
+  },
+  "pricing": "limited",
+  "provider": "official",
+  "publisher": "Context7",
+  "mcpServers": {
+    "Context7": {
+      "url": "https://mcp.context7.com/mcp"
+    }
+  }
+}

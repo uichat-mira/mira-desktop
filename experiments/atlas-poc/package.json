@@ -1,0 +1,30 @@
+{
+  "name": "@mira/atlas-poc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ATLAS-01 isolated POC: standard MCP discovery/search/read over local hybrid retrieval. Not part of the product workspace.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import ./test/setup.ts --test --test-concurrency=1 test/*.test.ts",
+    "mcp": "node src/mcp/server.ts",
+    "client": "node src/mcp/client.ts",
+    "admin": "node src/cli/admin.ts",
+    "benchmark": "node src/cli/benchmark.ts",
+    "probe": "node src/cli/probe.ts",
+    "stability": "node --import ./test/setup.ts --test --test-concurrency=1 test/stability.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@orama/orama": "^3.1.18",
+    "sqlite-vec": "^0.1.9",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,3 +1,5 @@
+import { installPiChannels } from "@/integrations/pi-channel/routes.js";
+import { installWecomRobots } from "@/integrations/wecom/smart-robot.js";
 import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import wecomRoute from "./wecom.js";
@@ -68,6 +70,67 @@ describe("wecom route", () => {
     delete process.env.DATABASE_URL;
   });
 
+  it("migrates the legacy bot and notification settings once without granting a thread", async () => {
+    const robotWebhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=migration";
+    wecomSettingsRepository.update({
+      smartRobotBotId: "old-bot", smartRobotSecret: "fixture-migration-secret",
+      smartRobotReplyMode: "send", smartRobotKnowledgeBaseId: "retired", robotWebhookUrl,
+    });
+    integrationInstancesRepository.initialize();
+    integrationCapabilitiesRepository.initialize();
+    integrationCapabilitiesRepository.initialize();
+    const instance = integrationInstancesRepository.getDefault("wecom")!;
+    const items = integrationCapabilitiesRepository.listByInstance(instance.id);
+    expect(items).toHaveLength(2);
+    expect(items.find(item => item.type === "wecom.webhook_robot")?.config.webhookUrl).toBe(robotWebhookUrl);
+    expect(items.find(item => item.type === "wecom.smart_robot")).toMatchObject({
+      knowledgeBaseId: null,
+      config: { botId: "old-bot", secret: "fixture-migration-secret", replyMode: "send" },
+    });
+    const app = Fastify();
+    installPiChannels(app);
+    installWecomRobots(app);
+    try {
+      await app.register(wecomRoute);
+      const status = await app.inject({ method: "GET", url: "/integrations/wecom/smart-robot/status" });
+      expect(status.json().data).toMatchObject({ enabled: true, hasSecret: true, status: "idle", botId: "old-bot" });
+      expect(status.body).not.toContain("fixture-migration-secret");
+      expect(getSqlite().prepare("SELECT id FROM pi_channel_bindings").all()).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps Webhook notifications independent of smart robots and channel bindings", async () => {
+    const instance = integrationInstancesRepository.create({
+      provider: "wecom", name: "Webhook tenant", enabled: true, isDefault: true, config: {},
+    });
+    const webhookUrl = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=local-test";
+    const webhook = integrationCapabilitiesRepository.create({
+      instanceId: instance.id, provider: "wecom", type: "wecom.webhook_robot", name: "Group notices",
+      enabled: true, isDefault: true, runtime: {}, config: { webhookUrl },
+    });
+    const app = Fastify();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ errcode: 0 }));
+    try {
+      await app.register(wecomRoute);
+      const response = await app.inject({
+        method: "POST", url: "/integrations/wecom/capabilities/" + webhook.id + "/test/send-message",
+        payload: { format: "text", content: "fixture" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toMatchObject({ success: true, target: "webhook-capability" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toBe(webhookUrl);
+      expect(options?.method).toBe("POST");
+      expect(JSON.parse(String(options?.body))).toEqual({ msgtype: "text", text: { content: "fixture" } });
+    } finally {
+      fetchMock.mockRestore();
+      await app.close();
+    }
+  });
+
   it("starts oauth relay, binds manually, and reports status", async () => {
     getWecomUserByUserIdMock.mockResolvedValue({
       userid: "tomz",
@@ -92,6 +155,8 @@ describe("wecom route", () => {
       serializerOpts: { encoding: "utf8" },
     });
     app.setErrorHandler(sendRouteError);
+    installPiChannels(app);
+    installWecomRobots(app);
     await app.register(wecomRoute);
 
     const startResponse = await app.inject({
@@ -203,6 +268,8 @@ describe("wecom route", () => {
       serializerOpts: { encoding: "utf8" },
     });
     app.setErrorHandler(sendRouteError);
+    installPiChannels(app);
+    installWecomRobots(app);
     await app.register(wecomRoute);
 
     const statusResponse = await app.inject({

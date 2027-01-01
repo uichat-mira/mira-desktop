@@ -1,77 +1,61 @@
-import { describe, expect, it } from "vitest";
-import type { ExternalMcpServerRecord, McpMarketplaceServer } from "@/shared/api/tools";
-import { buildExternalCatalog, resolveConnectorView, type ConnectorView } from "./catalog";
+import { expect, it } from "vitest";
+import { catalog, catalogEntryMatchesUrl, catalogUrl } from "./catalog";
+import { parseCustomMcpConfig } from "./manualConfig";
 
-const installed: ExternalMcpServerRecord = {
-  id: "docs", source: "registry", displayName: "Installed docs", description: "My documents",
-  transport: { kind: "streamable-http", url: "https://example.test/mcp" },
-  enabled: false, agentEnabled: false, status: "failed", discoveredTools: [],
-  createdAt: "2026-10-19", updatedAt: "2026-10-19",
-};
-const market: McpMarketplaceServer = {
-  id: "docs", name: "docs", title: "Market docs", description: "Documents", category: "data",
-  version: null, status: null, isLatest: null, publishedAt: null, updatedAt: null,
-  websiteUrl: null, repositoryUrl: null,
-  transports: [{ kind: "streamable-http", packageType: "remote", installable: true, label: "Remote", url: "https://example.test/mcp" }],
-};
-const options = { installed: [installed, { ...installed, id: "delisted" }], marketplace: [market, { ...market, id: "new" }], view: "installed" as ConnectorView, query: "", category: "all", filter: "all" as const, installationKnown: true };
+const placeholder = /<[A-Z][A-Z0-9_]+>/;
+const fillPlaceholders = (raw: string) =>
+  raw.replace(/<[A-Z][A-Z0-9_]+>/g, token => "fixture-" + token.slice(1, -1).toLowerCase());
 
-describe("connector catalog projection", () => {
-  it("keeps only real installations in the installed view", () => {
-    const entries = buildExternalCatalog(options);
-    expect(entries.map((entry) => entry.id)).toEqual(["docs", "delisted"]);
-    expect(entries[0]).toEqual({ id: "docs", installed });
-    expect(entries[0].installed).toMatchObject({ enabled: false, status: "failed", agentEnabled: false });
-  });
-  it("keeps same names with different IDs", () => {
-    expect(buildExternalCatalog({ ...options, view: "external", marketplace: [{ ...market, id: "different" }] }).map((entry) => entry.id)).toEqual(["different"]);
-  });
-  it("limits installed view to real installation records and internal to no external records", () => {
-    expect(buildExternalCatalog({ ...options, view: "installed" }).map((entry) => entry.id)).toEqual(["docs", "delisted"]);
-    expect(buildExternalCatalog({ ...options, view: "internal" })).toEqual([]);
-  });
-  it("shows uninstalled market entries only in the external view", () => {
-    expect(buildExternalCatalog({ ...options, view: "external" }).map((entry) => entry.id)).toEqual(["new"]);
-    expect(buildExternalCatalog({ ...options, view: "external", category: "data" }).map((entry) => entry.id)).toEqual(["new"]);
-  });
-  it("withholds external entries until installation state is known", () => {
-    expect(buildExternalCatalog({ ...options, view: "external", installationKnown: false })).toEqual([]);
-  });
-  it("uses the last known installation snapshot while a later refresh reports an error", () => {
-    expect(buildExternalCatalog({ ...options, view: "external", installationKnown: true }).map(({ id }) => id)).toEqual(["new"]);
-  });
-  it("matches installed capability IDs locally, including records absent from the market", () => {
-    const records = [{ ...installed, discoveredTools: [{ name: "read", title: "Read", description: "", inputSchema: {}, projectedCapabilityId: "mcp:docs:read" }] }];
-    expect(buildExternalCatalog({ ...options, installed: records, marketplace: [], query: "MCP:DOCS:READ" })).toHaveLength(1);
-    expect(buildExternalCatalog({ ...options, marketplace: [], query: "missing" })).toEqual([]);
-  });
-  it("filters installed records locally and leaves submitted market search to the API", () => {
-    expect(buildExternalCatalog({ ...options, view: "installed", query: "missing" })).toEqual([]);
-    expect(buildExternalCatalog({ ...options, view: "external", query: "matching submitted query" }).map((entry) => entry.id)).toEqual(["new"]);
-  });
-  it("applies transport filters to uninstalled market entries", () => {
-    const local = { ...installed, transport: { kind: "stdio" as const, command: "npx", args: [] } };
-    expect(buildExternalCatalog({ ...options, installed: [local], view: "external", filter: "local" })).toEqual([]);
-    expect(buildExternalCatalog({ ...options, installed: [local], view: "external", filter: "remote" }).map((entry) => entry.id)).toEqual(["new"]);
-  });
-  it("restores a marketplace entry after its installation is removed", () => {
-    expect(buildExternalCatalog({ ...options, installed: [], view: "external" })[0]).toEqual({ id: "docs", marketplace: market });
-  });
+it("ships unique, credential-free templates accepted by manual import", () => {
+  expect(catalog.length).toBeGreaterThanOrEqual(20);
+  expect(new Set(catalog.map(item => item.url)).size).toBe(catalog.length);
+  for (const entry of catalog) {
+    expect(entry.logo).toBeTruthy();
+    expect(entry.description.zh && entry.description.en).toBeTruthy();
+    expect(new URL(entry.homepage).protocol).toBe("https:");
+    expect(new URL(entry.url).protocol).toBe("https:");
+    expect(Object.keys(entry.mcpServers)).toEqual([entry.name]);
+    expect(entry.json).not.toMatch(/clientSecret|access_token"|Bearer [A-Za-z0-9._-]{8,}/);
+    let config = { ...entry.mcpServers[entry.name] };
+    for (const [name, value] of Object.entries(config.headers ?? {})) {
+      if (name.toLowerCase() === "authorization") expect(value).toMatch(/^Bearer <[A-Z][A-Z0-9_]+>$/);
+    }
+    let json = entry.json;
+    if (entry.auth === "queryKey") {
+      expect(new URL(config.url).searchParams.get("key")).toBe("");
+      expect(parseCustomMcpConfig(json, "cloud")).toEqual({ ok: false, error: "cloudKeyRequired" });
+      config.url = config.url.replace("key=", "key=fixture");
+      json = JSON.stringify({ mcpServers: { [entry.name]: config } });
+    }
+    if (placeholder.test(entry.json)) {
+      expect(parseCustomMcpConfig(json, "cloud")).toEqual({ ok: false, error: "cloudPlaceholderRequired" });
+      json = fillPlaceholders(json);
+      config = JSON.parse(json).mcpServers[entry.name];
+    }
+    expect(catalogEntryMatchesUrl(entry.url, config.url)).toBe(true);
+    expect(parseCustomMcpConfig(json, "cloud")).toMatchObject({
+      ok: true, servers: [{ name: entry.name, config }],
+    });
+  }
 });
 
-describe("connector view URLs", () => {
-  it.each(["installed", "internal", "external", "custom"] as const)("resolves %s", (view) => {
-    expect(resolveConnectorView(new URLSearchParams({ view }))).toBe(view);
-  });
-  it.each(["", "view=unknown", "view=&tab=unknown", "view=unknown&tab=marketplace"])("defaults to installed for %s", (search) => {
-    expect(resolveConnectorView(new URLSearchParams(search))).toBe("installed");
-  });
-  it("accepts the legacy market tab, with explicit view taking precedence", () => {
-    expect(resolveConnectorView(new URLSearchParams("tab=marketplace"))).toBe("external");
-    expect(resolveConnectorView(new URLSearchParams("tab=marketplace&view=internal"))).toBe("internal");
-  });
-  it("maps legacy view values to the new names", () => {
-    expect(resolveConnectorView(new URLSearchParams("view=builtin"))).toBe("internal");
-    expect(resolveConnectorView(new URLSearchParams("view=all"))).toBe("installed");
-  });
+it("matches installed URLs against templates with placeholders", () => {
+  expect(catalogEntryMatchesUrl(
+    "https://mcp.sentry.dev/mcp/<ORG_SLUG>/<PROJECT_SLUG>",
+    "https://mcp.sentry.dev/mcp/acme/backend",
+  )).toBe(true);
+  expect(catalogEntryMatchesUrl(
+    "https://mcp.sentry.dev/mcp/<ORG_SLUG>/<PROJECT_SLUG>",
+    "https://mcp.sentry.dev/mcp/acme",
+  )).toBe(false);
+  expect(catalogEntryMatchesUrl(
+    "https://mcp.supabase.com/mcp?project_ref=<PROJECT_REF>&read_only=true&features=database,docs",
+    "https://mcp.supabase.com/mcp?project_ref=abc123&read_only=true&features=database,docs",
+  )).toBe(true);
+  expect(catalogEntryMatchesUrl(
+    "https://mcp.supabase.com/mcp?project_ref=<PROJECT_REF>&read_only=true&features=database,docs",
+    "https://mcp.supabase.com/mcp?read_only=true&features=database,docs",
+  )).toBe(false);
+  expect(catalog.find(entry => entry.name === "Apifox")?.auth).toBe("token");
+  expect(catalogUrl("https://mcp.supabase.com/mcp?project_ref=<PROJECT_REF>")).toContain("<PROJECT_REF>");
 });

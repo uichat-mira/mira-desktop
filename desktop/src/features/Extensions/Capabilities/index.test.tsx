@@ -142,7 +142,7 @@ const capabilities = {
     sourceInfo: {
       kind: "native" as const,
       label: "Native",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     },
     inputSchema: {},
     tags: [],
@@ -234,7 +234,7 @@ describe("CapabilitiesPage", () => {
       sourceInfo: {
         kind: "native" as const,
         label: "Native",
-        settingsPath: "/settings/tools",
+        settingsPath: "/extensions/capabilities",
       },
       inputSchema: {},
       tags: [],
@@ -345,7 +345,7 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
+        groupLabel: "Playwright",
         groupDescription: "Managed Browser tools.",
         groupOrder: 50,
         icon: "mouse-pointer",
@@ -384,8 +384,8 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
@@ -403,28 +403,28 @@ describe("CapabilitiesPage", () => {
         icon: "globe",
       },
     };
-    const attachedTool = {
+    const nativeBrowserTool = {
       ...capabilities.selectedTool,
-      id: "browser_attached_look",
-      title: "Attached Browser Look",
+      id: "chujie_look",
+      title: "Chujie Look",
       domain: "browser_action",
       workbench: {
-        groupId: "browser_attached",
-        groupLabel: "触界",
-        groupDescription: "通过 Chrome Extension 操作用户已连接的真实浏览器。",
-        groupOrder: 60,
+        groupId: "chujie_native",
+        groupLabel: "触界浏览器",
+        groupDescription: "当前任务的内置浏览器观察与原生交互。",
+        groupOrder: 55,
         icon: "globe",
       },
     };
 
     const groups = buildCapabilityGroups(
-      [browserTool, webTool, attachedTool],
+      [browserTool, webTool, nativeBrowserTool],
       translate,
     );
     const browserGroup = groups.find((group) => group.id === "native:browser");
     const webGroup = groups.find((group) => group.id === "native:web_search");
-    const attachedGroup = groups.find(
-      (group) => group.id === "native:browser_attached",
+    const nativeBrowserGroup = groups.find(
+      (group) => group.id === "native:chujie_native",
     );
 
     expect(browserGroup).toMatchObject({
@@ -436,7 +436,7 @@ describe("CapabilitiesPage", () => {
       "browser_snapshot",
     ]);
     expect(webGroup).toMatchObject({ label: "Web" });
-    expect(attachedGroup).toMatchObject({ label: "触界" });
+    expect(nativeBrowserGroup).toMatchObject({ label: "触界浏览器" });
     expect(new Set(groups.map((group) => group.id)).size).toBe(groups.length);
   });
 
@@ -448,7 +448,7 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
+        groupLabel: "Playwright",
         groupDescription: "Managed Browser tools.",
         groupOrder: 50,
         icon: "mouse-pointer",
@@ -579,14 +579,14 @@ describe("CapabilitiesPage", () => {
       domain: "browser_action",
       workbench: {
         groupId: "browser",
-        groupLabel: "智控",
-        groupDescription: "Playwright / Managed Browser 浏览器自动化工具。",
+        groupLabel: "Playwright",
+        groupDescription: "使用系统 Chrome / Edge 的独立 Playwright 浏览器自动化工具。",
         groupOrder: 50,
         icon: "mouse-pointer",
       },
       runtimeReadiness: {
         state: "unavailable" as const,
-        reason: "No managed Chromium was found.",
+        reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
         code: "browser_runtime_unavailable",
       },
     };
@@ -604,7 +604,7 @@ describe("CapabilitiesPage", () => {
     capabilities.selectedCase = browserCase;
     capabilities.readiness = {
       state: "unavailable" as const,
-      reason: "No managed Chromium was found.",
+      reason: "No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.",
     };
 
     render(
@@ -614,7 +614,7 @@ describe("CapabilitiesPage", () => {
     );
 
     expect(screen.getAllByText("Browser").length).toBeGreaterThan(0);
-    expect(screen.getByText("No managed Chromium was found.")).toBeInTheDocument();
+    expect(screen.getByText("No supported system browser (Chrome or Edge) was found. Playwright is unavailable; use the native Chujie browser when available.")).toBeInTheDocument();
     expect(
       screen.getByRole("button", {
         name: "settings.development.capabilities.actions.run",
@@ -1037,7 +1037,7 @@ describe("CapabilitiesPage", () => {
     capabilities.readiness = {
       state: "unavailable" as const,
       reason: "未选择 Workspace",
-      settingsPath: "/settings/tools",
+      settingsPath: "/extensions/capabilities",
     };
 
     render(

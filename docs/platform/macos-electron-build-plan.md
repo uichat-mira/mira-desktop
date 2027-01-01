@@ -1,6 +1,6 @@
 # macOS Electron 构建分层验证规划表（Intel 优先）
 
-Status: Planned
+Status: Superseded
 Owner: platform
 Last verified: 2026-10-01
 Layer: raw-source
@@ -31,9 +31,9 @@ Related:
 
 > **历史版本说明（2026-10-28）：** 本文 L6 中 Electron 31 / Node 22.23.1 是当时的实测和修复记录，不代表当前安装包版本。当前独立 Node 锁定版本以 `scripts/node-runtime.lock.json` 为准（Node 26.13.1），升级后的运行验收另行记录。
 
-> **当前分支验收（2026-11-24）：** `codex/node26-macos-arm64` 已在 Apple Silicon 主机上用 Node 26.13.1 完成 staged server smoke，并生成 arm64 内部 DMG。本文下方的 Intel-first 分期与 Node 22 历史表格保留作原始证据；当前构建、发布与未签名边界以 [`docs/build/README.md`](../build/README.md) 和 [`macos-implementation-phases.md`](./macos-implementation-phases.md) 为准。
+> **后续实现（2026-11-24）：** PR [#500](https://github.com/uichat-mira/mira-desktop/pull/500) 已进入 dev，Node 26.13.1 与 Intel、Apple Silicon 独立 DMG 构建已落地。本地 staged smoke 与 dev 三平台构建结果见 [平台分期](./macos-implementation-phases.md)。本文下方的 Intel-first 分期与 Node 22 历史表格保留作原始证据；当前构建、发布与未签名边界以 [`docs/build/README.md`](../build/README.md) 和 [`macos-implementation-phases.md`](./macos-implementation-phases.md) 为准。
 
-这页是 **Planning 文档**，不是 current-contract。它不宣称 macOS 已支持。执行前必须逐层经项目负责人确认；每层只在该层验证有实测证据后才可标记通过。
+这页是 **Superseded 历史计划**，不是 current-contract。以下步骤及通过标准保留为当时的施工证据，不再作为新施工指令。
 
 ## 总原则
 
@@ -207,7 +207,7 @@ Error: CRX signing key not found:
 
 用 staged `electron-builder.yml` 试跑 `electron-builder --mac --x64` 探针时发现：
 
-- `extraResources` 指向 `node-runtime` / `terminal-runtime` / `micro-apps/tts/piper` 等 Windows-only 目录，缺失时 electron-builder **只打印 `file source doesn't exist` 警告，不阻断打包**；
+- `extraResources` 指向 `node-runtime` / `terminal-runtime` / `speech/piper` 等 Windows-only 目录，缺失时 electron-builder **只打印 `file source doesn't exist` 警告，不阻断打包**；
 - 该探针从仓库根目录调用，导致 `files` glob 未命中而报 `Application entry file "index.js" ... does not exist`——这是探针调用方式问题（`build-dist.js` 实际用 `--projectDir=.artifacts/electron-app`），属 L5 待验证项。
 
 ## L4：OS 专属能力 gate
@@ -266,7 +266,7 @@ pnpm exec electron-builder --mac --x64 \
 - ✅ **`.dmg` 成功产出**：`UIChat Mira-0.101.0.dmg`（约 181MB）+ `.blockmap`；
 - ✅ 资源布局正确：`Contents/Resources/` 含 `app.asar`、`server/`（server.cjs + node_modules + skills/tools/static）、`runtime.config.cjs`、`icon.icns`；
 - ✅ **不含 Windows-only 二进制**：`find Resources -name "*.exe" -o -name "*.dll"` 结果为空；
-- ✅ `extraResources` 中缺失的 `node-runtime` / `terminal-runtime` / `micro-apps/tts/piper` 只产生 `file source doesn't exist` 警告，不阻断；
+- ✅ `extraResources` 中缺失的 `node-runtime` / `terminal-runtime` / `speech/piper` 只产生 `file source doesn't exist` 警告，不阻断；
 - ⚠️ **代码签名被跳过**：本机无 `Developer ID Application`，electron-builder 打印 `skipped macOS application code signing`（符合预期）；
 - ⛔ **进程退出码为 1**：`.app` / `.dmg` 产出后，在 update-info 生成阶段抛 `Cannot read properties of null (reading 'provider')`，根因为 staged `package.json` 缺少 `repository` 字段（`Cannot detect repository by .git/config`）。应用本身并未使用 `electron-updater`，该步骤对其无功能意义。
 

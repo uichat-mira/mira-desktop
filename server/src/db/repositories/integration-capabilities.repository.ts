@@ -14,7 +14,8 @@ export type IntegrationCapabilityType =
   | "wecom.sales_agent"
   | "lark.bot"
   | "lark.webhook"
-  | "lark.knowledge_source";
+  | "lark.knowledge_source"
+  | "qq.bot";
 
 export type IntegrationCapabilityRecord = {
   id: string;
@@ -178,8 +179,6 @@ const migrateWecomCapabilitiesFromLegacySettings = () => {
         name: "Default Smart Robot",
         enabled: true,
         isDefault: !hasDefault,
-        knowledgeBaseId:
-          decryptSecret(legacy.smartRobotKnowledgeBaseIdEncrypted ?? null) || null,
         configJsonEncrypted: encryptSecret(
           JSON.stringify({
             botId:
