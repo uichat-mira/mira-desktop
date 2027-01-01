@@ -16,7 +16,7 @@ function checked(name, digest) {
 }
 
 process.once("disconnect", () => process.exit(0));
-const vocab = checked("tokenizer.json", resources.tokenizerSha256);
+const vocab = checked("tokenizer.json", resources.vocabularySha256);
 const tokenizer = new Tokenizer(JSON.parse(vocab.toString("utf8")), {});
 ort.env.wasm.numThreads = 1;
 const session = await ort.InferenceSession.create(

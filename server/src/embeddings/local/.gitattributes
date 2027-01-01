@@ -1,0 +1,3 @@
+# The worker verifies these exact bytes against runtime/resources.json on startup.
+runtime/tokenizer.json text eol=lf
+runtime/model_quantized.onnx -text
