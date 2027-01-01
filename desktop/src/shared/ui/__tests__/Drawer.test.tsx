@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { useEffect, useRef } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import Drawer from "../Drawer";
+import { Modal } from "../Modal";
 
 describe("Drawer", () => {
   it("renders null when closed", () => {
@@ -79,6 +81,140 @@ describe("Drawer", () => {
         Content
       </Drawer>,
     );
-    expect(screen.getByRole("complementary")).toHaveStyle({ width: "400px" });
+    expect(screen.getByRole("dialog")).toHaveStyle({ width: "400px" });
+  });
+
+  it("exposes modal dialog semantics and takes its name from the header", () => {
+    render(
+      <Drawer open onClose={() => {}} header={<h2>运行详情</h2>}>
+        Content
+      </Drawer>,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAccessibleName("运行详情");
+  });
+
+  it("falls back to the close label when there is no header", () => {
+    render(
+      <Drawer open onClose={() => {}} closeLabel="关闭详情">
+        Content
+      </Drawer>,
+    );
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("关闭详情");
+  });
+
+  it("closes on Escape", async () => {
+    const handleClose = vi.fn();
+    render(
+      <Drawer open onClose={handleClose}>
+        Content
+      </Drawer>,
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Escape disabled when enableEscapeClose is false", async () => {
+    const handleClose = vi.fn();
+    render(
+      <Drawer open onClose={handleClose} enableEscapeClose={false}>
+        Content
+      </Drawer>,
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(handleClose).not.toHaveBeenCalled();
+  });
+
+  it("dismisses only the topmost overlay when a Modal opens above the drawer", async () => {
+    const closeDrawer = vi.fn();
+    const closeModal = vi.fn();
+    const { rerender } = render(
+      <Drawer open onClose={closeDrawer}>
+        <span>drawer body</span>
+      </Drawer>,
+    );
+    rerender(
+      <Drawer open onClose={closeDrawer}>
+        <Modal open onClose={closeModal} title="确认">
+          inner
+        </Modal>
+      </Drawer>,
+    );
+
+    await userEvent.keyboard("{Escape}");
+    expect(closeModal).toHaveBeenCalledTimes(1);
+    expect(closeDrawer).not.toHaveBeenCalled();
+  });
+
+  it("moves focus into the panel and restores it on close", async () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "open";
+    document.body.append(trigger);
+    trigger.focus();
+
+    const { rerender } = render(
+      <Drawer open onClose={() => {}} header={<h2>详情</h2>}>
+        Body
+      </Drawer>,
+    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+
+    rerender(
+      <Drawer open={false} onClose={() => {}} header={<h2>详情</h2>}>
+        Body
+      </Drawer>,
+    );
+    await waitFor(() => expect(trigger).toHaveFocus());
+    trigger.remove();
+  });
+
+  it("keeps focus on content that focuses itself on mount", async () => {
+    const AutoFocusInput = () => {
+      const ref = useRef<HTMLInputElement>(null);
+      useEffect(() => {
+        ref.current?.focus();
+      }, []);
+      return <input ref={ref} aria-label="pin" />;
+    };
+
+    render(
+      <Drawer open onClose={() => {}} header={<h2>扫码</h2>}>
+        <AutoFocusInput />
+      </Drawer>,
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("pin")).toHaveFocus());
+  });
+
+  it("does not steal Escape from a child Modal when the drawer re-renders", async () => {
+    const closeModal = vi.fn();
+    const closeDrawerA = vi.fn();
+    const closeDrawerB = vi.fn();
+    const { rerender } = render(
+      <Drawer open onClose={closeDrawerA}>
+        body
+      </Drawer>,
+    );
+    rerender(
+      <Drawer open onClose={closeDrawerA}>
+        <Modal open onClose={closeModal} title="确认">
+          inner
+        </Modal>
+      </Drawer>,
+    );
+    // A fresh onClose identity must not re-register the drawer above the Modal.
+    rerender(
+      <Drawer open onClose={closeDrawerB}>
+        <Modal open onClose={closeModal} title="确认">
+          inner
+        </Modal>
+      </Drawer>,
+    );
+
+    await userEvent.keyboard("{Escape}");
+    expect(closeModal).toHaveBeenCalledTimes(1);
+    expect(closeDrawerA).not.toHaveBeenCalled();
+    expect(closeDrawerB).not.toHaveBeenCalled();
   });
 });

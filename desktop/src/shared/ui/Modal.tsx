@@ -14,6 +14,7 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, IconButton } from "./Button";
 import ConfirmDialog, { type ConfirmTone } from "./ConfirmDialog";
+import { registerEscapeDismiss } from "./overlayDismiss";
 
 export interface ModalShowOptions {
   title?: ReactNode;
@@ -158,24 +159,20 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   const titleId = useId();
   const showTitle = title || showCloseButton;
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open || !closable || !enableEscapeClose) {
       return;
     }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [closable, enableEscapeClose, onClose, open]);
+    // Registered once per open state: re-registering on every render would move
+    // this layer to the top of the stack and steal Escape from a child overlay.
+    return registerEscapeDismiss(() => onCloseRef.current());
+  }, [closable, enableEscapeClose, open]);
 
   if (!open) {
     return null;
