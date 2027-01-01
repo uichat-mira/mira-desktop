@@ -173,6 +173,18 @@ describe("General settings page", () => {
     expect(api.updateGeneralSettings).not.toHaveBeenCalled();
   });
 
+  it("translates proxy load errors without requesting settings again", async () => {
+    const user = userEvent.setup();
+    api.getGeneralSettings.mockRejectedValueOnce(new Error("offline"));
+    renderGeneral();
+    expect(await screen.findByText(t("settings.general.proxy.loadFailed"))).toBeVisible();
+
+    await chooseEnglish(user);
+
+    expect(screen.getByText(t("settings.general.proxy.loadFailed"))).toBeVisible();
+    expect(api.getGeneralSettings).toHaveBeenCalledTimes(1);
+  });
+
   it("edits, validates, resets and submits the password inside the provider dialog", async () => {
     const user = userEvent.setup();
     renderGeneral();
@@ -209,6 +221,33 @@ describe("General settings page", () => {
     expect(await screen.findByText(t("settings.general.password.success"))).toBeVisible();
     for (const input of [current, next, confirm]) expect(input).toHaveValue("");
     expect(submit).toBeDisabled();
+  });
+
+  it("prevents duplicate edits during submission and allows retry after failure", async () => {
+    const user = userEvent.setup();
+    let fail!: (error: Error) => void;
+    api.changePassword.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = reject;
+    }));
+    renderGeneral();
+    await openPassword(user);
+    const current = screen.getByLabelText(t("settings.general.password.current"));
+    await user.type(current, "old-value");
+    await user.type(screen.getByLabelText(t("settings.general.password.next")), "new-value");
+    await user.type(screen.getByLabelText(t("settings.general.password.confirm")), "new-value");
+    const submit = screen.getByRole("button", { name: t("settings.general.password.submit") });
+    await user.click(submit);
+    expect(submit).toBeDisabled();
+    expect(current).toBeDisabled();
+    expect(screen.getByRole("button", { name: t("common.actions.reset") })).toBeDisabled();
+
+    fail(new Error("offline"));
+    expect(await screen.findByText(t("settings.general.password.failed"))).toBeVisible();
+    expect(current).toHaveValue("old-value");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(await screen.findByText(t("settings.general.password.success"))).toBeVisible();
+    expect(api.changePassword).toHaveBeenCalledTimes(2);
   });
 
   it("discards password fields when the dialog closes without submitting", async () => {
