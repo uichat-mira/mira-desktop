@@ -393,7 +393,7 @@ Drawer 的 portal 根节点声明 `data-native-surface-occluder`，用于 Native
 | `closeMaskLabel` | `string` | `closeLabel ?? "Close drawer"` | 遮罩按钮的可访问名 |
 
 - 三条关闭路径：Esc、点击遮罩、右上角关闭按钮
-- Esc 走共享关闭栈（与 `Modal` 同一份），只关闭最上层浮层；子弹窗打开时父抽屉不会被一并关掉
+- 抽屉、声明式弹窗和 `Modal.show`、`Modal.confirm` 共用 Esc 处理。弹窗优先于抽屉，同层只响应最后打开的一项。顶层禁止关闭时，下层保持打开。
 - 语义为 `role="dialog"` + `aria-modal="true"`：有 `header` 时以 header 内容作为可访问名，没有 header 时回退 `closeLabel`
 - 打开后焦点进入面板，关闭或卸载后回到触发元素；当前没有焦点陷阱，Tab 仍可能离开面板
 - 层级为 `z-[90]`，低于 `Modal`（`z-[100]`），因此弹窗会叠在抽屉之上

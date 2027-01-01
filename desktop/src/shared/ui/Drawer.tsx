@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
-import { registerEscapeDismiss } from "./overlayDismiss";
+import { useEscapeDismiss } from "./overlayDismiss";
 
 type DrawerWidth = number | string;
 
@@ -47,20 +47,7 @@ function Drawer({
   const panelRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
-  const onCloseRef = useRef(onClose);
-
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!open || !enableEscapeClose) {
-      return;
-    }
-    // Registered once per open state so a parent re-render cannot move this
-    // layer above a Modal that opened later.
-    return registerEscapeDismiss(() => onCloseRef.current());
-  }, [enableEscapeClose, open]);
+  useEscapeDismiss("drawer", open, enableEscapeClose ? onClose : undefined);
 
   // Leaving the drawer returns focus to whatever opened it, including unmount.
   useEffect(() => {

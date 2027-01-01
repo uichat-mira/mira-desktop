@@ -356,8 +356,8 @@
 - 资源行右键和可见操作入口复用同一个 DropdownMenu，受控开启时仍使用原生键盘、焦点及 portal 合同，不另造浮层。
 - 竖直侧栏中的 `DropdownMenu` 优先使用 `side="right"`，让菜单沿导航方向展开，避免向下覆盖主内容。
 - `selected` 仅用于表达菜单项对应当前路由或当前上下文的常驻选中态；多选、开关等状态继续使用 `checked`，不要混用语义。
-- 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页；来源子弹窗打开时停用父弹窗 Escape 关闭。
-- Modal 与 Drawer 共用同一个 Escape 关闭栈：一次 Esc 只关闭最上层浮层，子层打开时调用方不必再手动停用父层 Escape；确需阻塞的场景用 `enableEscapeClose={false}`。
+- 临时检索工作台可使用宽幅 ModalShell，正文独立滚动，不卸载底层业务页。来源子弹窗打开时由共享组件管理 Esc 的关闭顺序。
+- 弹窗和抽屉共用 Esc 处理。一次按键只关闭最上层，按住不连关。`Modal.show`、`Modal.confirm` 与声明式弹窗遵循相同顺序。顶层设置 `enableEscapeClose={false}` 或弹窗设置 `closable={false}` 时，Esc 不传给下层。
 - 搜索选择类弹窗优先使用共享 `SearchSelectModal`，并保持“固定搜索头 + 独立滚动结果区”
 - 搜索选择类弹窗默认走更紧凑的 modal 壳层，列表项应以单行标题、轻量元信息和较小圆角为主，避免大卡片堆叠
 - 加载占位优先使用共享 `Skeleton`，不要在业务页重复散落 `animate-pulse + bg-surface-secondary + rounded-*`

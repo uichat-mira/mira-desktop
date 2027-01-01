@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import Drawer from "../Drawer";
-import { Modal } from "../Modal";
+import { Modal, ModalProvider } from "../Modal";
 
 describe("Drawer", () => {
   it("renders null when closed", () => {
@@ -124,6 +124,70 @@ describe("Drawer", () => {
     );
     await userEvent.keyboard("{Escape}");
     expect(handleClose).not.toHaveBeenCalled();
+  });
+
+  it("closes a global confirmation first and its parent drawer on the next Escape", async () => {
+    const closeDrawer = vi.fn();
+    const confirm = vi.fn();
+    render(
+      <ModalProvider>
+        <Drawer open onClose={closeDrawer}>
+          <button
+            onClick={() => Modal.confirm({
+              title: "移除人格",
+              description: "确认移除当前人格？",
+              onConfirm: confirm,
+            })}
+          >
+            移除
+          </button>
+        </Drawer>
+      </ModalProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "移除" }));
+    expect(screen.getByText("确认移除当前人格？")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByText("确认移除当前人格？")).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(closeDrawer).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true }));
+    expect(closeDrawer).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    expect(closeDrawer).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ enableEscapeClose: false }, { closable: false }])(
+    "keeps a blocking global modal and the drawer below it open for %o",
+    async (options) => {
+      const closeDrawer = vi.fn();
+      render(
+        <ModalProvider>
+          <Drawer open onClose={closeDrawer}>
+            <button onClick={() => Modal.show({ content: "处理中", ...options })}>
+              处理
+            </button>
+          </Drawer>
+        </ModalProvider>,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "处理" }));
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByText("处理中")).toBeInTheDocument();
+      expect(closeDrawer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("respects visual order even when both layers mount together", async () => {
+    const closeModal = vi.fn();
+    const closeDrawer = vi.fn();
+    render(
+      <Drawer open onClose={closeDrawer}>
+        <Modal open onClose={closeModal}>确认</Modal>
+      </Drawer>,
+    );
+    await userEvent.keyboard("{Escape}");
+    expect(closeModal).toHaveBeenCalledTimes(1);
+    expect(closeDrawer).not.toHaveBeenCalled();
   });
 
   it("dismisses only the topmost overlay when a Modal opens above the drawer", async () => {
