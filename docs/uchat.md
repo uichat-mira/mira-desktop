@@ -100,7 +100,7 @@ data
 
 归并器按账号、Thread、Run、Stream 身份拒绝串线，使用原生提交序号拒绝重复和过时的增量，断流后以新 stream 的 snapshot 替换旧投影。Text part 可携带可选的原生块身份 `id`，活动使用 `durable-activity` data part；历史只持久化已提交文本，按相同顺序读回现有 partsJson，不追加旧活动状态。旧消息不需要 text id。
 
-SSE 先绑定服务端 Run/Thread/Message 身份，断流只通过已认证的 GET /agent/runs/:runId/events 重新订阅，不重复 POST。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
+SSE 先绑定服务端 Run/Thread/Message 身份，断流后通过已认证的 `GET /agent/runs/:runId/events` 重新订阅。收到 404 时通过 `POST /agent/runs/:runId/recover` 恢复原运行，不重发聊天请求。已终结的 Run 从原有消息 partsJson 读取安全快照；审批和取消使用原有 Agent API，转交精确的 native handle，不调用旧恢复器。原生提交前的文本末尾 ASCII 词片段暂缓公开，已知凭据格式过滤回归通过；不承诺识别任意未标记正文中的秘密。原生候选与应用消息投影仍分别拥有执行与展示真相。
 
 当前已通过真实 Durable + 确定性模型的 transport/审批/持久化联调与 DOM 顺序测试。Mac Electron 使用显式 loopback 模型 fixture 走实际 HTTP/SSE、真实 read、切 Thread、运行中刷新及原 Run 自动重订阅，历史读回一致且没有重复 POST。另在同一候选代码上验证真实模型 Main/Child/Skill 与原生事件出口。两项证据分别成立，并非真实模型与 Electron 联合纵切；真实模型自主工具前发言、Electron 取消/审批联合场景、独立进程恢复仍需在 087 默认切换验收前核实。该段为迁移期测试证据，现行正式入口已唯一使用 Durable。
 
@@ -385,7 +385,9 @@ Desktop Run Driver 当前映射：
 
 ## 10. Stop
 
-DSK-040 候选：`cancelSend(threadId)` 只向目标 Thread 持有的本地 operation 控制器发出 AbortSignal，保持该 operation 的所有权直至 transport 及对账结束；不触碰其他线程。Durable adapter 沿用已有精确 Run 取消 API，并由持久结果/事件确认实际终态。普通问答仍仅有客户端 transport cancellation 合同，不保证 backend Provider 或外部工具已停止。应用会话退出与单线程 Stop 是不同的操作：前者终止该会话所有本地操作。
+[运行时](../desktop/src/shared/uchat/core/runtime.ts)按线程持有操作。`cancelSend(threadId)` 只中断目标线程尚未进入结算的操作，直到传输与对账结束才释放占用。退出应用会话时才会统一中止该会话的所有本地操作。
+
+[桌面协议适配器](../desktop/src/features/chat/core/protocol.ts)只接受 Durable 聊天响应。主动停止已绑定的运行时，取消请求独立于已中止的流。断线重连时先订阅原运行，订阅返回 404 才请求恢复，不重新提交用户消息。旧版非 Durable 普通问答只有客户端中止传输的保证。详见[停止与终态](CHAT_CURRENT_TRUTH.md#64-stop)。
 
 ## 11. Edit 与 Regenerate
 

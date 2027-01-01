@@ -173,7 +173,7 @@ Core 不认识 Mira route、Provider、Knowledge Base、Role、TTS、Image 或 A
 - 普通路由切换不重建；
 - Chat View 卸载不丢 Thread、Draft 或当前运行；
 - Draft 按 Thread 保存；
-- 同一 runtime 同时只允许一个发送；
+- 同一线程内互相冲突的前台发送互斥，不同线程可同时发送、接收或恢复；
 - 切换 Thread 不改变后台运行归属；
 - 登出或 sessionKey 变化时替换 runtime，并 abort 旧客户端发送。
 
@@ -255,16 +255,11 @@ Durable 将可见输出投影到 Assistant Message。桌面端重新读取 Threa
 
 ### 6.4 Stop
 
-Stop 当前：
+点击「停止」只中断目标线程的前台操作。其他线程继续运行，已受理的后台团队通过团队面板单独停止。
 
-- abort desktop Fetch；
-- 移除本地 streaming Assistant；
-- runtime status = cancelled；
-- 重新读取 persisted Thread。
-
-客户端 AbortSignal 没有形成 backend Provider / RAG / Agent / Tool 的统一 cancellation token。Stop 不证明底层工作停止。
-
-User 已先持久化，因此取消后通常仍保留 User Message。
+- 已绑定 `runId` 时，桌面端在中止流读取后另发带身份验证的 `POST /agent/runs/:runId/cancel`。请求失败时不能宣称取消成功。任务可能已完成，最终状态以服务端事件或持久化记录为准。
+- 尚未取得 `runId` 时，只能确认本地请求已中止。已持久化的用户消息不会因停止而回滚。
+- 网络断流时，桌面端尝试重新订阅已绑定的运行。恢复流程见 [停止与重连](uchat.md#10-stop)。
 
 ## 7. Edit、Regenerate 与线性时间线
 
@@ -378,9 +373,9 @@ Durable 使用账号配置的主模型。
 
 Message 表没有 parentId。Edit / Regenerate 删除旧 tail，旧版本不可恢复。
 
-### 11.5 Stop 不保证 backend 停止
+### 11.5 取消请求与最终状态
 
-Desktop abort 只停止当前 HTTP stream consumption；没有统一 backend cancellation contract。
+本地流结束不能证明目标任务已经取消，也不保证外部工具已停止。排查时按 [Stop](#64-stop) 核对运行 ID 和服务端终态。
 
 ### 11.7 Attachment storage 缺少完整 GC
 
