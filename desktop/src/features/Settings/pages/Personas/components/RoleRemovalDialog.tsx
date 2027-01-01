@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { uninstallRole } from "@/shared/api/roleLifecycle";
 import type { RoleSummary } from "@/shared/api/roles";
 import { Button } from "@/shared/ui/Button";
-import { Modal } from "@/shared/ui/Modal";
+import { Modal, useModalDismissLock } from "@/shared/ui/Modal";
 import { useRolePreferences } from "../hooks/useRolePreferences";
 import { useRoleTranslation } from "../i18n/useRoleTranslation";
 
@@ -25,6 +25,7 @@ function RoleRemovalDialog({ role, onRemoved, close }: {
   const { status, revision, hasSavedValues, retry } = useRolePreferences(role.id);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
   const saving = state === "saving";
+  useModalDismissLock(saving);
 
   async function remove(choice: "keep" | "clear") {
     if (revision === undefined || saving) return;

@@ -28,7 +28,7 @@ export { default as MicroFrontend } from "./MicroFrontend";
 export { default as CoverageReportPanel } from "./CoverageReportPanel";
 export { default as NavigationCardTabs } from "./NavigationCardTabs";
 export { message, MessageProvider, useMessage } from "./Message";
-export { Modal, ModalProvider, useModal } from "./Modal";
+export { Modal, ModalProvider, useModal, useModalDismissLock } from "./Modal";
 export { default as NavItem } from "./NavItem";
 export { default as GroupedSearchSelect } from "./GroupedSearchSelect";
 export { default as SearchSelectModal } from "./SearchSelectModal";

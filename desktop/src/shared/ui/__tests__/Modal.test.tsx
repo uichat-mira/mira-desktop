@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ModalProvider, ModalShell, useModal } from "../Modal";
+import { ModalProvider, ModalShell, useModal, useModalDismissLock } from "../Modal";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -76,6 +76,31 @@ describe("ModalShell", () => {
     );
     fireEvent.keyDown(window, { key: "Escape" });
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("locks only the owning shell until its last pending action settles", () => {
+    function Pending() {
+      useModalDismissLock(true);
+      return null;
+    }
+    const close = vi.fn();
+    const dialog = (count: number) => (
+      <ModalShell open onClose={close}>
+        {count > 0 && <Pending />}
+        {count > 1 && <Pending />}
+      </ModalShell>
+    );
+    const { rerender } = render(dialog(2));
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(3);
+    for (const button of buttons) expect(button).toBeDisabled();
+    rerender(dialog(1));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(close).not.toHaveBeenCalled();
+    rerender(dialog(0));
+    for (const button of buttons) expect(button).toBeEnabled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("renders custom footer", () => {

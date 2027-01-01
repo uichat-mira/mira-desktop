@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -76,6 +77,18 @@ interface ConfirmModalContentProps extends ModalConfirmOptions {
 
 const ModalContext = createContext<ModalContextValue | undefined>(undefined);
 
+const DismissLocks = createContext<React.Dispatch<React.SetStateAction<number>> | null>(null);
+
+/** Keep the owning dialog visible while its content awaits a result. */
+export function useModalDismissLock(locked: boolean) {
+  const setLocks = useContext(DismissLocks);
+  useLayoutEffect(() => {
+    if (!locked || !setLocks) return;
+    setLocks(count => count + 1);
+    return () => setLocks(count => count - 1);
+  }, [locked, setLocks]);
+}
+
 let globalModalApi: ModalContextValue | undefined;
 
 const resolveWidthStyle = (width?: number | string) => {
@@ -106,6 +119,7 @@ const ConfirmModalContent: React.FC<ConfirmModalContentProps> = ({
   onClose,
 }) => {
   const [loading, setLoading] = useState(false);
+  useModalDismissLock(loading);
   const [errorMessage, setErrorMessage] = useState<string | undefined>();
 
   return (
@@ -159,7 +173,9 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   const titleId = useId();
   const showTitle = title || showCloseButton;
-  useEscapeDismiss("modal", open, closable && enableEscapeClose ? onClose : undefined);
+  const [locks, setLocks] = useState(0);
+  const locked = locks > 0;
+  useEscapeDismiss("modal", open, closable && !locked && enableEscapeClose ? onClose : undefined);
 
   if (!open) {
     return null;
@@ -171,6 +187,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         type="button"
         aria-label={t("ui.modal.closeAria")}
         className="absolute inset-0 bg-black/45 backdrop-blur-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+        disabled={locked}
         onClick={() => {
           if (maskClosable && closable) {
             onClose();
@@ -200,6 +217,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
             {showCloseButton && closable ? (
               <IconButton
                 ariaLabel={t("ui.modal.closeAria")}
+                disabled={locked}
                 onClick={onClose}
                 className="h-8 w-8"
               >
@@ -213,13 +231,13 @@ export const ModalShell: React.FC<ModalShellProps> = ({
           data-scroll-container="true"
           className={`stable-scrollbar min-h-0 flex-1 overflow-y-auto px-4 ${title ? "py-4" : "py-3"} text-sm text-text-primary ${bodyClassName ?? ""}`}
         >
-          {children}
+          <DismissLocks.Provider value={setLocks}>{children}</DismissLocks.Provider>
         </div>
 
         {footer !== null ? (
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-4 py-2.5">
             {footer ?? (
-              <Button variant="secondary" onClick={onClose}>
+              <Button variant="secondary" disabled={locked} onClick={onClose}>
                 {t("common.actions.close")}
               </Button>
             )}

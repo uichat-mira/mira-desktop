@@ -897,6 +897,7 @@ message.destroy();
 - 主操作不超过一个
 - 默认优先内容自适应，仅在复杂表单或长内容场景下再显式传入 `height / maxHeight`
 - 涉及删除、清空、不可逆等二次确认，优先使用 `Modal.confirm(...)`
+- `Modal.confirm` 等待异步操作时会禁用 Esc 和取消，失败后保留错误并允许重试。自定义 `Modal.show` 内容可调用 `useModalDismissLock(saving)`，在保存期间禁用当前弹窗的 Esc、遮罩、右上角关闭和默认底部关闭按钮。自定义操作按钮仍由内容组件禁用。
 - `Modal.confirm` 适合紧凑确认，不要在业务页再手写同类危险 footer
 - 确认失败时应保留弹窗并展示错误信息，不要关闭后再额外弹一次信息
 

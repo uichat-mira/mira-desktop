@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { afterAll, beforeAll, beforeEach, test, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vitest";
 import i18n from "@/shared/i18n";
 import "../i18n";
-import { Modal } from "@/shared/ui/Modal";
+import { Modal, ModalProvider } from "@/shared/ui/Modal";
 import { useRoles } from "./useRoles";
 import { createRole, getRoleById } from "@/shared/api/roles";
 import { listBuiltinPersonas } from "@/shared/api/rolePackages";
@@ -39,12 +39,6 @@ vi.mock("@/shared/ui/Message", () => ({
     success: (...args: unknown[]) => messageSuccessMock(...args),
     error: (...args: unknown[]) => messageErrorMock(...args),
     info: vi.fn(),
-  },
-}));
-
-vi.mock("@/shared/ui/Modal", () => ({
-  Modal: {
-    show: vi.fn(), close: vi.fn(), confirm: vi.fn(),
   },
 }));
 
@@ -96,26 +90,57 @@ beforeEach(() => {
   publish.mockReset();
   restore.mockReset();
   clone.mockReset();
-  vi.mocked(Modal.confirm).mockReset();
+  vi.spyOn(Modal, "confirm").mockReturnValue("confirm");
 });
 
-test("deleting a role combines the role prompt with the global cancel label", async () => {
+afterEach(() => { vi.restoreAllMocks(); });
+
+function openRemoval() {
   const removed = vi.fn();
-  showRoleRemoval(baseRole, removed, i18n.t("roles:deleteModal.title"));
-  const dialog = vi.mocked(Modal.show).mock.calls.at(-1)?.[0];
-  assert.equal(dialog?.title, "Delete Role");
-  render(<>{dialog?.content}</>);
+  render(<ModalProvider><div /></ModalProvider>);
+  act(() => showRoleRemoval(baseRole, removed, i18n.t("roles:deleteModal.title")));
+  const dialog = screen.getByRole("dialog", { name: "Delete Role" });
+  return { dialog, removed };
+}
+
+test("deleting a role combines the role prompt with the global cancel label", async () => {
+  openRemoval();
   await screen.findByRole("button", { name: "Delete" });
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  assert.equal(screen.queryByRole("dialog"), null);
   assert.equal(removeRole.mock.calls.length, 0);
+});
+
+test.each(["Escape", "close button"])("pending uninstall blocks %s until failure, then allows dismissal", async method => {
+  let fail!: (error: Error) => void;
+  removeRole.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const { dialog, removed } = openRemoval();
+  const action = await within(dialog).findByRole("button", { name: "Delete" });
+  const close = within(dialog).getByRole("button", { name: i18n.t("ui.modal.closeAria") });
+  const dismiss = () => method === "Escape"
+    ? fireEvent.keyDown(window, { key: "Escape" })
+    : fireEvent.click(close);
+
+  fireEvent.click(action);
+  assert.equal(removeRole.mock.calls.length, 1);
+  dismiss();
+  assert.equal(dialog.isConnected, true);
+  assert.equal(close.hasAttribute("disabled"), true);
+
+  fail(new Error("conflict"));
+  const alert = await within(dialog).findByRole("alert");
+  assert.equal(alert.textContent, i18n.t("roles:deleteModal.failed"));
+  assert.equal(removed.mock.calls.length, 0);
+  assert.equal(close.hasAttribute("disabled"), false);
+  dismiss();
+  assert.equal(screen.queryByRole("dialog"), null);
+  assert.equal(removeRole.mock.calls.length, 1);
 });
 
 test.each(["keep", "clear"])("deleting with %s requires an explicit choice and leaves a failed request editable", async choice => {
   loadPreferences.mockResolvedValue({ personaId: baseRole.id, revision: 3, address: { mode: "none" } });
   removeRole.mockRejectedValueOnce(new Error("conflict")).mockResolvedValueOnce({});
-  const removed = vi.fn();
-  showRoleRemoval(baseRole, removed, i18n.t("roles:deleteModal.title"));
-  render(<>{vi.mocked(Modal.show).mock.calls.at(-1)?.[0].content}</>);
+  const { removed } = openRemoval();
   const action = await screen.findByRole("button", { name: "Delete and " + choice + " preferences" });
   fireEvent.click(action);
   await screen.findByRole("alert");
@@ -124,6 +149,7 @@ test.each(["keep", "clear"])("deleting with %s requires an explicit choice and l
   assert.deepEqual(removeRole.mock.calls[0], [baseRole.id, 4, 3, choice]);
   fireEvent.click(action);
   await waitFor(() => assert.equal(removed.mock.calls.length, 1));
+  assert.equal(screen.queryByRole("dialog"), null);
 });
 
 test("useRoles persists llm profile from the drawer without sending unrelated form drafts", async () => {

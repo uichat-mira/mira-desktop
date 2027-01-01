@@ -157,6 +157,36 @@ describe("Drawer", () => {
     expect(closeDrawer).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the dialog and drawer open during confirmation and shows a failure before retry", async () => {
+    const user = userEvent.setup();
+    const closeDrawer = vi.fn();
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((_, fail) => { reject = fail; });
+    const confirm = vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(undefined);
+    render(
+      <ModalProvider>
+        <Drawer open onClose={closeDrawer}>
+          <button onClick={() => Modal.confirm({
+            title: "停用人格", description: "确认停用？", confirmText: "确认停用", onConfirm: confirm,
+          })}>停用</button>
+        </Drawer>
+      </ModalProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "停用" }));
+    await user.click(screen.getByRole("button", { name: "确认停用" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("确认停用？")).toBeVisible();
+    expect(closeDrawer).not.toHaveBeenCalled();
+    reject(new Error("停用失败"));
+    expect(await screen.findByText("停用失败")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "确认停用" }));
+    await waitFor(() => expect(screen.queryByText("确认停用？")).toBeNull());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(closeDrawer).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(closeDrawer).toHaveBeenCalledTimes(1);
+  });
+
   it.each([{ enableEscapeClose: false }, { closable: false }])(
     "keeps a blocking global modal and the drawer below it open for %o",
     async (options) => {

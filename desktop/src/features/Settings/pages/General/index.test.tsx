@@ -241,6 +241,8 @@ describe("General settings page", () => {
     expect(current).toBeDisabled();
     expect(screen.getByRole("button", { name: t("common.actions.reset") })).toBeDisabled();
 
+    await user.keyboard("{Escape}");
+    expect(current).toBeVisible();
     fail(new Error("offline"));
     expect(await screen.findByText(t("settings.general.password.failed"))).toBeVisible();
     expect(current).toHaveValue("old-value");

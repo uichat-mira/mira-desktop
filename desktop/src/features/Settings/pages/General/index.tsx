@@ -17,7 +17,7 @@ import Badge from "@/shared/ui/Badge";
 import { Button } from "@/shared/ui/Button";
 import SectionCard, { SectionCardRow } from "@/shared/ui/SectionCard";
 import { TextInput } from "@/shared/ui/Input";
-import { Modal } from "@/shared/ui/Modal";
+import { Modal, useModalDismissLock } from "@/shared/ui/Modal";
 import { Select } from "@/shared/ui/Select";
 import Switch from "@/shared/ui/Switch";
 import SettingsNotice from "../../components/SettingsNotice";
@@ -57,6 +57,7 @@ function ChangePasswordModal() {
   const { t } = useTranslation();
   const [form, setForm] = useState<PasswordFormState>(initialFormState);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  useModalDismissLock(isSubmitting);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
 
