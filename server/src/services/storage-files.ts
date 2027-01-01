@@ -99,7 +99,11 @@ export function privateEntries(roots: Roots, userId: number, threadId: string, w
     if (!entry) return;
     if (item === root && !entry.directory) throw new Error("Invalid private directory");
     if (entry.directory) {
-      for (const name of fs.readdirSync(item).sort()) visit(path.join(item, name));
+      const names = fs.readdirSync(item).sort((left, right) => {
+        if (left === right) return 0;
+        return left < right ? -1 : 1;
+      });
+      for (const name of names) visit(path.join(item, name));
     }
     items.push(entry);
   };

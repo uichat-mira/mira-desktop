@@ -38,7 +38,11 @@ function parseService(item, capability, target, owner) {
       ![projectId, serviceId].every(id => typeof id === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(id)) ||
       !label(appName, 160) || !label(name, 160) || !positive(revision) ||
       !positive(manifestRevision) || !scopes(item.scopes)) return null;
-  const granted = [...item.scopes].sort();
+  // Scopes participate in the service key. Preserve UTF-16 order across locales.
+  const granted = [...item.scopes].sort((left, right) => {
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+  });
   const key = digest([owner, appId, serviceId, resource, revision, manifestRevision, protocol.endpoint,
     protocol.version, granted]);
   const icon = publicOrigin(item.appIconUrl) === origin ? item.appIconUrl : null;

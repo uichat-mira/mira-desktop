@@ -16,6 +16,14 @@ const entry = {
 const second = { ...entry, appId: "app-test-002" };
 const { session, ticket } = require("./fixtures/cloud-ticket.cjs");
 
+test("service identity uses locale-independent scope order", () => {
+  const select = scopes => selectServices({ services: [{ ...entry, scopes }] }, capability)
+    .services.values().next().value;
+  const service = select(["mail.read", "Mail.send", "mail.archive"]);
+  assert.deepEqual(service.scopes, ["Mail.send", "mail.archive", "mail.read"]);
+  assert.equal(service.key, select(["mail.archive", "mail.read", "Mail.send"]).key);
+});
+
 function fixture(t, services = [entry]) {
   const calls = [], sent = [], saved = [];
   const child = Object.assign(new EventEmitter(), { connected: true, send: message => sent.push(message) });

@@ -174,21 +174,20 @@ export function rollbackMemoryUser(root: string, userId: number) {
           const report = checkImport(db, snapshot);
           // V1 ignores tombstones when reading Markdown, and silently skips malformed
           // blocks. Never return to V1 if it would expose deleted or omit live facts.
-          const live = parseMemoryDocument(snapshot.document)
-            .map((b) => b.record.id)
-            .sort();
+          const live = parseMemoryDocument(snapshot.document);
+          const liveIds = new Set(live.map((block) => block.record.id));
           const active = db
             .prepare<[], { id: string }>(
               "SELECT id FROM revisions WHERE current=1 AND record IS NOT NULL",
             )
-            .all()
-            .map((r) => r.id)
-            .sort();
+            .all();
           if (
             (report.active > 0 &&
               Buffer.byteLength(snapshot.document) > MAX_SYNC_DOCUMENT_BYTES) ||
             report.active !== live.length ||
-            live.some((id, i) => id !== active[i])
+            liveIds.size !== live.length ||
+            active.length !== live.length ||
+            active.some(({ id }) => !liveIds.delete(id))
           ) {
             throw new Error("Unsafe memory downgrade: legacy projection differs");
           }
