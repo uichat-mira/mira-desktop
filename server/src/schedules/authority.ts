@@ -5,6 +5,7 @@ import { getSqlite } from "@/db";
 import type { Plan } from "@/db/repositories/schedule.repository";
 import {
   workspaceSelection,
+  workspaceFileIdentitySync,
   resolveWorkspaceTarget,
   boundedPreview,
   workspaceResourceKey as resourceKey,
@@ -108,12 +109,13 @@ export function assertScheduleAdmission(source: ScheduleSource, root?: string) {
   if (realpathSync.native(selection.root) !== root) return denied();
   const file = join(root, target.relativePath);
   const stat = lstatSync(file);
+  const identity = workspaceFileIdentitySync(file, stat);
   if (
     !stat.isFile() ||
     stat.nlink !== 1 ||
     stat.ctimeMs !== source.file.changedAt ||
     realpathSync.native(file) !== file ||
-    resourceKey({ stat, real: file, target }) !== live.key
+    resourceKey({ stat, identity, real: file, target }) !== live.key
   )
     return denied();
 }
