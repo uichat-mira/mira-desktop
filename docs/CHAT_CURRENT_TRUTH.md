@@ -24,7 +24,7 @@ related:
 
 ## 1. 结论先说
 
-Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和Pi Durable 执行路径共同组成：
+Mira 当前 Chat 由桌面 UChat、Thread / Message 持久化、请求上下文装配和 Pi Durable 执行路径共同组成：
 
 ```text
 ChatWorkspace
@@ -105,7 +105,7 @@ updatedAt
 | --- | --- |
 | `workspaceId` | 用户显式选择的 ChatWorkspace；Agent 为 null 时改用对话私有执行 namespace |
 | `knowledgeBaseId` | 历史只读绑定；禁止新绑定及旧检索执行 |
-| `roleId` | 注入 Role prompt；向 Durable 提交角色生成参数 |
+| `roleId` | 指向本机人格实例，具体内容由[线程选择与版本绑定](architecture/role-selection.md)确定 |
 | `imageEnabled` | 普通智能体会话允许使用 `generate_image` |
 | `contextSummary` | 作为 request-only system context 注入 |
 | `modelName` | 当前持久化和显示；不驱动默认 Provider Resolution |
@@ -173,7 +173,7 @@ Core 不认识 Mira route、Provider、Knowledge Base、Role、TTS、Image 或 A
 - 普通路由切换不重建；
 - Chat View 卸载不丢 Thread、Draft 或当前运行；
 - Draft 按 Thread 保存；
-- 同一 runtime 同时只允许一个发送；
+- 同一线程内互相冲突的前台发送互斥，不同线程可同时发送、接收或恢复；
 - 切换 Thread 不改变后台运行归属；
 - 登出或 sessionKey 变化时替换 runtime，并 abort 旧客户端发送。
 
@@ -213,24 +213,11 @@ Agent Thread 自动确保 Workspace。旧知识库绑定不再接受新执行；
 
 ## 5. Request-only Thread Context
 
-Thread context 不写成可见 system Message，而是在请求时临时生成 system messages。
-
-当前顺序：
-
-```text
-Role
-→ Context Summary
-→ Memory Slot
-→ Agent Execution Context
-```
+线程历史、人格表达、已授权记忆与运行环境分别准备。实际输入由[本轮预算](architecture/context-budget-runtime.md)和提供方协议决定。后台团队另按[交接规则](forge/FORGE_CURRENT_CONTRACT.md#交接方式)取材，主聊天后续消息不会自动追加给成员。
 
 ### Role
 
-Role resolver 把 description、worldview、persona、scenario、example dialogues、style 和 constraints 拼成 system prompt。
-
-Durable 请求另外读取 Role LLM profile 的数值参数。
-
-Role 不绑定独立 Provider，也不覆盖全局 `llm` Connection / model id。
+本机正式对话按[线程选择](architecture/role-selection.md)确定实例和已发布版本。准入时固定人格内容与授权依据，按[表达预算](architecture/persona-expression.md)编译。角色生成参数与本轮模型共同限制输出。切换人格不会改写已有回答，也不为线程更换连接。
 
 ### Context Summary
 
@@ -268,16 +255,11 @@ Durable 将可见输出投影到 Assistant Message。桌面端重新读取 Threa
 
 ### 6.4 Stop
 
-Stop 当前：
+点击「停止」只中断目标线程的前台操作。其他线程继续运行，已受理的后台团队通过团队面板单独停止。
 
-- abort desktop Fetch；
-- 移除本地 streaming Assistant；
-- runtime status = cancelled；
-- 重新读取 persisted Thread。
-
-客户端 AbortSignal 没有形成 backend Provider / RAG / Agent / Tool 的统一 cancellation token。Stop 不证明底层工作停止。
-
-User 已先持久化，因此取消后通常仍保留 User Message。
+- 已绑定 `runId` 时，桌面端在中止流读取后另发带身份验证的 `POST /agent/runs/:runId/cancel`。请求失败时不能宣称取消成功。任务可能已完成，最终状态以服务端事件或持久化记录为准。
+- 尚未取得 `runId` 时，只能确认本地请求已中止。已持久化的用户消息不会因停止而回滚。
+- 网络断流时，桌面端尝试重新订阅已绑定的运行。恢复流程见 [停止与重连](uchat.md#10-stop)。
 
 ## 7. Edit、Regenerate 与线性时间线
 
@@ -333,12 +315,7 @@ Image part 保持图片输入协议；具体模型能否理解图片由 concrete
 
 所有可发送的对话使用同一个发送按钮、技能和工具包选择器。没有执行模式开关。
 
-Role 手动图片生成入口与自动图片后处理使用同一资格边界：
-
-```text
-roleId exists
-+ no knowledgeBaseId
-```
+当前线程运行状态与后台团队报告分开处理。前台输入与审批仍由用户控制，后台完成不会提交草稿。见 [UChat 团队面板](uchat.md#智能体团队)。
 
 ## 9. 语音与图片
 
@@ -396,9 +373,9 @@ Durable 使用账号配置的主模型。
 
 Message 表没有 parentId。Edit / Regenerate 删除旧 tail，旧版本不可恢复。
 
-### 11.5 Stop 不保证 backend 停止
+### 11.5 取消请求与最终状态
 
-Desktop abort 只停止当前 HTTP stream consumption；没有统一 backend cancellation contract。
+本地流结束不能证明目标任务已经取消，也不保证外部工具已停止。排查时按 [Stop](#64-stop) 核对运行 ID 和服务端终态。
 
 ### 11.7 Attachment storage 缺少完整 GC
 

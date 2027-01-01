@@ -66,6 +66,8 @@ ChatWorkspace
 
 ## 发送链路
 
+[跨线程并行](../uchat.md#7-composer)和[同一对话中的团队协作](../uchat.md#智能体团队)分别维护。前者按线程保存发送与恢复状态，后者在原线程可见且空闲后展示成员结果。
+
 桌面和远端使用 `POST /proxy/chat/default`。Host 预检后将用户消息与 AgentRun 一并提交。桌面端只消费绑定到当前会话的 Durable 事件。旧知识库会话只读。
 
 ## Thread 当前保存什么
@@ -122,8 +124,8 @@ UChat 负责：
 - 附件上传状态；
 - 乐观 User / Assistant 消息；
 - SSE 文本、Tool Event、Execution Node 和 metadata 映射；
-- 单一进行中发送；
-- 前端停止、失败展示与发送后对账；
+- 按线程管理发送，允许跨线程并行，同一线程内的冲突操作互斥；
+- [停止目标操作](../CHAT_CURRENT_TRUTH.md#64-stop)、展示失败与发送后对账；
 - 消息正文、Trace、审批与媒体扩展渲染。
 
 UChat 不负责：
@@ -135,7 +137,7 @@ UChat 不负责：
 - 持有 AgentRun；
 - 保存 Knowledge Base；
 - 保证客户端 Stop 取消后台工作；
-- 把 memory resolver 空插槽变成长期记忆。
+- 判定哪些用户原话可写入长期记忆。
 
 ## 当前最重要的缺陷
 
@@ -152,13 +154,13 @@ ON DELETE CASCADE
 
 这是高严重度数据删除缺陷，不是目标合同。完整原因与影响见 [[CHAT_CURRENT_TRUTH]]。
 
-其他已知漂移：
+其他行为与限制：
 
 - 生产 launcher 传入默认 Workspace 路径前未明确创建物理目录；
 - `Thread.modelName` 不驱动默认 Chat；
-- Stop 不保证后台工作停止；
+- 停止前台发送不会批量取消后台团队；
 - 附件 storage 缺少完整 GC；
-- 账号记忆已接入读取，Durable 暂未触发自动提炼。
+- [自动记住偏好](../architecture/versioned-memory.md#自动记住偏好)由用户另行开启，按来源与授权筛选。
 
 默认空间相关缺陷与整改边界见 [[chat/workspace]]。
 

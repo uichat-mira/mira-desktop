@@ -135,22 +135,20 @@ Evaluation 已于 2026-12-09 随旧 RAG 与冗余工具工作台一起退役（�
 
 ### Agent
 
-完整事实见 [[AGENT_CURRENT_TRUTH]]。
+[Pi Durable](AGENT_CURRENT_TRUTH.md) 运行主任务和原生成员，保存会话、工具任务、审批及恢复记录。Mira 用 `AgentRun` 关联账号、线程和消息，UChat 展示公开状态、审批及结果。旧 Planner 与 LangGraph 执行路径已退役。
 
-当前已经成立：
+| 用户正在做什么 | 运行方式 |
+| --- | --- |
+| 切到另一段聊天 | [各线程独立运行](uchat.md#7-composer)。同一线程仍会阻止互相冲突的前台发送 |
+| 需要先拿到成员答案才能继续 | 主任务通过 `delegate_task` 委派，取得结果后继续本轮 |
+| 边聊边等多份独立结果 | 本机持久 Agent 对话可派出[后台团队](uchat.md#智能体团队)。成员并行处理冻结的材料，汇总回到原对话，用户可以继续聊天 |
+| 让 Mira 联合本机 OpenCode 工作 | 本轮明确点名 OpenCode 后可经 `forge_cli` 审批加入混合批次。原生成员与 CLI 成员都不能继续派工 |
 
-- `AgentRun` 是产品运行真相；
-- `AgentGraph` 是稳定门面；
-- Pi Loop 是应用默认 Main Agent Runtime；
-- LangGraph 是显式兼容与测试对照 Runtime；
-- Main Planner 维护 global goal 与下一步；
-- concrete tool 经过 Normalize / Policy / Harness / Evidence；
-- bounded multi-step work package 可以通过 `delegate_task` 交给 Generic SubAgent；
-- 任务型 Skill 可以把领域施工交给 Skill-owned SubAgent 或 deterministic Skill Flow；
-- Parent 保留 approval、recovery、terminal contract 与最终交付；
-- SubAgent 是单层、受控、task-local execution，不是开放式多 Agent 系统。
+### 人格、记忆和定时计划
 
-当前已知偏差：recoverable recovery exhausted 被 `dev` 实现为 terminal error，和 settled guarded-answer C contract 不一致；该问题尚未在本轮文档整理中修复。
+- [人格工作室](role/page.md)区分编辑草稿、隔离试聊、发布和对话选用。正式任务按准入时的人格与版本生成回复。
+- [私人记忆](architecture/versioned-memory.md)按账号保存来源、版本和撤销依据。记忆检索和知屿可共用本机向量推理，云端外发分别授权。
+- [定时计划](architecture/desktop-schedules.md)由本机服务按计划时区检查。设备休眠或应用已退出时无法执行，重新就绪后按计划规则处理错过的时刻。
 
 ### Harness / Tool / MCP
 
@@ -164,25 +162,21 @@ Evaluation 已于 2026-12-09 随旧 RAG 与冗余工具工作台一起退役（�
 - Search 使用公共互联网 `web_search`；本地观澜已退役；
 - `terminal` 是完整 host shell / PTY runtime，不是强隔离 sandbox；
 - Managed Browser、内置触界和 External MCP 可以按真实 availability 进入工具面；
-- Harness authority+readiness envelope 在 <=20 时全部作为 compact metadata catalog discoverable（无需 Tool Search），Planner 只对 Progressive Resolution 选中的 capability 的 Tool 披露 full schema，并受默认 8 步 disclosure budget 约束；<=20 与 >20 都运行 exact/structural/lexical 的确定性 selection，只有 genuine ambiguity 才复用一次 bounded cheap semantic Resolver，候选列表只保留给 trace/metadata，metadata-only Tool 不作为 callable Planner Tool；
+- Mira 根据授权与就绪状态提供能力摘要。Pi 通过工具注册、延迟加载和 `tool_search` 暴露可用工具，实际调用仍需满足工具权限和审批条件。
+
 - Mira 以 MCP Host 为主，external MCP 必须 connected、discovered、显式 Agent Access、approval 后执行；
 - `delegate_task` 属于 Agent Runtime，不是普通 Harness Tool；
-- Skill-private Runtime 不暴露给 Main Planner，也不能凭声明获得可用性。
+- Skill 可提供操作说明。实际可调用的工具由当前运行的授权范围决定。
 
-当前已知 Tool 偏差：settled exact-invocation 审批口径包含 `toolCallId`，但 core matcher 当前只使用 `toolId + inputHash`；该问题本轮只记录，未修改 Runtime。
-
-连接器入口为 `/extensions/connectors`。内置连接器展示知屿的自检状态与本机当前账号授权。我的连接器读取后端保存的 stdio 与 Streamable HTTP 服务，包括此前从市场添加的记录。配置保存、连接、能力发现、智能体授权分别判断。新导入服务默认未授权。GitHub 和 Notion 均从这里接入。桌面端不再同步第三方市场。Mira ID 云连接器仅有协议草案，见 [连接器契约](architecture/external-mcp-marketplace.md)。
+连接器入口为 `/extensions/connectors`。内置连接器展示知屿的自检状态与本机当前账号授权。我的连接器读取后端保存的 stdio 与 Streamable HTTP 服务，包括此前从市场添加的记录。配置保存、连接、能力发现、智能体授权分别判断。新导入服务默认未授权。GitHub 和 Notion 均从这里接入。桌面端不再同步第三方市场。Mira ID 云连接器进入[本机对话](uchat.md#mira-id-云连接器agt-203)时按次审批，临时对话、子任务和定时任务不继承。外部服务配置见[连接器契约](architecture/external-mcp-marketplace.md)。
 
 ### Skill
 
-- Skill 是渐进式披露的领域能力包；
-- SkillContext、ExecutionProfile、ToolExposure、Runtime readiness 与 Approval 是独立真相源；
-- Context-only Skill 可以增强 Main Planner；
-- Task Skill 可以使用 forked SubAgent；
-- Stateful Skill Flow 是可选确定性 controller；
-- V1 禁止 nested SubAgent 与 recursive delegation。
+宿主发现已安装的标准 Skill，Pi 通过原生提示段提供目录。读取 `skill://` 和执行工具分别检查权限。旧的 forked Skill Agent 与独立私有运行时已退役。历史报告只供读取。
 
 ### Forge / 淬行
+
+从[智能体团队](uchat.md#智能体团队)邀请本机 CLI 时只需当前对话。聊天复用 CLI 适配器和进程管理，独立于项目注册、工程任务和 Builder 派发。下面的项目规则仅适用于独立淬行工作区。
 
 截至 2026-09-06，Forge 已作为 Mira 内部一级工程执行域接入，而不是独立 control-plane：
 
@@ -233,7 +227,7 @@ Evaluation 已于 2026-12-09 随旧 RAG 与冗余工具工作台一起退役（�
 - “Atlas 就是 Mira 的长期记忆”；
 - “Mira 已经是完整自主软件工厂”；
 - “已经是成熟开放式多 Agent 平台”；
-- “已经有 Agent V2、DAG scheduler 或并发 Agent 编排”；
+- “支持任意层级递归派工或通用 DAG 调度”；
 - “所有 Skill 和 SubAgent 都可以获得任意工具”；
 - “所有 Studio 都可以被企业接入点或 Agent 自动调用”；
 - “已经完成通用长期记忆系统”；

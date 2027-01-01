@@ -13,7 +13,9 @@ related:
 
 2026-12-31，Mac mini，feat/frontend-perf-1226。现行行为见 [Agent 当前真相](../AGENT_CURRENT_TRUTH.md)。文中的批量协议、后台常驻成员和恢复方案只在隔离环境试验。所有模型输入均为构造的工作与生活场景。
 
-## 决策
+> **后续实现**　[#844](https://github.com/uichat-mira/mira-desktop/pull/844) 已将后台批次、成员补充和 OpenCode 混合派工合入 `dev`。运行规则见 [Agent 执行合同](../AGENT_CURRENT_TRUTH.md#4-现行执行合同)。下文的 sequential 观察与 Ghita 试验结论只对应当时的实验环境。
+
+## 实验时的决策
 
 保留单层派工。先在现有 delegate_task 上验证调度提示，再决定是否需要批量参数。模型在一条回复中发出多项委托与运行时并发执行是两个独立的验收项。当前正式工具 executionMode 为 sequential，等待成员提交结算，不能由首轮工具调用推断主聊天已可自由继续。
 

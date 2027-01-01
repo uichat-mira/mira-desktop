@@ -16,6 +16,8 @@ related:
 
 # assistant-ui 替代 uchat 的可行性评估
 
+> 评估基线已变化。跨线程发送隔离随 [#639](https://github.com/uichat-mira/mira-desktop/pull/639) 合入，当前线程与后台团队分别见 [发送规则](../uchat.md#7-composer)和[团队面板](../uchat.md#智能体团队)。
+
 > 状态：**计划 / 研究**。本页是决策输入，不是当前合同，也不代表已经决定替换。任何替换实施都必须另开任务包并经项目所有者确认。
 >
 > 2026-12-11 纠正：文中单 Run 锁是评估基线的历史实现缺陷，不是维护者批准的产品约束，不能作为替代方案必须继承的行为。独立 Thread 并发整改见 [DSK-040 / #637](https://github.com/uichat-mira/mira-desktop/issues/637)。
