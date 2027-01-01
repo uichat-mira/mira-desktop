@@ -16,7 +16,7 @@ related:
 
 # 人格工作室
 
-入口在「设置 → 人格」。[工作室](../../desktop/src/features/Settings/pages/Personas/index.tsx)组织人格库、编辑区、试聊和版本管理。内置人格与本机人格均可在库中查找，收藏保存在当前本机账号下。
+入口在「设置 → 角色」。[工作室](../../desktop/src/features/Settings/pages/Personas/index.tsx)组织人格库、编辑区、试聊和版本管理。内置人格与本机人格均可在库中查找，收藏保存在当前本机账号下。
 
 ## 从编辑到应用
 
