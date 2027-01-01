@@ -42,6 +42,10 @@ type ProxyFormState = {
   socks5Password: string;
 };
 
+type ProxyError = string | {
+  key: "settings.general.proxy.loadFailed" | "settings.general.proxy.saveFailed";
+};
+
 const initialProxyFormState: ProxyFormState = {
   socks5Host: "",
   socks5Port: "",
@@ -49,31 +53,67 @@ const initialProxyFormState: ProxyFormState = {
   socks5Password: "",
 };
 
-function ChangePasswordModal({
-  form,
-  isSubmitting,
-  errorMessage,
-  successMessage,
-  passwordMismatch,
-  canSubmit,
-  onChange,
-  onSubmit,
-  onReset,
-}: {
-  form: PasswordFormState;
-  isSubmitting: boolean;
-  errorMessage: string;
-  successMessage: string;
-  passwordMismatch: boolean;
-  canSubmit: boolean;
-  onChange: (next: Partial<PasswordFormState>) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onReset: () => void;
-}) {
+function ChangePasswordModal() {
   const { t } = useTranslation();
+  const [form, setForm] = useState<PasswordFormState>(initialFormState);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  const passwordMismatch = !!form.confirmPassword && form.newPassword !== form.confirmPassword;
+  const canSubmit =
+    form.currentPassword.trim().length > 0 &&
+    form.newPassword.trim().length >= 6 &&
+    form.confirmPassword.trim().length > 0 &&
+    !passwordMismatch &&
+    form.currentPassword !== form.newPassword;
+
+  const onChange = (patch: Partial<PasswordFormState>) => {
+    setForm((previous) => ({ ...previous, ...patch }));
+    setErrorMessage("");
+    setSuccessMessage("");
+  };
+
+  const resetForm = () => {
+    setForm(initialFormState);
+    setErrorMessage("");
+    setSuccessMessage("");
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSubmitting) return;
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    if (!canSubmit) {
+      setErrorMessage(t("settings.general.password.submitInvalid"));
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+      await changePassword({
+        currentPassword: form.currentPassword,
+        newPassword: form.newPassword,
+      });
+
+      setForm(initialFormState);
+      setSuccessMessage(t("settings.general.password.success"));
+    } catch (requestError) {
+      if (requestError instanceof ApiError) {
+        setErrorMessage(requestError.message);
+      } else {
+        setErrorMessage(t("settings.general.password.failed"));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
-    <form className="space-y-4" onSubmit={onSubmit}>
+    <form className="space-y-4" onSubmit={handleSubmit}>
       <div className="space-y-1">
         <p className="text-sm leading-6 text-text-secondary">
           {t("settings.general.password.description")}
@@ -137,7 +177,7 @@ function ChangePasswordModal({
         <Button
           type="button"
           variant="ghost"
-          onClick={onReset}
+          onClick={resetForm}
           disabled={isSubmitting}
         >
           {t("common.actions.reset")}
@@ -159,17 +199,13 @@ export default function General() {
     useLanguagePreferences();
   const { colorTheme, setColorTheme, themeMode, setThemeMode, themePresets } =
     useThemePreferences();
-  const [form, setForm] = useState<PasswordFormState>(initialFormState);
   const [proxyForm, setProxyForm] = useState<ProxyFormState>(initialProxyFormState);
   const [savedProxyForm, setSavedProxyForm] =
     useState<ProxyFormState>(initialProxyFormState);
   const [proxyLoading, setProxyLoading] = useState(true);
   const [proxySaving, setProxySaving] = useState(false);
-  const [proxyError, setProxyError] = useState("");
-  const [proxySuccess, setProxySuccess] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+  const [proxyError, setProxyError] = useState<ProxyError>("");
+  const [proxySaved, setProxySaved] = useState(false);
   const [managingStorage, setManagingStorage] = useState(false);
   const themeMetadata = useMemo(
     () =>
@@ -208,21 +244,6 @@ export default function General() {
     [t],
   );
 
-  const passwordMismatch = useMemo(() => {
-    if (!form.confirmPassword) {
-      return false;
-    }
-
-    return form.newPassword !== form.confirmPassword;
-  }, [form.confirmPassword, form.newPassword]);
-
-  const canSubmit =
-    form.currentPassword.trim().length > 0 &&
-    form.newPassword.trim().length >= 6 &&
-    form.confirmPassword.trim().length > 0 &&
-    !passwordMismatch &&
-    form.currentPassword !== form.newPassword;
-
   const proxyPortError = useMemo(() => {
     const value = proxyForm.socks5Port.trim();
     if (!value) {
@@ -249,10 +270,11 @@ export default function General() {
   const canSaveProxy = !proxySaving && !proxyPortError && proxyIsDirty;
 
   useEffect(() => {
+    let active = true;
     void (async () => {
       try {
-        setProxyLoading(true);
         const settings = await getGeneralSettings();
+        if (!active) return;
         const nextForm = {
           socks5Host: settings.socks5Host,
           socks5Port: settings.socks5Port > 0 ? String(settings.socks5Port) : "",
@@ -263,82 +285,30 @@ export default function General() {
         setSavedProxyForm(nextForm);
         setProxyError("");
       } catch (requestError) {
-        if (requestError instanceof ApiError) {
-          setProxyError(requestError.message);
-        } else {
-          setProxyError(t("settings.general.proxy.loadFailed"));
-        }
+        if (!active) return;
+        setProxyError(requestError instanceof ApiError
+          ? requestError.message
+          : { key: "settings.general.proxy.loadFailed" });
       } finally {
-        setProxyLoading(false);
+        if (active) setProxyLoading(false);
       }
     })();
-  }, [t]);
-
-  const resetForm = () => {
-    setForm(initialFormState);
-    setErrorMessage("");
-    setSuccessMessage("");
-  };
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMessage("");
-    setSuccessMessage("");
-
-    if (!canSubmit) {
-      setErrorMessage(t("settings.general.password.submitInvalid"));
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      await changePassword({
-        currentPassword: form.currentPassword,
-        newPassword: form.newPassword,
-      });
-
-      setForm(initialFormState);
-      setSuccessMessage(t("settings.general.password.success"));
-    } catch (requestError) {
-      if (requestError instanceof ApiError) {
-        setErrorMessage(requestError.message);
-      } else {
-        setErrorMessage(t("settings.general.password.failed"));
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+    return () => { active = false; };
+  }, []);
 
   const openPasswordModal = () => {
     Modal.show({
       title: t("settings.general.password.modalTitle"),
       width: 520,
-      content: (
-        <ChangePasswordModal
-          form={form}
-          isSubmitting={isSubmitting}
-          errorMessage={errorMessage}
-          successMessage={successMessage}
-          passwordMismatch={passwordMismatch}
-          canSubmit={canSubmit}
-          onChange={(next) => setForm((previous) => ({ ...previous, ...next }))}
-          onSubmit={(event) => {
-            void handleSubmit(event);
-          }}
-          onReset={resetForm}
-        />
-      ),
+      content: <ChangePasswordModal />,
       footer: null,
-      onClose: resetForm,
     });
   };
 
   const handleProxyFieldChange = (patch: Partial<ProxyFormState>) => {
     setProxyForm((previous) => ({ ...previous, ...patch }));
     setProxyError("");
-    setProxySuccess("");
+    setProxySaved(false);
   };
 
   const handleSaveProxy = async () => {
@@ -358,7 +328,7 @@ export default function General() {
 
     setProxySaving(true);
     setProxyError("");
-    setProxySuccess("");
+    setProxySaved(false);
 
     try {
       const saved = await updateGeneralSettings(payload);
@@ -370,13 +340,11 @@ export default function General() {
       };
       setProxyForm(nextForm);
       setSavedProxyForm(nextForm);
-      setProxySuccess(t("settings.general.proxy.saveSuccess"));
+      setProxySaved(true);
     } catch (requestError) {
-      if (requestError instanceof ApiError) {
-        setProxyError(requestError.message);
-      } else {
-        setProxyError(t("settings.general.proxy.saveFailed"));
-      }
+      setProxyError(requestError instanceof ApiError
+        ? requestError.message
+        : { key: "settings.general.proxy.saveFailed" });
     } finally {
       setProxySaving(false);
     }
@@ -541,15 +509,17 @@ export default function General() {
         </div>
 
         {proxyError ? (
-          <SettingsNotice tone="danger">{proxyError}</SettingsNotice>
+          <SettingsNotice tone="danger">
+            {typeof proxyError === "string" ? proxyError : t(proxyError.key)}
+          </SettingsNotice>
         ) : null}
 
-        {proxySuccess ? (
+        {proxySaved ? (
           <SettingsNotice
             tone="success"
             icon={<CheckCircle2 className="h-4 w-4 text-success" />}
           >
-            {proxySuccess}
+            {t("settings.general.proxy.saveSuccess")}
           </SettingsNotice>
         ) : null}
 
