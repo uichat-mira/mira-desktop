@@ -25,6 +25,7 @@ import { initializeRoleDatabase } from "@/db/role.db";
 import { initializeThreadDatabase } from "@/db/thread.db";
 import { userRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
+import { replaceContextPreferences } from "@/db/repositories/context-preferences";
 import { configureAgentRunPersistence, agentRunStore } from "@/agent/run-store";
 import { activeTrajectorySource, cancelDurableChat, decideDurableChat, hasActiveDurableChat, readDurableChatRun } from "@/agent/durable-runtime/chat-transport";
 import { getToolImplementation } from "@/harness/registry";
@@ -1223,7 +1224,7 @@ it("isolates private files and account tools from both group and guest model inp
   const { app, send } = await openHost();
   const marker = "HOST-FILE-PRIVATE-714";
   const persona = "PERSONA-PRIVATE-714", summary = "DESKTOP-SUMMARY-PRIVATE-714";
-  const role = roleService.createRole({ userId, name: "私人角色", prompt: { persona } });
+  const role = roleService.createRole({ userId, name: "私人角色", status: "active", prompt: { persona } });
   fs.writeFileSync(path.join(root, "personal.txt"), marker);
   const commit = vi.spyOn(memoryService, "commitTurn");
   try {
@@ -1232,7 +1233,9 @@ it("isolates private files and account tools from both group and guest model inp
       const threadId = newThread();
       const route = { ...address, kind, chatId, senderId: "visitor", threadId };
       const binding = bindThread(userId, route);
-      threadService.updateThread(threadId, userId, { roleId: role.id, contextSummary: summary });
+      expect(binding.audience).toBe(kind === "group" ? "group" : "guest");
+      const privateContext = { roleId: role.id, contextSummary: summary };
+      expect(threadService.updateThread(threadId, userId, privateContext)).toMatchObject(privateContext);
       const guard = {
         threadId, signal: new AbortController().signal,
         current: () => resolveBinding(userId, route)?.id === binding.id,
@@ -1336,7 +1339,7 @@ it("continues a desktop choice on mobile with independent memory and persona, ev
   const memory = isolateChannelMemory("mpc-memory");
   const isolated = memory.isolated;
   await isolated.createManual(userId, { kind: "preference", content: "用户偏好用薄荷绿标记已完成的任务。" });
-  const role = roleService.createRole({ userId, name: "校对员", prompt: { persona: "擅长古籍校订" } });
+  const role = roleService.createRole({ userId, name: "校对员", status: "active", prompt: { persona: "擅长古籍校订" } });
   const summary = vi.spyOn(utilityModel, "generateText").mockResolvedValue("压缩记录：第二个方案选榆木。");
   const { app, send } = await openHost();
   try {
@@ -1350,7 +1353,9 @@ it("continues a desktop choice on mobile with independent memory and persona, ev
       if (remember && persona) {
         await threadService.generateContextSummary(id, userId);
         expect(summary.mock.calls[0][1][1].content).toContain("第二案是榆木");
-        const padding = "过渡内容".repeat(1800);
+        // Keep the newest exchange but require the summary for the original choice.
+        replaceContextPreferences(userId, id, { history: { maxTokens: 32 } });
+        const padding = "过渡内容";
         threadService.createMessage(id, userId, { role: "user", content: padding, parts: [{ type: "text", text: padding }] });
         threadService.createMessage(id, userId, { role: "assistant", content: "收到", parts: [{ type: "text", text: "收到" }] });
         agentRunStore.clear();
@@ -1367,7 +1372,15 @@ it("continues a desktop choice on mobile with independent memory and persona, ev
       expect(input.includes("薄荷绿")).toBe(remember);
       expect(input.includes("擅长古籍校订")).toBe(persona);
       expect(input.includes("压缩记录")).toBe(remember && persona);
-      expect(JSON.parse(input).tools).toEqual(desktop.tools);
+      expect(input.includes("过渡内容")).toBe(remember && persona);
+      // Only the local desktop turn can route a child's question back to its user.
+      const hint = " A non-text-only member can notify you of material findings or return a blocking question. Use known facts before asking the user. A question is not completion.";
+      const delegate = desktop.tools.find((tool: { function: { name: string } }) => tool.function.name === "delegate_task");
+      expect(delegate.function.description.endsWith(hint)).toBe(true);
+      const expected = desktop.tools.map((tool: unknown) => tool === delegate
+        ? { ...delegate, function: { ...delegate.function, description: delegate.function.description.slice(0, -hint.length) } }
+        : tool);
+      expect(JSON.parse(input).tools).toEqual(expected);
       expect(agentRunRepository.get(result!.runId!)?.threadId).toBe(id);
       expect(history(id).slice(-4).map(m => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
     }
