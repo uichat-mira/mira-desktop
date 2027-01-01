@@ -193,7 +193,7 @@ activeThreadId = null
 
 `POST /proxy/chat/default` 只接受有归属的 Thread。桌面提交携带稳定的 `clientRequestId`，远端通过 `appendAtTail` 追加。纯 Chat、无 Thread 直连和模式切换已退役。辅助任务使用独立的 `/proxy/task/default`。
 
-未命名线程首轮绑定事务提交后，`server/src/services/thread-title.service.ts` 独立请求辅助模型生成标题。写回前复核线程归属、未命名状态和首条消息 ID。标题不阻塞主回答。
+未命名线程首轮绑定事务提交后，`server/src/services/thread-title.service.ts` 独立请求辅助模型生成标题。种子始终取自已持久化的首条用户消息，按 `userMessageId` 回读并校验线程归属与 `user` 角色，不取准入请求的最后一条消息，因此审批占位、恢复轮或其它合成消息都不能成为标题；非 `user` 消息或已被替换的首轮不发起请求。写回前复核线程归属、未命名状态和首条消息 ID。标题不阻塞主回答。
 
 ### 4.2 旧 RAG（已退役）
 

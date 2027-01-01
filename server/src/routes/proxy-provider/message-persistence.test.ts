@@ -192,8 +192,8 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
     async () => new Promise<string>(resolve => { resolveTitle = resolve; }),
   );
   try {
-    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
-    const duplicate = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "问题" });
+    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id });
+    const duplicate = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id });
     assert.equal(duplicate, pending);
     assert.equal(model.mock.calls.length, 1);
     assert.equal(model.mock.calls[0]?.[0], user.id);
@@ -201,7 +201,7 @@ test("SMOKE-02 preserves a manual title written during the LLM request", async (
     resolveTitle("自动命名");
     await Promise.all([pending, duplicate]);
     assert.equal(threadService.getThreadSummaryById(thread.id, user.id)?.title, "手动命名");
-    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "下一问" });
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id });
     assert.equal(model.mock.calls.length, 1);
   } finally {
     model.mockRestore();
@@ -217,13 +217,45 @@ test("only the first committed user can request a title; deleting the thread dur
   let resolveTitle!: (value: string) => void;
   const model = vi.spyOn(utilityModel, "generateText").mockImplementation(async () => new Promise<string>(resolve => { resolveTitle = resolve; }));
   try {
-    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: second.id, question: "Second" });
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: second.id });
     assert.equal(model.mock.calls.length, 0);
-    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id, question: "First" });
+    const pending = generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id });
     assert.equal(model.mock.calls.length, 1);
     assert.equal(threadService.deleteThread(thread.id,user.id),true);
     resolveTitle("Late title");
     await pending;
     assert.equal(threadService.getThreadSummaryById(thread.id,user.id),null);
+  } finally {model.mockRestore();}
+});
+
+test("an approval placeholder turn never becomes a conversation title", async () => {
+  const { utilityModel } = await import("@/language-models/utility-model.js");
+  const user = userRepository.create({ username: "title-approval-" + Date.now(), passwordHash: "hash", role: "user", isActive: true });
+  const thread = threadService.createThread({ userId: user.id, title: "新对话" });
+  const first = threadService.createMessage(thread.id, user.id, {
+    role: "user", content: "帮我打开网易看看今天讲了啥",
+    parts: [{ type: "text", text: "帮我打开网易看看今天讲了啥" }],
+  });
+  // A Run paused on an approval writes its own placeholder turn. Naming must
+  // read the first user turn, so the placeholder can never supply the seed.
+  const notice = threadService.createMessage(thread.id, user.id, {
+    role: "assistant", content: "审批中，请稍候",
+    parts: [{ type: "text", text: "审批中，请稍候" }],
+  });
+  const prompts: string[] = [];
+  const model = vi.spyOn(utilityModel, "generateText").mockImplementation(async (_userId, messages) => {
+    prompts.push(messages.map(message => message.content).join("\n"));
+    return "网易新闻速览";
+  });
+  try {
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: notice.id });
+    assert.equal(model.mock.calls.length, 0);
+    assert.equal(threadService.getThreadSummaryById(thread.id, user.id)?.title, "新对话");
+
+    await generateFirstTurnTitle({ threadId: thread.id, userId: user.id, userMessageId: first.id });
+    assert.equal(threadService.getThreadSummaryById(thread.id, user.id)?.title, "网易新闻速览");
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0]!, /帮我打开网易/);
+    assert.doesNotMatch(prompts[0]!, /审批中/);
   } finally {model.mockRestore();}
 });

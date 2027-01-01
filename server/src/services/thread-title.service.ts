@@ -1,8 +1,8 @@
 import type { InputUnits } from "@/language-models/auxiliary-budget.js";
 import { trimEdges } from "@/utils/trim-edges.js";
-import { threadService } from "@/services/thread.service.js";
+import { threadService, type MessageResponse } from "@/services/thread.service.js";
 import { utilityModel } from "@/language-models/utility-model.js";
-import { getNormalizedMessageText, type NormalizedChatMessage } from "@/services/provider-proxy.message-protocol.js";
+import { getNormalizedMessageText, type NormalizedChatMessage, type NormalizedChatMessagePart } from "@/services/provider-proxy.message-protocol.js";
 
 const THINK_TAG_REGEX = /<think\b[^>]*>[\s\S]*?<\/think\s*>/gi;
 
@@ -78,6 +78,44 @@ export const generateThreadTitleFromQuestion = async ({
 export const getUserTitleSeed = (message: NormalizedChatMessage | undefined) =>
   describeMessageForTitle(message);
 
+/** Persisted messages may carry internal `data` parts; they are routing
+ * metadata, never user wording, so they must not reach the naming prompt. */
+const toTitleSeedParts = (
+  parts: MessageResponse["parts"],
+): NormalizedChatMessagePart[] =>
+  parts.flatMap((part): NormalizedChatMessagePart[] => {
+    if (part.type === "text") return [{ type: "text", text: part.text }];
+    if (part.type === "image") {
+      return [{
+        type: "image", image: part.image,
+        filename: part.filename, fileId: part.fileId, mediaType: part.mediaType,
+      }];
+    }
+    if (part.type === "file") {
+      return [{
+        type: "file", data: part.data, filename: part.filename,
+        fileId: part.fileId, mimeType: part.mimeType,
+      }];
+    }
+    return [];
+  });
+
+/** The seed is the persisted first user turn itself, never the tail of whatever
+ * transcript admitted the Run: an approval notice, a recovery turn or any other
+ * synthetic message must not be able to name a conversation. Reading it from the
+ * record that `needsTitle` validates keeps identity and text in one place. */
+const readPersistedUserTitleSeed = (threadId: string, userId: number, userMessageId: string) => {
+  const message = threadService.getMessageById(userMessageId, userId);
+  if (!message || message.threadId !== threadId || message.role !== "user") {
+    return "";
+  }
+
+  return getUserTitleSeed({
+    role: message.role, content: message.content,
+    parts: toTitleSeedParts(message.parts),
+  });
+};
+
 export const getFallbackThreadTitle = (
   seed: string | undefined,
 ) => {
@@ -113,9 +151,8 @@ export function generateFirstTurnTitle(input: {
   threadId: string;
   userId: number;
   userMessageId: string;
-  question: string;
 }): Promise<void> {
-  const { threadId, userId, userMessageId, question } = input;
+  const { threadId, userId, userMessageId } = input;
   const key = JSON.stringify([userId, threadId]);
   const existing = pendingTitles.get(key);
   if (existing) return existing;
@@ -128,6 +165,7 @@ export function generateFirstTurnTitle(input: {
 
   const request = (async () => {
     try {
+      const question = readPersistedUserTitleSeed(threadId, userId, userMessageId);
       if (!question.trim() || !needsTitle()) return;
       let title: string;
       try {

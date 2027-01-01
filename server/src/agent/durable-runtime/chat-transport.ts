@@ -16,7 +16,7 @@ import { scheduleRunChanged } from "@/schedules/session";
 import { messageRepository } from "@/db/repositories";
 import { agentRunRepository } from "@/db/repositories/agent-run.repository";
 import { threadService } from "@/services/thread.service";
-import { generateFirstTurnTitle, getUserTitleSeed, shouldGenerateTitle } from "@/services/thread-title.service.js";
+import { generateFirstTurnTitle, shouldGenerateTitle } from "@/services/thread-title.service.js";
 import { resolveAppDataStorageRoot } from "@/utils/app-data-storage-root";
 import { agentRunStore } from "../run-store";
 import { startAgentRunControlLease, finishAgentRunControl, cancelAgentRunExecution } from "../run-control";
@@ -315,10 +315,11 @@ export function startDurableChat(request:ChatAdmission | ScheduledAdmission,open
     return {run,projection,titleEligible,input};
   }).immediate();
   // Start auxiliary naming only after the original user/Run binding commits.
+  // The service reads the persisted parent turn itself, so a later approval
+  // notice or synthetic turn can never supply the title seed.
   // Resume/reattach never start another title request.
   if(titleEligible)void generateFirstTurnTitle({
     threadId: input.threadId, userId: input.userId, userMessageId: input.parentId,
-    question: getUserTitleSeed(input.runtimeInput.messages.at(-1)),
   });
   const state=driveDurableChat(run,"start",open,projection,localBrowserToken,!!input.preferenceGrant);
   return {run,stream:state.projection.attach(input.localReader===true, localBrowserToken),settled:state.settled};
