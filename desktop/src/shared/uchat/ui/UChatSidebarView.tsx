@@ -24,6 +24,19 @@ const threadMenuButtonClassName =
 const threadTitleButtonClassName =
   "flex min-w-0 flex-1 overflow-hidden text-left focus-visible:outline-none";
 
+// The two section overlines ("workspaces", "history") share one row geometry so
+// the groups keep the same vertical rhythm. They stay visually quiet: a filled
+// hover surface reads as a form control, while these rows are only disclosure
+// headers, so affordance is the pointer plus a one-step text-colour lift.
+const sectionHeaderRowClassName =
+  "mb-2 flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-ui-control px-1 text-left text-text-tertiary transition-colors hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20";
+
+const sectionHeaderLabelClassName =
+  "text-xs font-medium uppercase tracking-[0.18em]";
+
+const sectionHeaderChevronClassName =
+  "inline-flex h-4 w-4 shrink-0 items-center justify-center transition-transform duration-200 ease-out";
+
 const formatThreadTitle = (title: string) => {
   const normalized = title.trim();
   const chars = Array.from(normalized);
@@ -241,8 +254,8 @@ export function UChatSidebarView({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-3 pr-4">
         {hasWorkspaceSection ? (
           <div className="pb-2">
-            <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-medium uppercase tracking-[0.18em] text-text-tertiary">
+            <div className="mb-2 flex h-7 items-center justify-between px-1 text-text-tertiary">
+              <span className={sectionHeaderLabelClassName}>
                 {t("chat.sidebar.workspaces")}
               </span>
               {onCreateWorkspace ? (
@@ -420,12 +433,10 @@ export function UChatSidebarView({
               type="button"
               aria-expanded={!collapsed}
               onClick={toggle}
-              className="mb-2 flex items-center justify-between gap-2 rounded-[10px] px-1 py-1 text-left transition-colors hover:bg-[rgb(var(--color-primary)/0.04)] focus-visible:outline-none"
+              className={sectionHeaderRowClassName}
             >
-              <span className="text-xs font-medium uppercase tracking-[0.18em] text-text-tertiary">
-                {label}
-              </span>
-              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-text-tertiary transition-transform duration-200 ease-out">
+              <span className={sectionHeaderLabelClassName}>{label}</span>
+              <span className={sectionHeaderChevronClassName}>
                 {collapsed ? (
                   <ChevronRight className="h-3.5 w-3.5" />
                 ) : (
